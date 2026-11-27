@@ -1,0 +1,125 @@
+# Схема базы данных MMPlayer
+
+- **Файл:** [`src-tauri/src/db/schema.sql`](../src-tauri/src/db/schema.sql)
+- **Движок:** SQLite 3 с расширением **FTS5**
+- **Версия схемы:** 0.1.0
+- **Применение:** скрипт исполняется Rust-бэкендом (`rusqlite`) при первом запуске; идемпотентен — все объекты создаются с `IF NOT EXISTS`.
+
+## Соглашения
+
+| Правило | Значение |
+|---|---|
+| Временные метки | `TEXT` в формате ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SS.mmmZ`) |
+| Флаги | `0/1` с `CHECK`-ограничениями |
+| Внешние ключи | `PRAGMA foreign_keys = ON` |
+| Версии миграций | таблица `schema_version` |
+
+## Обзор сущностей
+
+```
+folders                     Фонотека: каталоги под наблюдением watcher'а
+artists ──< albums          Исполнители и альбомы
+tracks                      Треки (агрегаты прослушиваний + денормализация для FTS)
+track_genres >── genres     Жанры (многие ко многим)
+lyrics                      Тексты песен (.lrc / SYLT / USLT / plain)
+playlists ──< playlist_tracks   Ручные плейлисты (опционально)
+play_events                 Журнал прослушиваний (события)
+eq_presets                  Пресеты эквалайзера / DSP
+settings                    Настройки приложения (key-value)
+playback_state              Состояние плеера (ровно одна строка, id = 1)
+tracks_fts                  Полнотекстовый индекс (FTS5, external content)
+```
+
+## Таблицы
+
+### `schema_version`
+Версии применённых миграций: `version` (PK), `applied_at`. Стартовая запись `1` вставляется через `INSERT OR IGNORE`.
+
+### `folders`
+Каталоги фонотеки, мониторимые `notify`-watcher'ом: `path` (UNIQUE), `recursive` (0/1), `added_at`, `last_scan_at`.
+
+### `artists`
+`name` (UNIQUE, COLLATE NOCASE), `sort_name`.
+
+### `albums`
+`title` + `artist_id` (UNIQUE вместе; FK → artists, `ON DELETE SET NULL`), `year`, кэш обложки: `cover_path`, `cover_source_hash` (инвалидация кэша), `accent_color` (для M3 Dynamic Color), `created_at`.
+
+### `genres`
+`name` (UNIQUE, COLLATE NOCASE).
+
+### `tracks`
+Ключевые поля:
+- Связи: `album_id`, `artist_id` (FK, `ON DELETE SET NULL` — удаление записи не затрагивает треки).
+- Метаданные: `title`, `disc_number`, `track_number`, `year`, `format` (`flac|mp3|opus|ogg`), `sample_rate`, `bit_depth`, `channels`, `duration_ms` (NOT NULL), `file_size`, `mtime_ms` (инвалидация при re-index).
+- Статистика прослушиваний (основа рекомендаций — «7 главных альбомов», «Плейлист дня», «Открытия недели», «3 микса по жанрам»): `play_count`, `total_played_ms`, `last_played_at`.
+- `rating` (0–5), `added_at`, `available` (0 — файл исчез с диска, отложенное удаление).
+- Денормализация для FTS5: `artist_name`, `album_title` (`NOT NULL DEFAULT ''`) — поддерживаются триггерами (см. ниже).
+
+### `track_genres`
+Связь трек ↔ жанр: PK (`track_id`, `genre_id`), оба FK с `ON DELETE CASCADE`.
+
+### `lyrics`
+`track_id` (UNIQUE, FK CASCADE), `source` (`lrc|sylt|uslt|plain`), `is_synced` (0/1 — синхронный текст с автопрокруткой), `content`, `offset_ms` (пользовательское смещение), `updated_at`.
+
+### `playlists`, `playlist_tracks`
+Ручные плейлисты (опциональный сценарий): `playlists.name` (UNIQUE NOCASE), `playlist_tracks` — позиция в очереди с `UNIQUE (playlist_id, position)`, оба FK CASCADE.
+
+### `play_events`
+Журнал прослушиваний: `track_id` (FK CASCADE), `played_at`, `played_ms`, `completed` (0/1 — флаг «дослушано», важен для «7 главных альбомов»).
+
+### `eq_presets`
+Пресеты эквалайзера: `name` (UNIQUE NOCASE), `preamp_db` (REAL), `bands` (JSON-массив усиления полос в дБ, 10 полос), `is_default` (0/1). Стартовый пресет «Плоский» (0 дБ во всех полосах).
+
+### `settings`
+Настройки приложения: `key` (PK) → `value`.
+
+### `playback_state`
+Восстановление плеера после перезапуска; ровно одна строка (`CHECK (id = 1)`): текущий `track_id`, очередь `queue_ids` (JSON-массив id), `queue_position`, `position_ms`, `volume` (0–1), `repeat_mode` (`off|all|one`), `shuffle` (0/1), `updated_at`.
+
+## Полнотекстовый поиск (FTS5)
+
+`tracks_fts` — external-content таблица над `tracks` (`content='tracks'`, `content_rowid='id'`), индексирует `title`, `artist_name`, `album_title`. Поиск мгновенный на 5000+ треках без дублирования данных.
+
+Синхронизация через триггеры (всего 10):
+- `tracks_fts_insert` / `tracks_fts_delete` — вставка/удаление записей индекса;
+- `tracks_fts_update` — обновление при изменении `title`, `artist_name`, `album_title`.
+
+Каскадная денормализация (заведение/переименование сущностей автоматически обновляет треки, а через них — FTS-индекс):
+- `albums_after_insert_title_sync`, `albums_after_update_title_sync`;
+- `artists_after_insert_name_sync`, `artists_after_update_name_sync`;
+- `artists_after_delete_name_sync`, `albums_after_delete_title_sync` — очистка денормализованных полей при удалении артиста/альбома (FK устанавливает `NULL`);
+- `tracks_after_update_denorm` — заполнение `artist_name`/`album_title` из связей при привязке артиста/альбома к треку после вставки (`UPDATE tracks SET artist_id = ...`).
+
+**Контракт индексатора:** при вставке трека (`INSERT INTO tracks`) индексатор обязан передавать `artist_name` и `album_title` в самом INSERT — значения уже известны при разборе метаданных. Заполнение этих колонок через самоподUpdate внутри `AFTER INSERT`-триггера невозможно: chained UPDATE контент-таблицы в рамках той же инструкции портит индекс FTS5 external-content (`database disk image is malformed`).
+
+## Индексы (горячие запросы)
+
+| Индекс | Назначение |
+|---|---|
+| `idx_tracks_album_id`, `idx_tracks_artist_id` | Навигация по альбому/исполнителю |
+| `idx_tracks_play_count`, `idx_tracks_last_played_at`, `idx_tracks_added_at` | Рекомендации и «Открытия недели» |
+| `idx_track_genres_genre_id` | Выборка треков жанра (миксы) |
+| `idx_play_events_track_id`, `idx_play_events_played_at` | Журнал прослушиваний |
+| `idx_albums_artist_id` | Альбомы исполнителя |
+| `idx_playlist_tracks_track` | Плейлисты, содержащие трек |
+
+## Примеры запросов рекомендаций
+
+```sql
+-- Открытия недели: ни разу не проигрывались или давно не включались
+SELECT * FROM tracks
+WHERE play_count = 0
+   OR last_played_at IS NULL
+   OR last_played_at < datetime('now', '-14 days')
+ORDER BY random() LIMIT 20;
+
+-- Кандидаты «7 главных альбомов» за последние 30 дней
+SELECT t.album_id,
+       SUM(p.completed) AS finishes,
+       SUM(p.played_ms) AS total_ms
+FROM play_events p
+JOIN tracks t ON t.id = p.track_id
+WHERE p.played_at >= datetime('now', '-30 days') AND t.album_id IS NOT NULL
+GROUP BY t.album_id
+ORDER BY finishes DESC, total_ms DESC;
+```
