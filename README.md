@@ -82,3 +82,4 @@ mmplayer/
 ├── mockups/                    # Макеты интерфейса
 ├── AGENTS.md
 └── README.md
+```
