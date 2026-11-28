@@ -1,7 +1,17 @@
 //! Тонкий слой Tauri-команд: валидация входа, маппинг ошибок в `String`.
-//! Вся логика живёт в `db` и `indexer`.
+//! Вся логика живёт в `db`, `indexer` и `audio::player`.
 
-use crate::db::{self, Folder, TrackItem};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::audio::player::{PlaybackState, PlayerEvent, PlayerHandle, PlayerSnapshot};
+use crate::audio::queue::QueueItem;
+use crate::audio::RepeatMode;
+use crate::db::{self, Folder, PlayEvent, TrackItem};
 use crate::indexer::{self, ScanResult};
 use crate::state::AppState;
 use rusqlite::Connection;
@@ -9,6 +19,19 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Максимальное число треков, отдаваемых за один запрос списка/поиска.
 const TRACKS_LIMIT: i64 = 5000;
+
+/// Период цикла emitter-потока: дренаж `take_event` + тикер прогресса ≈10 Гц.
+const EMITTER_TICK: Duration = Duration::from_millis(100);
+
+/// Порог частичного прослушивания при ручном переключении, мс (спека фазы 3):
+/// меньше отыграно — событие в БД не пишется вовсе.
+const PARTIAL_SWITCH_MIN_MS: i64 = 30_000;
+
+/// Бюджет завершения emitter-потока при выходе приложения.
+const EMITTER_EXIT_BUDGET: Duration = Duration::from_millis(500);
+
+/// Бюджет flush потока-писателя play_events при выходе (спека: ≤2 с в exit-пути).
+const WRITER_FLUSH_BUDGET: Duration = Duration::from_millis(2000);
 
 fn with_conn<T>(
     state: &State<'_, AppState>,
@@ -121,6 +144,394 @@ pub fn library_stats(state: State<'_, AppState>) -> Result<u64, String> {
     })
 }
 
+// ---------------------------------------------------------------------------
+// Плеер (задача 3.4)
+// ---------------------------------------------------------------------------
+
+/// Резолв треков очереди из БД: только доступные (`available = 1`);
+/// несуществующие id молча отфильтровываются (решение о пустом результате —
+/// на стороне команды).
+fn resolve_queue_items(conn: &Connection, track_ids: &[i64]) -> Result<Vec<QueueItem>, String> {
+    let mut stmt = conn
+        .prepare("SELECT path, duration_ms FROM tracks WHERE id = ?1 AND available = 1")
+        .map_err(|e| format!("не удалось подготовить запрос трека: {e}"))?;
+    let mut items = Vec::with_capacity(track_ids.len());
+    for &track_id in track_ids {
+        let row = stmt.query_row([track_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        });
+        match row {
+            Ok((path, duration_ms)) => items.push(QueueItem {
+                track_id,
+                path: PathBuf::from(path),
+                duration_ms,
+            }),
+            // Нет строки (id не существует или файл недоступен) — пропуск.
+            Err(rusqlite::Error::QueryReturnedNoRows) => continue,
+            Err(e) => return Err(format!("не удалось прочитать трек #{track_id}: {e}")),
+        }
+    }
+    Ok(items)
+}
+
+/// Общая реализация `play_tracks`/`play_track`: резолв через БД, затем
+/// команда в плеер. Порядок захвата ресурсов: БД (и освобождение) → плеер —
+/// инверсии локов с `Mutex<Connection>` нет.
+fn start_playback(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    track_ids: &[i64],
+    start_index: usize,
+) -> Result<(), String> {
+    let items = with_conn(state, |conn| resolve_queue_items(conn, track_ids))?;
+    if items.is_empty() {
+        return Err("Ни один из указанных треков не найден в библиотеке".to_string());
+    }
+    app.state::<PlayerHandle>().play(items, start_index);
+    Ok(())
+}
+
+/// Заменить очередь и начать воспроизведение с `startIndex`.
+#[tauri::command]
+pub async fn play_tracks(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    track_ids: Vec<i64>,
+    start_index: usize,
+) -> Result<(), String> {
+    start_playback(&app, &state, &track_ids, start_index)
+}
+
+/// Играть один трек (очередь из одного элемента).
+#[tauri::command]
+pub async fn play_track(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    track_id: i64,
+) -> Result<(), String> {
+    start_playback(&app, &state, &[track_id], 0)
+}
+
+/// Добавить треки в конец текущей очереди без прерывания воспроизведения.
+#[tauri::command]
+pub async fn enqueue(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    track_ids: Vec<i64>,
+) -> Result<(), String> {
+    let items = with_conn(&state, |conn| resolve_queue_items(conn, &track_ids))?;
+    if items.is_empty() {
+        return Err("Ни один из указанных треков не найден в библиотеке".to_string());
+    }
+    app.state::<PlayerHandle>().enqueue(items);
+    Ok(())
+}
+
+/// Пауза.
+#[tauri::command]
+pub async fn pause(player: State<'_, PlayerHandle>) -> Result<(), String> {
+    player.pause();
+    Ok(())
+}
+
+/// Продолжить воспроизведение.
+#[tauri::command]
+pub async fn resume(player: State<'_, PlayerHandle>) -> Result<(), String> {
+    player.resume();
+    Ok(())
+}
+
+/// Остановить (очередь сохраняется).
+#[tauri::command]
+pub async fn stop(player: State<'_, PlayerHandle>) -> Result<(), String> {
+    player.stop();
+    Ok(())
+}
+
+/// Ручной переход к следующему треку.
+#[tauri::command]
+pub async fn next_track(_app: AppHandle, player: State<'_, PlayerHandle>) -> Result<(), String> {
+    player.next_track();
+    Ok(())
+}
+
+/// Ручной переход к предыдущему треку (позиция > 3000 мс — рестарт текущего).
+#[tauri::command]
+pub async fn previous_track(_app: AppHandle, player: State<'_, PlayerHandle>) -> Result<(), String> {
+    player.prev_track();
+    Ok(())
+}
+
+/// Перемотка активного трека, мс (клампится к [0, duration] в плеере).
+#[tauri::command]
+pub async fn seek(player: State<'_, PlayerHandle>, position_ms: i64) -> Result<(), String> {
+    player.seek(position_ms);
+    Ok(())
+}
+
+/// Громкость, 0.0..=1.0; вне диапазона — ошибка (клампинг делает плеер,
+/// но контракт команды требует валидный вход).
+#[tauri::command]
+pub async fn set_volume(player: State<'_, PlayerHandle>, volume: f64) -> Result<(), String> {
+    if !(0.0..=1.0).contains(&volume) {
+        return Err(format!("Громкость должна быть в диапазоне 0.0..=1.0, получено: {volume}"));
+    }
+    player.set_volume(volume as f32);
+    Ok(())
+}
+
+/// Случайный порядок вкл/выкл.
+#[tauri::command]
+pub async fn set_shuffle(player: State<'_, PlayerHandle>, shuffle: bool) -> Result<(), String> {
+    player.set_shuffle(shuffle);
+    Ok(())
+}
+
+/// Режим повтора: "off" | "all" | "one".
+#[tauri::command]
+pub async fn set_repeat(player: State<'_, PlayerHandle>, mode: RepeatMode) -> Result<(), String> {
+    player.set_repeat(mode);
+    Ok(())
+}
+
+/// Снимок состояния плеера (чтение под lock, запросов в аудио-поток нет).
+#[tauri::command]
+pub async fn player_state(player: State<'_, PlayerHandle>) -> Result<PlayerSnapshot, String> {
+    Ok(player.snapshot())
+}
+
+// ---------------------------------------------------------------------------
+// Фоновые потоки событий воспроизведения (задача 3.4)
+// ---------------------------------------------------------------------------
+
+/// Кандидат события прослушивания: из emitter-потока в поток-писатель БД.
+/// Пороговое решение (completed / partial / пропустить) принимает поток-писатель
+/// — «сторона вызова» [`db::record_play_event`].
+#[derive(Debug, Clone, Copy)]
+pub struct PlayCandidate {
+    pub track_id: i64,
+    pub played_ms: i64,
+    /// `true` — естественный EOS декодера.
+    pub completed: bool,
+}
+
+/// Пороговое решение о записи события прослушивания (спека фазы 3, пороги
+/// зафиксированы): `Some(true)` — completed, `Some(false)` — partial,
+/// `None` — без события (защита «7 главных альбомов» от скипов).
+fn play_event_decision(played_ms: i64, duration_ms: i64, reached_eos: bool) -> Option<bool> {
+    // Естественный конец трека — всегда completed; для переключений сверяемся
+    // с порогом 90% длительности (целочисленно: 10·played >= 9·duration).
+    let completed = reached_eos || (duration_ms > 0 && played_ms * 10 >= duration_ms * 9);
+    if completed {
+        return Some(true);
+    }
+    if played_ms >= PARTIAL_SWITCH_MIN_MS {
+        return Some(false);
+    }
+    None
+}
+
+/// Текущее время, мс от эпохи Unix (0 — если часы системно некорректны).
+fn unix_ms_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(0))
+        .unwrap_or(0)
+}
+
+/// Пишет событие прослушивания в БД: решение по порогам + [`db::record_play_event`].
+fn record_listened(conn: &mut Connection, candidate: &PlayCandidate) -> Result<(), String> {
+    let duration_ms: i64 = conn
+        .query_row(
+            "SELECT duration_ms FROM tracks WHERE id = ?1",
+            [candidate.track_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("трек #{}: длительность недоступна, событие не записано: {e}", candidate.track_id))?;
+    let Some(completed) = play_event_decision(candidate.played_ms, duration_ms, candidate.completed)
+    else {
+        // Ниже порога — БЕЗ события.
+        return Ok(());
+    };
+    let event = PlayEvent {
+        track_id: candidate.track_id,
+        played_at: unix_ms_now(),
+        played_ms: candidate.played_ms,
+        completed,
+    };
+    db::record_play_event(conn, event).map_err(|e| format!("не удалось записать событие прослушивания: {e}"))
+}
+
+/// Цикл emitter-потока: ЕДИНСТВЕННЫЙ потребитель [`PlayerHandle::take_event`]
+/// (обязательство ревью 3.3). События плеера → Tauri-события (kebab-case,
+/// camelCase-ключи) и, для `track-ended`, — в очередь поток-писателя БД.
+/// Раз в 100 мс читает снимок плеера: прогресс (`playback-progress`, только
+/// в Playing), смену трека (`track-started`) и состояния (`player-state`).
+/// Никаких emit из аудио/cpal-потоков — только здесь.
+fn emitter_loop(
+    app: AppHandle,
+    player: PlayerHandle,
+    candidates: mpsc::Sender<PlayCandidate>,
+    stop: Arc<AtomicBool>,
+) {
+    let initial = player.snapshot();
+    let mut last_track_id = initial.track_id;
+    let mut last_state = initial.state;
+
+    while !stop.load(Ordering::Acquire) {
+        // Дренаж событий плеера (неблокирующий, канал один на всех).
+        while let Some(event) = player.take_event() {
+            match event {
+                PlayerEvent::TrackEnded { track_id, played_ms, completed, .. } => {
+                    let _ = app.emit(
+                        "track-ended",
+                        serde_json::json!({
+                            "trackId": track_id,
+                            "playedMs": played_ms,
+                            "completed": completed,
+                        }),
+                    );
+                    let _ = candidates.send(PlayCandidate { track_id, played_ms, completed });
+                }
+                PlayerEvent::TrackError { track_id, message, .. } => {
+                    let _ = app.emit(
+                        "track-error",
+                        serde_json::json!({ "trackId": track_id, "message": message }),
+                    );
+                }
+            }
+        }
+
+        // Переходы и прогресс — из снимка (его обновляет внутренний тикер плеера).
+        let snapshot = player.snapshot();
+        if snapshot.track_id != last_track_id {
+            last_track_id = snapshot.track_id;
+            if let Some(track_id) = snapshot.track_id {
+                let _ = app.emit("track-started", serde_json::json!({ "trackId": track_id }));
+            }
+        }
+        if snapshot.state != last_state {
+            last_state = snapshot.state;
+            let _ = app.emit("player-state", serde_json::json!({ "state": snapshot.state }));
+        }
+        if snapshot.state == PlaybackState::Playing {
+            let _ = app.emit(
+                "playback-progress",
+                serde_json::json!({
+                    "trackId": snapshot.track_id,
+                    "positionMs": snapshot.position_ms,
+                    "durationMs": snapshot.duration_ms,
+                }),
+            );
+        }
+
+        thread::sleep(EMITTER_TICK);
+    }
+}
+
+/// Цикл потока-писателя play_events: СОБСТВЕННОЕ соединение БД (`db::open_at`,
+/// WAL + busy_timeout из open_at) — запись не из аудио/cpal-потоков и не под
+/// общим `Mutex<AppState>`. Блокируется на `recv`; выход — по disconnect
+/// канала (flush при завершении приложения дрейнует всё накопленное).
+fn playback_writer_loop(db_path: PathBuf, receiver: mpsc::Receiver<PlayCandidate>) {
+    let mut connection = match db::open_at(&db_path) {
+        Ok(connection) => connection,
+        Err(err) => {
+            eprintln!("EventWriter: БД недоступна, прослушивания не записываются: {err}");
+            return;
+        }
+    };
+    while let Ok(candidate) = receiver.recv() {
+        if let Err(err) = record_listened(&mut connection, &candidate) {
+            eprintln!("EventWriter: {err}");
+        }
+    }
+}
+
+/// Хэндл фоновых потоков событий воспроизведения. Живёт в managed state;
+/// [`PlaybackEventLoop::flush`] вызывается из `RunEvent::Exit`.
+pub struct PlaybackEventLoop {
+    emitter_stop: Arc<AtomicBool>,
+    emitter_thread: Mutex<Option<thread::JoinHandle<()>>>,
+    candidate_sender: Mutex<Option<mpsc::Sender<PlayCandidate>>>,
+    writer_thread: Mutex<Option<thread::JoinHandle<()>>>,
+}
+
+impl PlaybackEventLoop {
+    /// Останавливает emitter, разрывает канал кандидатов и дожидается
+    /// писателя (дрен накопленных событий). Бюджеты ограничены — exit-путь
+    /// блокируется не дольше ~2 с. Повторный вызов безопасен.
+    pub fn flush(&self) {
+        self.emitter_stop.store(true, Ordering::Release);
+        join_bounded(&self.emitter_thread, EMITTER_EXIT_BUDGET);
+        // После выхода emitter'а его клон отправителя уничтожен: dropping
+        // последнего отправителя даёт писателю disconnect после дренажа.
+        if let Some(sender) = self
+            .candidate_sender
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
+            drop(sender);
+        }
+        join_bounded(&self.writer_thread, WRITER_FLUSH_BUDGET);
+    }
+}
+
+/// Ограниченное по времени ожидание завершения потока: `std` join без
+/// таймаута, поэтому сначала поллим `is_finished` в рамках бюджета, затем
+/// join только завершившегося потока. Не дождались — поток завершится вместе
+/// с процессом (emitter увидит stop-флаг, писатель — disconnect канала).
+fn join_bounded(slot: &Mutex<Option<thread::JoinHandle<()>>>, budget: Duration) {
+    let handle = slot
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    let Some(handle) = handle else {
+        return;
+    };
+    let deadline = Instant::now() + budget;
+    while !handle.is_finished() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(5));
+    }
+    if handle.is_finished() {
+        let _ = handle.join();
+    }
+}
+
+/// Запускает emitter-поток и поток-писатель play_events. Вызывается из
+/// `setup`; хэндл управляется через `app.manage(PlaybackEventLoop)`.
+pub fn spawn_playback_event_loop(
+    app: AppHandle,
+    player: PlayerHandle,
+    db_path: PathBuf,
+) -> Result<PlaybackEventLoop, String> {
+    let (candidate_sender, candidate_receiver) = mpsc::channel::<PlayCandidate>();
+    let emitter_stop = Arc::new(AtomicBool::new(false));
+
+    let emitter_thread = thread::Builder::new()
+        .name("mmplayer-playback-emitter".to_owned())
+        .spawn({
+            let app = app.clone();
+            let stop = Arc::clone(&emitter_stop);
+            let candidate_sender = candidate_sender.clone();
+            move || emitter_loop(app, player, candidate_sender, stop)
+        })
+        .map_err(|err| format!("не удалось запустить поток событий плеера: {err}"))?;
+
+    let writer_thread = thread::Builder::new()
+        .name("mmplayer-playback-writer".to_owned())
+        .spawn(move || playback_writer_loop(db_path, candidate_receiver))
+        .map_err(|err| format!("не удалось запустить поток записи прослушиваний: {err}"))?;
+
+    Ok(PlaybackEventLoop {
+        emitter_stop,
+        emitter_thread: Mutex::new(Some(emitter_thread)),
+        candidate_sender: Mutex::new(Some(candidate_sender)),
+        writer_thread: Mutex::new(Some(writer_thread)),
+    })
+}
+
 /// Тестовая команда из шаблона — оставлена для проверки связи фронт/бэк.
 #[tauri::command]
 pub fn greet(name: &str) -> String {
@@ -131,4 +542,79 @@ pub fn greet(name: &str) -> String {
 fn _compile_check(app: &AppHandle) {
     // Убеждаемся, что trait Emitter и Manager доступны в этом модуле.
     let _ = app.path();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mem_conn() -> Connection {
+        let conn = Connection::open_in_memory().expect("in-memory соединение должно открываться");
+        db::init(&conn).expect("схема должна применяться");
+        conn
+    }
+
+    fn insert_playable_track(conn: &Connection, duration_ms: i64) -> i64 {
+        conn.execute(
+            "INSERT INTO tracks (path, title, format, duration_ms, added_at, artist_name, album_title)
+             VALUES (?1, 'Трек', 'flac', ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '', '')",
+            rusqlite::params![format!("C:/music/track_{duration_ms}.flac"), duration_ms],
+        )
+        .expect("трек должен вставляться");
+        conn.last_insert_rowid()
+    }
+
+    #[test]
+    fn play_event_decision_thresholds() {
+        // Естественный EOS — completed независимо от порогов и длительности.
+        assert_eq!(play_event_decision(199_000, 200_000, true), Some(true));
+        assert_eq!(play_event_decision(5_000, 0, true), Some(true));
+        // Ровно 90% длительности — completed (включительно).
+        assert_eq!(play_event_decision(180_000, 200_000, false), Some(true));
+        // Чуть меньше 90% — partial (если отыграно >= 30 с).
+        assert_eq!(play_event_decision(179_999, 200_000, false), Some(false));
+        // partial: >= 30 с, но < 90%.
+        assert_eq!(play_event_decision(30_000, 200_000, false), Some(false));
+        // Ниже порога 30 с — БЕЗ события.
+        assert_eq!(play_event_decision(29_999, 200_000, false), None);
+        // Длительность неизвестна (0) и EOS не достигнут — решает порог 30 с.
+        assert_eq!(play_event_decision(10_000, 0, false), None);
+        assert_eq!(play_event_decision(45_000, 0, false), Some(false));
+    }
+
+    #[test]
+    fn record_listened_writes_completed_partial_and_skips_below_threshold() {
+        let mut conn = mem_conn();
+        let track = insert_playable_track(&conn, 200_000);
+
+        // Partial-переключение (40 с из 200 с) — записано, completed = 0.
+        record_listened(&mut conn, &PlayCandidate { track_id: track, played_ms: 40_000, completed: false })
+            .expect("partial-событие должно записываться");
+        // Ниже порога (29.999 с) — БЕЗ события.
+        record_listened(&mut conn, &PlayCandidate { track_id: track, played_ms: 29_999, completed: false })
+            .expect("ниже порога — тихий пропуск, не ошибка");
+        // Естественный EOS — записан, completed = 1.
+        record_listened(&mut conn, &PlayCandidate { track_id: track, played_ms: 200_000, completed: true })
+            .expect("completed-событие должно записываться");
+
+        let (play_count, total_played_ms): (i64, i64) = conn
+            .query_row(
+                "SELECT play_count, total_played_ms FROM tracks WHERE id = ?1",
+                [track],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(play_count, 2, "ниже порога — события нет");
+        assert_eq!(total_played_ms, 240_000);
+
+        let (events, completed_rows): (i64, i64) = conn
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(completed), 0) FROM play_events WHERE track_id = ?1",
+                [track],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(events, 2);
+        assert_eq!(completed_rows, 1, "только EOS даёт completed = 1");
+    }
 }

@@ -1,0 +1,2295 @@
+//! Ядро плеера: командный канал, snapshot, decode-поток и cpal-вывод.
+//!
+//! ## Архитектура
+//! * [`PlayerHandle`] — публичный API для Tauri-команд (задача 3.4): команды
+//!   через `SyncSender` (bounded 16), снимок состояния под `Arc<RwLock>`,
+//!   атомики (volume/epoch/eos/seek_base_ms/played_frames) и приём событий
+//!   (`TrackEnded`/`TrackError`) через внутренний mpsc с watermark-инвалидацией
+//!   (`stale_below_epoch`, см. [`PlayerHandle::take_event`]).
+//! * Decode-поток — единственный владелец декодера, ресемплера и очереди:
+//!   `recv_timeout`-цикл команд, декодирование в ring buffer, seek, EOS-переход
+//!   через [`PlayerQueue::advance_on_eos`], авто-skip при ошибке файла.
+//! * cpal-поток открывается ЛЕНИВО при первой `Play` (WASAPI-инициализация
+//!   может блокировать — недопустимо в `setup()`). Один `Stream` на время
+//!   жизни приложения; pause/resume через `StreamTrait`; error_callback
+//!   только сигнализирует в канал — пересоздание потока вне колбэка.
+//! * Колбэк данных — ТОЛЬКО: `ring.pop_slice` → `DspPipeline::process_in_place`
+//!   → gain ramp → `played_frames`. Никаких аллокаций, блокирующих локов,
+//!   диска, SQL, логов и emit.
+//!
+//! ## Позиция
+//! Чистая функция [`position_ms`] от целых счётчиков:
+//! `seek_base_ms + (played_frames − output_delay) · 1000 / device_rate`,
+//! с обрезкой по длительности трека ([`clamp_to_duration`]) — flush-тишина
+//! ресемплера и недокрученный underrun не уводят позицию за конец трека.
+//!
+//! ## Синхронизация `ring.clear()`
+//! `SpscRing::clear()` требует остановленных участников (обязательство
+//! ревью 3.1). Перед любой очисткой ring decode-поток: отключает колбэк
+//! (`callback_enabled = false`), ставит cpal-поток на паузу и выдерживает
+//! паузу один период — после этого consumer гарантированно не читает ring.
+//! На EOS-переходе ring уже пуст — `clear()` не вызывается вовсе, переход
+//! происходит без паузы потока.
+//!
+//! ## Shutdown
+//! `panic = "abort"` в release — на Drop не полагаемся: [`PlayerHandle::shutdown`]
+//! отправляет `Shutdown`, ждёт ack-атомик и join'ит decode- и ticker-потоки.
+//! Вызывается из `RunEvent::Exit` (задача 3.4).
+
+use std::fmt;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex, RwLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{BufferSize, OutputCallbackInfo, Stream, StreamConfig};
+use serde::{Deserialize, Serialize};
+use symphonia::core::units::{TimeBase, Timestamp};
+
+use super::decoder::{DecodeStep, Decoder};
+use super::queue::{PlayerQueue, QueueItem};
+use super::resampler::Resampler;
+use super::ring::{SpscRing, CAPACITY};
+use super::RepeatMode;
+use crate::dsp::DspPipeline;
+
+/// Ёмкость командного канала (`SyncSender`, bounded).
+const COMMAND_CHANNEL_CAPACITY: usize = 16;
+
+/// Период опроса команд decode-потоком при активном декодере.
+const COMMAND_POLL_INTERVAL: Duration = Duration::from_millis(20);
+
+/// Период ticker-потока: обновление `position_ms` в snapshot.
+const TICK_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Длительность gain-рампа при смене громкости, мс (спека: 5–10 мс).
+const GAIN_RAMP_MS: f64 = 10.0;
+
+/// Минимальный запас свободного места в ring (сэмплов), при котором decode-поток
+/// продолжает декодирование. Должен быть больше максимального выходного чанка
+/// ресемплера, чтобы выход целиком помещался без частичной записи.
+const RING_FILL_MARGIN_SAMPLES: usize = 4096;
+
+/// Выдержка после паузы cpal-потока перед `ring.clear()`: за это время
+/// завершается последний in-flight колбэк (период WASAPI ≤ 10 мс).
+const CONSUMER_QUIESCE: Duration = Duration::from_millis(25);
+
+/// Частота «виртуального устройства» в headless-режиме (без cpal-потока).
+const VIRTUAL_DEVICE_RATE: u32 = 48_000;
+
+/// Число каналов выходного потока (спека: стерео).
+const OUTPUT_CHANNELS: u16 = 2;
+
+/// Число каналов на входе ресемплера (декодер выдаёт стерео).
+const RESAMPLER_CHANNELS: usize = 2;
+
+/// Таймаут ожидания ack при shutdown.
+const SHUTDOWN_ACK_TIMEOUT: Duration = Duration::from_millis(2000);
+
+/// Шаг опроса ack-атомика при shutdown.
+const SHUTDOWN_ACK_POLL: Duration = Duration::from_millis(5);
+
+/// Порог рестарта текущего трека в `prev` — зеркало приватной константы
+/// `PlayerQueue::RESTART_THRESHOLD_MS` (queue.rs — единый источник правды).
+const PREV_RESTART_THRESHOLD_MS: i64 = 3000;
+
+/// Порог частичного прослушивания при ручном переключении (Next/Prev):
+/// отыграно не меньше — в канал событий уходит `TrackEnded{completed:false}`
+/// для БД (partial-события «7 главных альбомов»); ниже порога — без события
+/// (защита истории от скипов; пороги зафиксированы спекой фазы 3).
+const PARTIAL_SWITCH_THRESHOLD_MS: i64 = 30_000;
+
+// ---------------------------------------------------------------------------
+// Публичные типы
+// ---------------------------------------------------------------------------
+
+/// Состояние воспроизведения (serde-контракт: `"playing" | "paused" | "stopped"`).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PlaybackState {
+    /// Трек играет.
+    Playing,
+    /// Пауза (позиция сохранена).
+    Paused,
+    /// Ничего не воспроизводится.
+    Stopped,
+}
+
+/// Снимок состояния плеера для Tauri-команды `player_state`
+/// (serde-контракт — camelCase).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerSnapshot {
+    /// Состояние воспроизведения.
+    pub state: PlaybackState,
+    /// Идентификатор активного трека в БД (`None` — ничего не играет).
+    pub track_id: Option<i64>,
+    /// Позиция воспроизведения, мс (обрезана по длительности трека).
+    pub position_ms: i64,
+    /// Длительность активного трека, мс (0 — неизвестна).
+    pub duration_ms: i64,
+    /// Громкость, линейный коэффициент 0..1.
+    pub volume: f32,
+    /// Включён ли случайный порядок.
+    pub shuffle: bool,
+    /// Режим повтора.
+    pub repeat: RepeatMode,
+    /// Размер очереди.
+    pub queue_len: usize,
+    /// Позиция активного трека в порядке воспроизведения (`None` — нет активного).
+    pub queue_pos: Option<usize>,
+}
+
+impl PlayerSnapshot {
+    fn initial() -> Self {
+        Self {
+            state: PlaybackState::Stopped,
+            track_id: None,
+            position_ms: 0,
+            duration_ms: 0,
+            volume: 1.0,
+            shuffle: false,
+            repeat: RepeatMode::Off,
+            queue_len: 0,
+            queue_pos: None,
+        }
+    }
+}
+
+/// Команда плеера. Передаётся в decode-поток через `SyncSender` bounded 16.
+#[derive(Debug)]
+pub enum PlayerCommand {
+    /// Заменить очередь и начать воспроизведение с `start_index`.
+    Play { items: Vec<QueueItem>, start_index: usize },
+    /// Добавить треки в конец очереди без прерывания воспроизведения.
+    Enqueue { items: Vec<QueueItem> },
+    /// Пауза.
+    Pause,
+    /// Продолжить воспроизведение.
+    Resume,
+    /// Остановить (очередь сохраняется).
+    Stop,
+    /// Перемотать активный трек, мс (клампится к [0, duration]).
+    Seek { position_ms: i64 },
+    /// Громкость, линейный коэффициент 0..1 (вне диапазона — клампится).
+    SetVolume(f32),
+    /// Случайный порядок вкл/выкл.
+    SetShuffle(bool),
+    /// Режим повтора.
+    SetRepeat(RepeatMode),
+    /// Ручной переход к следующему треку (конец очереди при repeat=Off — стоп).
+    Next,
+    /// Ручной переход к предыдущему треку (порог 3000 мс — рестарт).
+    Prev,
+    /// Остановить потоки и завершиться (ack + join — в [`PlayerHandle::shutdown`]).
+    Shutdown,
+}
+
+/// Событие плеера для слоя Tauri (задача 3.4): EOF/ошибки трека.
+///
+/// `epoch` — значение счётчика очереди в момент события; приёмник
+/// ([`PlayerHandle::take_event`]) доставляет события с epoch не ниже
+/// watermark (`stale_below_epoch`): seek/смена очереди инвалидируют уже
+/// отправленные сигналы, а переходы, бампящие epoch сами по себе
+/// (EOS-автопереход, авто-skip), остаются доставляемыми.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlayerEvent {
+    /// Трек доиграл до конца (естественный EOS или авто-skip после ошибки).
+    TrackEnded {
+        /// Epoch очереди в момент события.
+        epoch: u64,
+        /// Идентификатор трека.
+        track_id: i64,
+        /// Сколько было отыграно, мс.
+        played_ms: i64,
+        /// `true` — естественный конец трека; `false` — прерван ошибкой/skip'ом.
+        completed: bool,
+    },
+    /// Ошибка открытия или декодирования файла (для события `track-error`).
+    TrackError {
+        /// Epoch очереди в момент события.
+        epoch: u64,
+        /// Идентификатор трека.
+        track_id: i64,
+        /// Описание ошибки.
+        message: String,
+    },
+}
+
+impl PlayerEvent {
+    fn epoch(&self) -> u64 {
+        match self {
+            PlayerEvent::TrackEnded { epoch, .. } | PlayerEvent::TrackError { epoch, .. } => *epoch,
+        }
+    }
+}
+
+/// Ошибки плеера, не зависящие от конкретного трека.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlayerError {
+    /// Системного устройства вывода нет.
+    NoOutputDevice,
+    /// Устройство есть, но поток открыть не удалось.
+    DeviceInit(String),
+}
+
+impl fmt::Display for PlayerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PlayerError::NoOutputDevice => write!(f, "no output device available"),
+            PlayerError::DeviceInit(message) => write!(f, "device init failed: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for PlayerError {}
+
+// ---------------------------------------------------------------------------
+// Чистые функции расчёта позиции и громкости
+// ---------------------------------------------------------------------------
+
+/// Позиция воспроизведения, мс — чистая функция от целых счётчиков.
+///
+/// `seek_base_ms` — база после seek (`time_base.calc_time(actual_ts)` в мс;
+/// после нового трека — 0); `played_frames` — кадры, отданные в устройство;
+/// `output_delay_frames` — задержка ресемплера в кадрах устройства (вычитается,
+/// насыщение у нуля); `device_rate` — частота устройства (0 → безопасный
+/// fallback: вернуть базу без пересчёта).
+pub fn position_ms(seek_base_ms: i64, played_frames: u64, output_delay_frames: u64, device_rate: u32) -> i64 {
+    if device_rate == 0 {
+        return seek_base_ms;
+    }
+    let effective_frames = played_frames.saturating_sub(output_delay_frames);
+    let elapsed_ms = effective_frames.saturating_mul(1000) / u64::from(device_rate);
+    seek_base_ms + i64::try_from(elapsed_ms).unwrap_or(0)
+}
+
+/// Обрезает позицию по длительности трека: инвариант спеки — позиция не уезжает
+/// за конец трека (flush-тишина ресемплера и underrun не учитываются).
+/// Неизвестная длительность (≤ 0) — обрезается только нижняя граница.
+pub fn clamp_to_duration(position_ms: i64, duration_ms: i64) -> i64 {
+    if duration_ms > 0 {
+        position_ms.clamp(0, duration_ms)
+    } else {
+        position_ms.max(0)
+    }
+}
+
+/// Целевой шаг gain-рампа на кадр: за [`GAIN_RAMP_MS`] мс — полный переход.
+/// Нулевая частота устройства — мгновенный переход.
+pub fn gain_step_for_rate(device_rate: u32) -> f32 {
+    if device_rate == 0 {
+        return 1.0;
+    }
+    let ramp_frames = (f64::from(device_rate) * GAIN_RAMP_MS / 1000.0).max(1.0);
+    (1.0 / ramp_frames as f32) as f32
+}
+
+/// Линейный рамп громкости на один кадр: `current` приближается к `target`
+/// максимум на `max_step`. Гарантирует значение в [0, 1]; вырожденный шаг
+/// (≤ 0 / NaN) и нечисловая цель не зависают на промежуточном значении.
+pub fn ramp_gain_toward(current: f32, target: f32, max_step: f32) -> f32 {
+    // Нечисловая цель — мгновенная тишина, без пошагового спуска.
+    if !target.is_finite() {
+        return 0.0;
+    }
+    let target = target.clamp(0.0, 1.0);
+    if !max_step.is_finite() || max_step <= 0.0 {
+        return target;
+    }
+    if current < target {
+        (current + max_step).min(target)
+    } else {
+        (current - max_step).max(target)
+    }
+}
+
+/// Приводит громкость команды к допустимому диапазону [0, 1];
+/// нечисловые значения трактуется как 0 (тишина), а не как паника.
+fn normalize_volume(volume: f32) -> f32 {
+    if volume.is_finite() {
+        volume.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Пересчёт `actual_ts` (тики time_base дорожки) в миллисекунды.
+/// Без time_base или при переполнении — fallback на запрошенную позицию.
+fn actual_ts_to_ms(actual_ts: u64, fallback_ms: i64, time_base: Option<TimeBase>) -> i64 {
+    let Some(time_base) = time_base else {
+        return fallback_ms;
+    };
+    let ticks = i64::try_from(actual_ts).unwrap_or(0);
+    match time_base.calc_time(Timestamp::new(ticks)) {
+        Some(time) => i64::try_from(time.as_millis()).unwrap_or(fallback_ms),
+        None => fallback_ms,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Общее состояние (атомики + snapshot + ring)
+// ---------------------------------------------------------------------------
+
+/// Состояние, разделяемое decode-потоком, cpal-колбэком, ticker-потоком
+/// и `PlayerHandle`.
+struct Shared {
+    /// Снимок состояния (serde-контракт для `player_state`).
+    snap: RwLock<PlayerSnapshot>,
+    /// SPSC ring buffer: decode-поток — продюсер, колбэк — потребитель.
+    ring: SpscRing,
+    /// DSP-тракт (сейчас Bypass) — вызывается из колбэка.
+    dsp: DspPipeline,
+    /// Целевая громкость: биты f32, линейный 0..1.
+    volume: AtomicU32,
+    /// Зеркало epoch очереди — штамп событий из cpal error_callback
+    /// и тестовый доступ (инвалидация событий — `stale_below_epoch`).
+    epoch: AtomicU64,
+    /// Watermark инвалидации событий: события с epoch ниже этого значения
+    /// устарели. Бампается ТОЛЬКО при настоящей смене контекста прослушивания
+    /// (set_queue в `handle_play`, note_seek в `handle_seek`) — авто-переходы
+    /// (EOS-переход, авто-skip), бампящие epoch очереди, watermark не двигают.
+    stale_below_epoch: AtomicU64,
+    /// EOS декодера: все данные трека отданы в ring.
+    eos: AtomicBool,
+    /// База позиции после seek, мс (0 после нового трека).
+    seek_base_ms: AtomicI64,
+    /// Кадры, отданные в устройство (инкрементирует только колбэк).
+    played_frames: AtomicU64,
+    /// Частота устройства, Гц (0 — устройство ещё не открыто).
+    device_rate: AtomicU32,
+    /// Задержка ресемплера, кадров устройства.
+    output_delay_frames: AtomicU64,
+    /// Разрешение на работу data-колбэка (false → тишина без обращения к ring).
+    callback_enabled: AtomicBool,
+    /// Ack команды Shutdown.
+    shutdown_ack: AtomicBool,
+    /// Канал событий для слоя Tauri (задача 3.4).
+    events: mpsc::Sender<PlayerEvent>,
+}
+
+impl Shared {
+    fn new(events: mpsc::Sender<PlayerEvent>) -> Self {
+        Self {
+            snap: RwLock::new(PlayerSnapshot::initial()),
+            ring: SpscRing::new(),
+            dsp: DspPipeline::new(),
+            volume: AtomicU32::new(1.0f32.to_bits()),
+            epoch: AtomicU64::new(0),
+            stale_below_epoch: AtomicU64::new(0),
+            eos: AtomicBool::new(false),
+            seek_base_ms: AtomicI64::new(0),
+            played_frames: AtomicU64::new(0),
+            device_rate: AtomicU32::new(0),
+            output_delay_frames: AtomicU64::new(0),
+            callback_enabled: AtomicBool::new(false),
+            shutdown_ack: AtomicBool::new(false),
+            events,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Зеркало позиции очереди
+// ---------------------------------------------------------------------------
+
+/// Зеркало `queue_len`/`queue_pos` для `PlayerSnapshot`.
+///
+/// `PlayerQueue` (3.2) не раскрывает внутренние `items`/`order`/`pos`, а менять
+/// queue.rs вне её задачи нельзя — поэтому decode-поток ведёт собственное
+/// отражение, синхронизируемое в тех же точках, где вызываются методы очереди
+/// (семантика переходов зафиксирована тестами queue.rs и зеркала).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct QueueMirror {
+    len: usize,
+    pos: Option<usize>,
+    repeat: RepeatMode,
+}
+
+impl QueueMirror {
+    fn new() -> Self {
+        Self {
+            len: 0,
+            pos: None,
+            repeat: RepeatMode::Off,
+        }
+    }
+
+    /// Зеркало `PlayerQueue::set_queue` (клампинг `start_index` — как в очереди).
+    fn set_queue(&mut self, len: usize, start_index: usize) {
+        self.len = len;
+        self.pos = if len == 0 { None } else { Some(start_index.min(len - 1)) };
+    }
+
+    /// Зеркало перехода `next`/`advance_on_eos`: `returned == false` очередь
+    /// обрабатывает без смены позиции.
+    fn on_advance(&mut self, returned: bool) {
+        if !returned {
+            return;
+        }
+        if self.repeat == RepeatMode::One {
+            return; // рестарт текущего трека — позиция не меняется
+        }
+        match self.pos {
+            None => self.pos = Some(0), // старт с первого элемента порядка
+            Some(pos) => {
+                if pos + 1 < self.len {
+                    self.pos = Some(pos + 1);
+                } else {
+                    // Дошли до конца порядка, но Some вернулся — только repeat=All.
+                    self.pos = Some(0);
+                }
+            }
+        }
+    }
+
+    /// Зеркало `PlayerQueue::prev(position_ms)`.
+    fn on_prev(&mut self, position_ms: i64, returned: bool) {
+        if !returned {
+            return;
+        }
+        if position_ms > PREV_RESTART_THRESHOLD_MS {
+            return; // рестарт текущего трека — позиция не меняется
+        }
+        match self.pos {
+            Some(0) => match self.repeat {
+                // repeat=One — рестарт текущего трека, позиция сохраняется.
+                RepeatMode::One => {}
+                // Some вернулся на первом элементе — wrap на последний
+                // (repeat=All; Off недостижим, wrap оставлен defensive).
+                RepeatMode::All | RepeatMode::Off => self.pos = Some(self.len - 1),
+            },
+            Some(pos) => self.pos = Some(pos - 1),
+            None => {
+                // Недостижимо: prev без активного трека возвращает None.
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Decode-поток
+// ---------------------------------------------------------------------------
+
+/// Владелец декодера/ресемплера/очереди. Живёт в выделенном потоке.
+struct PlayerWorker {
+    queue: PlayerQueue,
+    mirror: QueueMirror,
+    decoder: Option<Decoder>,
+    resampler: Option<Resampler>,
+    /// Кадры, ещё не отданные ресемплеру (ждут полной группы `input_frames_next`).
+    pending_input: Vec<f32>,
+    /// Готовые сэмплы, ещё не полностью записанные в ring (backpressure).
+    pending_output: Vec<f32>,
+    /// Скретч выхода `Decoder::next_chunk` (переиспользуется между пакетами).
+    chunk_scratch: Vec<f32>,
+    stream: Option<Stream>,
+    stream_playing: bool,
+    device_rate: u32,
+    duration_ms: i64,
+    current_track_id: Option<i64>,
+    state: PlaybackState,
+    /// Epoch, для которого EOS уже обработан (guard от повторного срабатывания).
+    handled_eos_epoch: Option<u64>,
+    shared: Arc<Shared>,
+    cmd_rx: Receiver<PlayerCommand>,
+    /// Открытие cpal-потока (prod); `None` — headless-режим (без устройства).
+    opener: Option<Box<dyn FnMut() -> Result<(Stream, u32), PlayerError> + Send>>,
+}
+
+impl PlayerWorker {
+    fn new(
+        cmd_rx: Receiver<PlayerCommand>,
+        shared: Arc<Shared>,
+        opener: Option<Box<dyn FnMut() -> Result<(Stream, u32), PlayerError> + Send>>,
+    ) -> Self {
+        Self {
+            queue: PlayerQueue::new(),
+            mirror: QueueMirror::new(),
+            decoder: None,
+            resampler: None,
+            pending_input: Vec::new(),
+            pending_output: Vec::new(),
+            chunk_scratch: Vec::new(),
+            stream: None,
+            stream_playing: false,
+            device_rate: 0,
+            duration_ms: 0,
+            current_track_id: None,
+            state: PlaybackState::Stopped,
+            handled_eos_epoch: None,
+            shared,
+            cmd_rx,
+            opener,
+        }
+    }
+
+    /// Главный цикл decode-потока. При отсутствии активного декодера блокируется
+    /// в `recv` (без холостого опроса), иначе — `recv_timeout` + декодирование.
+    fn run(mut self) {
+        loop {
+            let command = if self.decoder.is_none() {
+                match self.cmd_rx.recv() {
+                    Ok(command) => command,
+                    Err(_) => break, // PlayerHandle уничтожен
+                }
+            } else {
+                match self.cmd_rx.recv_timeout(COMMAND_POLL_INTERVAL) {
+                    Ok(command) => command,
+                    Err(RecvTimeoutError::Timeout) => {
+                        self.service_playback();
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            };
+            if self.handle_command(command) {
+                break;
+            }
+            self.service_playback();
+        }
+
+        // Финальная пауза потока — подстраховка (Shutdown уже ставит на паузу).
+        if let Some(stream) = &self.stream {
+            let _ = stream.pause();
+        }
+    }
+
+    // -- команды -------------------------------------------------------------
+
+    /// Обрабатывает команду; возвращает `true` — завершить поток.
+    fn handle_command(&mut self, command: PlayerCommand) -> bool {
+        match command {
+            PlayerCommand::Play { items, start_index } => {
+                self.handle_play(items, start_index);
+                false
+            }
+            PlayerCommand::Enqueue { items } => {
+                self.handle_enqueue(items);
+                false
+            }
+            PlayerCommand::Pause => {
+                self.handle_pause();
+                false
+            }
+            PlayerCommand::Resume => {
+                self.handle_resume();
+                false
+            }
+            PlayerCommand::Stop => {
+                self.handle_stop();
+                false
+            }
+            PlayerCommand::Seek { position_ms } => {
+                self.handle_seek(position_ms);
+                false
+            }
+            PlayerCommand::SetVolume(volume) => {
+                self.handle_set_volume(volume);
+                false
+            }
+            PlayerCommand::SetShuffle(shuffle) => {
+                self.queue.set_shuffle(shuffle);
+                self.write_snapshot(|snapshot| snapshot.shuffle = shuffle);
+                false
+            }
+            PlayerCommand::SetRepeat(mode) => {
+                self.queue.set_repeat(mode);
+                self.mirror.repeat = mode;
+                self.write_snapshot(|snapshot| snapshot.repeat = mode);
+                false
+            }
+            PlayerCommand::Next => {
+                self.handle_next();
+                false
+            }
+            PlayerCommand::Prev => {
+                self.handle_prev();
+                false
+            }
+            PlayerCommand::Shutdown => {
+                if let Some(stream) = &self.stream {
+                    let _ = stream.pause();
+                }
+                self.stream_playing = false;
+                self.shared.shutdown_ack.store(true, Ordering::Release);
+                true
+            }
+        }
+    }
+
+    fn handle_play(&mut self, items: Vec<QueueItem>, start_index: usize) {
+        let queue_len = items.len();
+        self.queue.set_queue(items, start_index);
+        self.mirror.set_queue(queue_len, start_index);
+        self.sync_queue_state();
+        // Новая очередь инвалидирует события прошлой сессии прослушивания.
+        self.publish_event_watermark();
+        match self.queue.current().cloned() {
+            Some(item) => self.begin_track(item),
+            None => self.finish_queue(0), // пустая очередь — ничего не играет
+        }
+    }
+
+    /// Добавляет треки в конец очереди (команда `enqueue` из 3.4). Активное
+    /// воспроизведение не прерывается; `PlayerQueue::enqueue` не трогает
+    /// позицию и epoch — синхронизируется только `queue_len` в снимке.
+    fn handle_enqueue(&mut self, items: Vec<QueueItem>) {
+        let added = items.len();
+        if added == 0 {
+            return;
+        }
+        self.queue.enqueue(items);
+        self.mirror.len += added;
+        let queue_len = self.mirror.len;
+        self.write_snapshot(move |snapshot| snapshot.queue_len = queue_len);
+    }
+
+    fn handle_pause(&mut self) {
+        if self.state != PlaybackState::Playing || self.decoder.is_none() {
+            return;
+        }
+        self.quiesce_consumer();
+        let position_ms = self.current_position_ms();
+        self.set_state(PlaybackState::Paused);
+        self.write_snapshot(|snapshot| snapshot.position_ms = position_ms);
+    }
+
+    fn handle_resume(&mut self) {
+        if self.state != PlaybackState::Paused || self.decoder.is_none() {
+            return;
+        }
+        self.resume_consumer(true);
+        self.set_state(PlaybackState::Playing);
+    }
+
+    fn handle_stop(&mut self) {
+        if self.state == PlaybackState::Stopped && self.decoder.is_none() {
+            return;
+        }
+        self.quiesce_consumer();
+        self.shared.ring.clear();
+        self.pending_input.clear();
+        self.pending_output.clear();
+        self.decoder = None;
+        self.resampler = None;
+        self.shared.eos.store(false, Ordering::Release);
+        self.shared.seek_base_ms.store(0, Ordering::Release);
+        self.shared.played_frames.store(0, Ordering::Release);
+        self.handled_eos_epoch = None;
+        self.duration_ms = 0;
+        self.current_track_id = None;
+        self.set_state(PlaybackState::Stopped);
+        self.write_snapshot(|snapshot| {
+            snapshot.track_id = None;
+            snapshot.position_ms = 0;
+            snapshot.duration_ms = 0;
+            // Очередь сохраняется: queue_len/queue_pos не трогаем.
+        });
+    }
+
+    fn handle_seek(&mut self, requested_ms: i64) {
+        if self.decoder.is_none() {
+            return; // нет активного трека — seek не имеет смысла
+        }
+        let target_ms = if self.duration_ms > 0 {
+            requested_ms.clamp(0, self.duration_ms)
+        } else {
+            requested_ms.max(0)
+        };
+        let was_playing = self.state == PlaybackState::Playing;
+        // Обязательство ревью 3.1: ring.clear() — только при остановленном
+        // потребителе. Отключаем колбэк и ставим cpal-поток на паузу.
+        self.quiesce_consumer();
+
+        let (seek_result, time_base) = match self.decoder.as_mut() {
+            Some(decoder) => (decoder.seek(target_ms), decoder.time_base()),
+            None => return,
+        };
+
+        match seek_result {
+            Ok(actual_ts) => {
+                self.shared.ring.clear();
+                self.pending_input.clear();
+                self.pending_output.clear();
+                if let Some(resampler) = self.resampler.as_mut() {
+                    resampler.reset();
+                }
+                let seek_base_ms = actual_ts_to_ms(actual_ts, target_ms, time_base);
+                self.shared.seek_base_ms.store(seek_base_ms, Ordering::Release);
+                self.shared.played_frames.store(0, Ordering::Release);
+                self.shared.eos.store(false, Ordering::Release);
+                self.handled_eos_epoch = None;
+                self.queue.note_seek();
+                self.sync_queue_state();
+                // Seek инвалидирует события текущего прослушивания.
+                self.publish_event_watermark();
+                self.write_snapshot(|snapshot| snapshot.position_ms = target_ms);
+                self.resume_consumer(was_playing);
+            }
+            Err(err) => {
+                // Seek не удался: продолжаем с прежней позиции (ring не очищался).
+                self.resume_consumer(was_playing);
+                let epoch = self.queue.epoch();
+                let track_id = self.current_track_id.unwrap_or(0);
+                self.send_event(PlayerEvent::TrackError {
+                    epoch,
+                    track_id,
+                    message: format!("seek failed: {err}"),
+                });
+            }
+        }
+    }
+
+    fn handle_set_volume(&mut self, volume: f32) {
+        let clamped = normalize_volume(volume);
+        self.shared.volume.store(clamped.to_bits(), Ordering::Release);
+        self.write_snapshot(|snapshot| snapshot.volume = clamped);
+    }
+
+    /// Частичное прослушивание при ручном переключении: отыграно не меньше
+    /// [`PARTIAL_SWITCH_THRESHOLD_MS`] — событие `TrackEnded{completed:false}`
+    /// (решение «completed по 90% длительности» принимает слой записи БД).
+    /// Шлётся ДО смены активного трека: событие штампуется epoch завершающегося
+    /// прослушивания и остаётся доставляемым (watermark его не двигает).
+    fn send_partial_on_switch(&mut self, played_ms: i64) {
+        if played_ms < PARTIAL_SWITCH_THRESHOLD_MS {
+            return;
+        }
+        let epoch = self.queue.epoch();
+        let track_id = self.current_track_id.unwrap_or(0);
+        self.send_event(PlayerEvent::TrackEnded {
+            epoch,
+            track_id,
+            played_ms,
+            completed: false,
+        });
+    }
+
+    fn handle_next(&mut self) {
+        let played_ms = self.current_position_ms();
+        self.send_partial_on_switch(played_ms);
+        let next_item = self.queue.next();
+        self.mirror.on_advance(next_item.is_some());
+        self.sync_queue_state();
+        match next_item {
+            Some(item) => self.begin_track(item),
+            None => self.handle_stop(), // конец очереди при repeat=Off
+        }
+    }
+
+    fn handle_prev(&mut self) {
+        let current_ms = self.current_position_ms();
+        // Рестарт (позиция > 3000 мс) — тоже завершившееся прослушивание:
+        // partial-событие шлётся до queue.prev независимо от его исхода.
+        self.send_partial_on_switch(current_ms);
+        let prev_item = self.queue.prev(current_ms);
+        self.mirror.on_prev(current_ms, prev_item.is_some());
+        self.sync_queue_state();
+        if let Some(item) = prev_item {
+            self.begin_track(item);
+        }
+    }
+
+    // -- запуск трека и переходы ----------------------------------------------
+
+    /// Запускает трек (и пропускает битые файлы). Вызывается из Play/Next/Prev/
+    /// EOS-перехода; при запуске очищает ring (с остановкой колбэка).
+    fn begin_track(&mut self, first_item: QueueItem) {
+        if let Err(err) = self.ensure_stream() {
+            let epoch = self.queue.epoch();
+            let track_id = first_item.track_id;
+            self.send_event(PlayerEvent::TrackError {
+                epoch,
+                track_id,
+                message: err.to_string(),
+            });
+            self.finish_queue(0);
+            return;
+        }
+
+        self.quiesce_consumer();
+        self.shared.ring.clear();
+        self.pending_input.clear();
+        self.pending_output.clear();
+        self.shared.eos.store(false, Ordering::Release);
+        self.handled_eos_epoch = None;
+
+        // Цепочка авто-skip: битые файлы пропускаются до первого открывшегося.
+        // Кап по числу неудач защищает от вечного цикла skip'ов при repeat=One/All.
+        let failure_cap = self.mirror.len.max(1);
+        let mut failures = 0usize;
+        let mut cursor = Some(first_item);
+        let mut opened: Option<(Decoder, QueueItem)> = None;
+
+        while let Some(item) = cursor {
+            match Decoder::open(&item.path) {
+                Ok(decoder) => {
+                    opened = Some((decoder, item));
+                    break;
+                }
+                Err(err) => {
+                    let epoch = self.queue.epoch();
+                    self.send_event(PlayerEvent::TrackError {
+                        epoch,
+                        track_id: item.track_id,
+                        message: err.to_string(),
+                    });
+                    failures += 1;
+                    let next_item = self.queue.advance_on_eos();
+                    self.mirror.on_advance(next_item.is_some());
+                    self.sync_queue_state();
+                    cursor = next_item;
+                    if failures >= failure_cap {
+                        break;
+                    }
+                }
+            }
+        }
+
+        match opened {
+            Some((decoder, item)) => self.activate_decoder(decoder, item),
+            None => {
+                self.decoder = None;
+                self.resampler = None;
+                let played_ms = self.current_position_ms();
+                self.finish_queue(played_ms);
+            }
+        }
+    }
+
+    /// Активирует открытый декодер: ресемплер, сброс счётчиков, snapshot.
+    fn activate_decoder(&mut self, decoder: Decoder, item: QueueItem) {
+        let duration_ms = if item.duration_ms > 0 { item.duration_ms } else { decoder.duration_ms() };
+        let track_rate = decoder.sample_rate();
+        self.decoder = Some(decoder);
+
+        // Ошибка конструирования ресемплера → bypass: частоты валидны, тракт
+        // продолжит работу (решение зафиксировано: надёжность важнее темпа
+        // на экзотических конфигурациях частот).
+        let resampler = Resampler::new(track_rate, self.device_rate, RESAMPLER_CHANNELS)
+            .ok()
+            .flatten();
+        let delay_frames = resampler
+            .as_ref()
+            .map(|resampler| resampler.output_delay() as u64)
+            .unwrap_or(0);
+        self.resampler = resampler;
+        self.shared.output_delay_frames.store(delay_frames, Ordering::Release);
+        self.shared.seek_base_ms.store(0, Ordering::Release);
+        self.shared.played_frames.store(0, Ordering::Release);
+        self.shared.eos.store(false, Ordering::Release);
+        self.duration_ms = duration_ms;
+        self.current_track_id = Some(item.track_id);
+        self.set_state(PlaybackState::Playing);
+
+        let queue_len = self.mirror.len;
+        let queue_pos = self.mirror.pos;
+        self.write_snapshot(|snapshot| {
+            snapshot.track_id = Some(item.track_id);
+            snapshot.duration_ms = duration_ms;
+            snapshot.position_ms = 0;
+            snapshot.queue_len = queue_len;
+            snapshot.queue_pos = queue_pos;
+        });
+
+        self.resume_consumer(true);
+    }
+
+    /// Естественный конец трека: событие, авто-переход по очереди.
+    fn handle_eos(&mut self) {
+        let epoch = self.queue.epoch();
+        self.handled_eos_epoch = Some(epoch);
+        let (track_id, played_ms) = self.current_track_context();
+        self.send_event(PlayerEvent::TrackEnded {
+            epoch,
+            track_id,
+            played_ms,
+            completed: true,
+        });
+        let next_item = self.queue.advance_on_eos();
+        self.mirror.on_advance(next_item.is_some());
+        self.sync_queue_state();
+        match next_item {
+            Some(item) => self.begin_track(item),
+            None => self.finish_queue(played_ms),
+        }
+    }
+
+    /// Ошибка декодирования: события + авто-skip к следующему треку.
+    fn on_track_error(&mut self, message: String) {
+        let epoch = self.queue.epoch();
+        let (track_id, played_ms) = self.current_track_context();
+        self.send_event(PlayerEvent::TrackError {
+            epoch,
+            track_id,
+            message,
+        });
+        self.send_event(PlayerEvent::TrackEnded {
+            epoch,
+            track_id,
+            played_ms,
+            completed: false,
+        });
+        let next_item = self.queue.advance_on_eos();
+        self.mirror.on_advance(next_item.is_some());
+        self.sync_queue_state();
+        match next_item {
+            Some(item) => self.begin_track(item),
+            None => self.finish_queue(played_ms),
+        }
+    }
+
+    /// Очередь исчерпана: стоп, декодер закрыт, snapshot приведён к Stopped.
+    fn finish_queue(&mut self, played_ms: i64) {
+        self.decoder = None;
+        self.resampler = None;
+        self.quiesce_consumer();
+        self.shared.ring.clear();
+        self.pending_input.clear();
+        self.pending_output.clear();
+        self.shared.eos.store(false, Ordering::Release);
+        self.shared.seek_base_ms.store(0, Ordering::Release);
+        self.shared.played_frames.store(0, Ordering::Release);
+        self.handled_eos_epoch = None;
+        self.duration_ms = 0;
+        self.current_track_id = None;
+        self.set_state(PlaybackState::Stopped);
+
+        let queue_len = self.mirror.len;
+        let queue_pos = self.mirror.pos;
+        self.write_snapshot(|snapshot| {
+            snapshot.track_id = None;
+            snapshot.position_ms = played_ms;
+            snapshot.duration_ms = 0;
+            snapshot.queue_len = queue_len;
+            snapshot.queue_pos = queue_pos;
+        });
+    }
+
+    // -- сервис декодирования --------------------------------------------------
+
+    /// Очередной шаг сервиса: выталкивает готовый выход в ring и декодирует
+    /// новые пакеты, пока есть место. EOS-переход — только при осушенном ring.
+    fn service_playback(&mut self) {
+        if self.decoder.is_none() {
+            return;
+        }
+        if self.shared.eos.load(Ordering::Acquire) {
+            // На паузе потребитель стоит — EOS-переход откладывается до Resume.
+            if self.state == PlaybackState::Paused {
+                return;
+            }
+            // Хвост трека, не поместившийся в ring при финализации, доталкиваем:
+            // иначе потребитель осушит ring, а хвост так и не будет отдан.
+            if !self.pending_output.is_empty() {
+                self.flush_pending_output();
+            }
+            if self.shared.ring.is_empty() && self.pending_output.is_empty() {
+                let epoch = self.queue.epoch();
+                if self.handled_eos_epoch != Some(epoch) {
+                    self.handle_eos();
+                }
+            }
+            return;
+        }
+
+        loop {
+            if !self.pending_output.is_empty() {
+                self.flush_pending_output();
+                if !self.pending_output.is_empty() {
+                    // Ring полон: ждём потребителя, команды обработаются в цикле run().
+                    break;
+                }
+            }
+            if self.shared.eos.load(Ordering::Acquire) {
+                break;
+            }
+            let free = CAPACITY.saturating_sub(self.shared.ring.len());
+            if free < RING_FILL_MARGIN_SAMPLES {
+                break;
+            }
+            if !self.decode_and_push_one() {
+                break;
+            }
+        }
+    }
+
+    /// Декодирует один пакет; `false` — конец потока (eos выставлен) или ошибка.
+    fn decode_and_push_one(&mut self) -> bool {
+        let step = match self.decoder.as_mut() {
+            Some(decoder) => decoder.next_chunk(&mut self.chunk_scratch),
+            None => return false,
+        };
+        match step {
+            Ok(DecodeStep::Chunk) => {
+                self.feed_chunk();
+                true
+            }
+            Ok(DecodeStep::End) => {
+                self.finalize_track_tail();
+                false
+            }
+            Err(err) => {
+                self.on_track_error(err.to_string());
+                false
+            }
+        }
+    }
+
+    /// Прогоняет свежедекодированный чанк через ресемплер (или bypass) и
+    /// дописывает во `pending_output` для последующей записи в ring.
+    fn feed_chunk(&mut self) {
+        if self.resampler.is_none() {
+            // Bypass: декодер уже выдаёт стерео на частоте устройства.
+            self.pending_output.extend_from_slice(&self.chunk_scratch);
+            return;
+        }
+        self.pending_input.extend_from_slice(&self.chunk_scratch);
+        loop {
+            let need_frames = match self.resampler.as_ref() {
+                Some(resampler) => resampler.input_frames_next(),
+                None => return,
+            };
+            let have_frames = self.pending_input.len() / RESAMPLER_CHANNELS;
+            if have_frames < need_frames {
+                break;
+            }
+            let group_len = need_frames * RESAMPLER_CHANNELS;
+            let outcome = match self.resampler.as_mut() {
+                Some(resampler) => resampler.process(&self.pending_input[..group_len]),
+                None => return,
+            };
+            match outcome {
+                Ok(out) => self.pending_output.extend_from_slice(&out),
+                Err(err) => {
+                    let message = err.to_string();
+                    self.pending_input.clear();
+                    self.on_track_error(message);
+                    return;
+                }
+            }
+            self.pending_input.drain(..group_len);
+        }
+    }
+
+    /// Конец потока: частичный хвост + flush ресемплера (бюджет output_delay
+    /// внутри — flush-тишина в ring не попадает), затем eos-атомик.
+    fn finalize_track_tail(&mut self) {
+        let mut error_message: Option<String> = None;
+
+        if let Some(resampler) = self.resampler.as_mut() {
+            let avail_frames = self.pending_input.len() / RESAMPLER_CHANNELS;
+            if avail_frames > 0 {
+                match resampler.process_partial(&self.pending_input, avail_frames) {
+                    Ok(out) => self.pending_output.extend_from_slice(&out),
+                    Err(err) => error_message = Some(err.to_string()),
+                }
+            }
+            self.pending_input.clear();
+        }
+
+        if error_message.is_none() {
+            if let Some(resampler) = self.resampler.as_mut() {
+                match resampler.flush() {
+                    Ok(tail) => self.pending_output.extend_from_slice(&tail),
+                    Err(err) => error_message = Some(err.to_string()),
+                }
+            }
+        }
+
+        if let Some(message) = error_message {
+            self.on_track_error(message);
+            return;
+        }
+        self.flush_pending_output();
+        self.shared.eos.store(true, Ordering::Release);
+    }
+
+    /// Пишет `pending_output` в ring до первой неудачи (ring полон);
+    /// возвращает `true`, если вытолкнуто всё.
+    fn flush_pending_output(&mut self) -> bool {
+        let total = self.pending_output.len();
+        let mut pushed = 0usize;
+        while pushed < total {
+            let written = self.shared.ring.push_slice(&self.pending_output[pushed..]);
+            if written == 0 {
+                break;
+            }
+            pushed += written;
+        }
+        self.pending_output.drain(..pushed);
+        self.pending_output.is_empty()
+    }
+
+    // -- служебное --------------------------------------------------------------
+
+    /// Открывает cpal-поток лениво (первая Play). В headless-режиме поток
+    /// не открывается, частота устройства — виртуальная константа.
+    fn ensure_stream(&mut self) -> Result<(), PlayerError> {
+        if self.stream.is_some() {
+            return Ok(());
+        }
+        match self.opener.as_mut() {
+            Some(opener) => {
+                let (stream, device_rate) = opener()?;
+                self.stream = Some(stream);
+                self.device_rate = device_rate;
+                self.shared.device_rate.store(device_rate, Ordering::Release);
+                Ok(())
+            }
+            None => {
+                if self.device_rate == 0 {
+                    self.device_rate = VIRTUAL_DEVICE_RATE;
+                    self.shared.device_rate.store(VIRTUAL_DEVICE_RATE, Ordering::Release);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Останавливает потребителя ring перед `clear()`: отключает колбэк gate'ом,
+    /// ставит cpal-поток на паузу и выдерживает паузу один период.
+    fn quiesce_consumer(&mut self) {
+        self.shared.callback_enabled.store(false, Ordering::Release);
+        if self.stream.is_some() && self.stream_playing {
+            if let Some(stream) = &self.stream {
+                let _ = stream.pause();
+            }
+            self.stream_playing = false;
+            thread::sleep(CONSUMER_QUIESCE);
+        }
+    }
+
+    /// Включает потребителя обратно: gate, затем (опционально) `stream.play()`.
+    fn resume_consumer(&mut self, play: bool) {
+        if play {
+            if let Some(stream) = &self.stream {
+                let _ = stream.play();
+            }
+            self.stream_playing = true;
+        }
+        self.shared.callback_enabled.store(true, Ordering::Release);
+    }
+
+    /// Текущая позиция (чистая функция от атомиков), обрезанная по длительности.
+    fn current_position_ms(&self) -> i64 {
+        let played_frames = self.shared.played_frames.load(Ordering::Acquire);
+        let seek_base_ms = self.shared.seek_base_ms.load(Ordering::Acquire);
+        let delay_frames = self.shared.output_delay_frames.load(Ordering::Acquire);
+        let device_rate = self.shared.device_rate.load(Ordering::Acquire);
+        clamp_to_duration(
+            position_ms(seek_base_ms, played_frames, delay_frames, device_rate),
+            self.duration_ms,
+        )
+    }
+
+    fn current_track_context(&self) -> (i64, i64) {
+        (self.current_track_id.unwrap_or(0), self.current_position_ms())
+    }
+
+    /// Публикует epoch очереди в атомик (штамп для событий cpal
+    /// error_callback и тестового доступа).
+    fn sync_queue_state(&mut self) {
+        self.shared.epoch.store(self.queue.epoch(), Ordering::Release);
+    }
+
+    /// Поднимает watermark инвалидации событий до текущего epoch очереди.
+    /// Вызывается ТОЛЬКО в двух точках настоящей инвалидации — `handle_play`
+    /// (после `set_queue`) и `handle_seek` (после `note_seek`): переходы,
+    /// бампящие epoch сами по себе (EOS-переход, авто-skip), watermark не
+    /// двигают, иначе их собственные `TrackEnded`/`TrackError` стали бы
+    /// недоставляемыми (блокер ревью 3.3).
+    fn publish_event_watermark(&self) {
+        self.shared
+            .stale_below_epoch
+            .store(self.queue.epoch(), Ordering::Release);
+    }
+
+    fn send_event(&self, event: PlayerEvent) {
+        // Unbounded-канал; приёмник живёт в PlayerHandle. Ошибка возможна
+        // только при уничтоженном приёмнике — событие потерять нечему.
+        let _ = self.shared.events.send(event);
+    }
+
+    fn set_state(&mut self, state: PlaybackState) {
+        self.state = state;
+        self.write_snapshot(|snapshot| snapshot.state = state);
+    }
+
+    fn write_snapshot(&self, update: impl FnOnce(&mut PlayerSnapshot)) {
+        let mut snapshot = self
+            .shared
+            .snap
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        update(&mut snapshot);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// cpal-поток
+// ---------------------------------------------------------------------------
+
+/// Строит фабрику cpal-потока: ленивое открытие WASAPI при первой Play.
+/// Один Stream на время жизни приложения; error_callback — только сигнал.
+fn build_cpal_opener(shared: Arc<Shared>) -> Box<dyn FnMut() -> Result<(Stream, u32), PlayerError> + Send> {
+    Box::new(move || {
+        let host = cpal::default_host();
+        let device = host.default_output_device().ok_or(PlayerError::NoOutputDevice)?;
+        let supported = device
+            .default_output_config()
+            .map_err(|err| PlayerError::DeviceInit(err.to_string()))?;
+        let device_rate = supported.sample_rate();
+        let config = StreamConfig {
+            channels: OUTPUT_CHANNELS,
+            sample_rate: device_rate,
+            buffer_size: BufferSize::Default,
+        };
+
+        let callback_shared = Arc::clone(&shared);
+        let gain_step = gain_step_for_rate(device_rate);
+        // Текущее значение рампа живёт в колбэке (FnMut), не в атомике:
+        // только колбэк его изменяет, из realtime-пути не читается извне.
+        let mut gain_current: f32 = 0.0;
+        let data_callback = move |data: &mut [f32], _info: &OutputCallbackInfo| {
+            if !callback_shared.callback_enabled.load(Ordering::Acquire) {
+                return;
+            }
+            let _ = callback_shared.ring.pop_slice(data);
+            callback_shared.dsp.process_in_place(data);
+            let target = f32::from_bits(callback_shared.volume.load(Ordering::Relaxed));
+            for frame_samples in data.chunks_exact_mut(usize::from(OUTPUT_CHANNELS)) {
+                gain_current = ramp_gain_toward(gain_current, target, gain_step);
+                for sample in frame_samples.iter_mut() {
+                    *sample = (*sample * gain_current).clamp(-1.0, 1.0);
+                }
+            }
+            let frames = data.len() / usize::from(OUTPUT_CHANNELS);
+            callback_shared
+                .played_frames
+                .fetch_add(frames as u64, Ordering::Relaxed);
+        };
+
+        let error_shared = Arc::clone(&shared);
+        let error_callback = move |err: cpal::Error| {
+            let track_id = error_shared
+                .snap
+                .read()
+                .ok()
+                .and_then(|snapshot| snapshot.track_id);
+            let _ = error_shared.events.send(PlayerEvent::TrackError {
+                epoch: error_shared.epoch.load(Ordering::Acquire),
+                track_id: track_id.unwrap_or(0),
+                message: format!("audio stream error: {err}"),
+            });
+        };
+
+        let stream = device
+            .build_output_stream::<f32, _, _>(config, data_callback, error_callback, None)
+            .map_err(|err| PlayerError::DeviceInit(err.to_string()))?;
+        Ok((stream, device_rate))
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Ticker-поток
+// ---------------------------------------------------------------------------
+
+/// Обновляет `position_ms` в snapshot раз в 100 мс — только в Playing.
+/// Никаких emit из realtime-пути: cpal-колбэк в этом не участвует.
+fn ticker_loop(shared: Arc<Shared>, stop: Arc<AtomicBool>) {
+    loop {
+        thread::sleep(TICK_INTERVAL);
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
+        let is_playing = {
+            let snapshot = shared.snap.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+            snapshot.state == PlaybackState::Playing
+        };
+        if !is_playing {
+            continue;
+        }
+        let played_frames = shared.played_frames.load(Ordering::Relaxed);
+        let seek_base_ms = shared.seek_base_ms.load(Ordering::Relaxed);
+        let delay_frames = shared.output_delay_frames.load(Ordering::Relaxed);
+        let device_rate = shared.device_rate.load(Ordering::Relaxed);
+        let duration_ms = {
+            let snapshot = shared.snap.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+            snapshot.duration_ms
+        };
+        let position = clamp_to_duration(
+            position_ms(seek_base_ms, played_frames, delay_frames, device_rate),
+            duration_ms,
+        );
+        let mut snapshot = shared.snap.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Пишем только позицию: состояние могло смениться, его не трогаем.
+        snapshot.position_ms = position;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Публичный хэндл
+// ---------------------------------------------------------------------------
+
+/// Публичный API плеера для слоя команд (задача 3.4). `Send + Sync + Clone` —
+/// подходит для `app.manage(PlayerHandle)`.
+///
+/// Клонирование разделяет один командный канал и один приёмник событий через
+/// `Arc`: emitter-поток (3.4) получает собственный клон и остаётся
+/// ЕДИНСТВЕННЫМ потребителем [`PlayerHandle::take_event`]; `shutdown`
+/// идемпотентен (join-хэндлы под `Mutex<Option<_>>`, берутся один раз).
+///
+/// ВАЖНО (release: `panic = "abort"`): при завершении приложения обязан быть
+/// вызван [`PlayerHandle::shutdown`] — на Drop деструкторы не рассчитывают.
+#[derive(Clone)]
+pub struct PlayerHandle {
+    inner: Arc<PlayerHandleInner>,
+}
+
+/// Общие части всех клонов [`PlayerHandle`].
+struct PlayerHandleInner {
+    cmd: SyncSender<PlayerCommand>,
+    events: Mutex<Receiver<PlayerEvent>>,
+    shared: Arc<Shared>,
+    decode_thread: Mutex<Option<JoinHandle<()>>>,
+    ticker_thread: Mutex<Option<JoinHandle<()>>>,
+    ticker_stop: Arc<AtomicBool>,
+}
+
+impl PlayerHandle {
+    /// Создаёт плеер с реальным аудиовыходом (поток откроется лениво при Play).
+    pub fn spawn() -> Self {
+        Self::build(false)
+    }
+
+    /// Headless-вариант для тестов: без cpal-устройства, «виртуальный» тракт.
+    #[cfg(test)]
+    pub(crate) fn spawn_headless() -> Self {
+        Self::build(true)
+    }
+
+    fn build(virtual_audio: bool) -> Self {
+        let (cmd, cmd_rx) = mpsc::sync_channel(COMMAND_CHANNEL_CAPACITY);
+        let (event_tx, event_rx) = mpsc::channel();
+        let shared = Arc::new(Shared::new(event_tx));
+
+        let opener: Option<Box<dyn FnMut() -> Result<(Stream, u32), PlayerError> + Send>> =
+            if virtual_audio { None } else { Some(build_cpal_opener(Arc::clone(&shared))) };
+
+        let worker = PlayerWorker::new(cmd_rx, Arc::clone(&shared), opener);
+        let decode_thread = spawn_thread("mmplayer-decode", Arc::clone(&shared), move || worker.run());
+
+        let ticker_stop = Arc::new(AtomicBool::new(false));
+        let ticker_shared = Arc::clone(&shared);
+        let ticker_stop_clone = Arc::clone(&ticker_stop);
+        let ticker_thread = spawn_thread("mmplayer-ticker", shared.clone(), move || {
+            ticker_loop(ticker_shared, ticker_stop_clone)
+        });
+
+        Self {
+            inner: Arc::new(PlayerHandleInner {
+                cmd,
+                events: Mutex::new(event_rx),
+                shared,
+                decode_thread: Mutex::new(decode_thread),
+                ticker_thread: Mutex::new(ticker_thread),
+                ticker_stop,
+            }),
+        }
+    }
+
+    /// Заменяет очередь и начинает воспроизведение.
+    pub fn play(&self, items: Vec<QueueItem>, start_index: usize) {
+        let _ = self.inner.cmd.send(PlayerCommand::Play { items, start_index });
+    }
+
+    /// Добавляет треки в конец очереди (воспроизведение не прерывается).
+    pub fn enqueue(&self, items: Vec<QueueItem>) {
+        let _ = self.inner.cmd.send(PlayerCommand::Enqueue { items });
+    }
+
+    pub fn pause(&self) {
+        let _ = self.inner.cmd.send(PlayerCommand::Pause);
+    }
+
+    pub fn resume(&self) {
+        let _ = self.inner.cmd.send(PlayerCommand::Resume);
+    }
+
+    pub fn stop(&self) {
+        let _ = self.inner.cmd.send(PlayerCommand::Stop);
+    }
+
+    /// Перемотка, мс (клампится к [0, duration] в decode-потоке).
+    pub fn seek(&self, position_ms: i64) {
+        let _ = self.inner.cmd.send(PlayerCommand::Seek { position_ms });
+    }
+
+    /// Громкость: атомик обновляется немедленно (рамп в колбэке подхватит),
+    /// команда синхронизирует snapshot.
+    pub fn set_volume(&self, volume: f32) {
+        let clamped = normalize_volume(volume);
+        self.inner.shared.volume.store(clamped.to_bits(), Ordering::Release);
+        let _ = self.inner.cmd.send(PlayerCommand::SetVolume(clamped));
+    }
+
+    pub fn set_shuffle(&self, shuffle: bool) {
+        let _ = self.inner.cmd.send(PlayerCommand::SetShuffle(shuffle));
+    }
+
+    pub fn set_repeat(&self, mode: RepeatMode) {
+        let _ = self.inner.cmd.send(PlayerCommand::SetRepeat(mode));
+    }
+
+    pub fn next_track(&self) {
+        let _ = self.inner.cmd.send(PlayerCommand::Next);
+    }
+
+    pub fn prev_track(&self) {
+        let _ = self.inner.cmd.send(PlayerCommand::Prev);
+    }
+
+    /// Снимок состояния (клон под lock).
+    pub fn snapshot(&self) -> PlayerSnapshot {
+        self.inner
+            .shared
+            .snap
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Забирает очередное событие (EOS/ошибка) с watermark-инвалидацией:
+    /// доставляется первое событие с `epoch >= stale_below_epoch`; события
+    /// ниже watermark дрейнируются (удаляются из канала) и пропускаются.
+    ///
+    /// Почему watermark, а не строгое равенство epoch: переходы, которые
+    /// сами бампят epoch (`TrackEnded` перед `advance_on_eos`, `TrackError`
+    /// перед авто-skip в `begin_track`), к моменту чтения всегда несут
+    /// прошлый epoch — фильтр по равенству терял бы их для всех треков
+    /// с преемником (тихая потеря play-history). Инвалидация осмыслена
+    /// только при настоящей смене контекста прослушивания — новая очередь
+    /// (`play`) и seek (`note_seek`); только эти две точки бампят watermark.
+    ///
+    /// ОБЯЗАТЕЛЬСТВО ревью 3.3/3.4: единственный потребитель — emitter-поток
+    /// слоя Tauri, владеющий клоном хэндла; остальные вызовы допустимы
+    /// только в headless-тестах.
+    pub fn take_event(&self) -> Option<PlayerEvent> {
+        let receiver = self
+            .inner
+            .events
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let stale_below_epoch = self.inner.shared.stale_below_epoch.load(Ordering::Acquire);
+        loop {
+            let event = receiver.try_recv().ok()?;
+            if event.epoch() >= stale_below_epoch {
+                return Some(event);
+            }
+            // Событие ниже watermark устарело: выбрасываем его из канала
+            // (дрен) и смотрим следующее — иначе канал забьётся stale-событиями.
+        }
+    }
+
+    /// Graceful-завершение: команда Shutdown → ack-атомик → join потоков.
+    /// Вызывать из `RunEvent::Exit` (задача 3.4); повторный вызов безопасен
+    /// (клоны хэндла разделяют join-слоты под `Mutex<Option<_>>`).
+    pub fn shutdown(&self) {
+        let _ = self.inner.cmd.send(PlayerCommand::Shutdown);
+        let deadline = Instant::now() + SHUTDOWN_ACK_TIMEOUT;
+        while Instant::now() < deadline && !self.inner.shared.shutdown_ack.load(Ordering::Acquire) {
+            thread::sleep(SHUTDOWN_ACK_POLL);
+        }
+        if let Some(handle) = self
+            .inner
+            .decode_thread
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
+            let _ = handle.join();
+        }
+        self.inner.ticker_stop.store(true, Ordering::Release);
+        if let Some(handle) = self
+            .inner
+            .ticker_thread
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
+            let _ = handle.join();
+        }
+    }
+
+    /// Текущий epoch очереди — только для тестов epoch-инвалидации.
+    #[cfg(test)]
+    pub(crate) fn epoch_for_tests(&self) -> u64 {
+        self.inner.shared.epoch.load(Ordering::Acquire)
+    }
+}
+
+/// Запускает именованный поток; при неудаче сообщает через канал событий.
+fn spawn_thread<F>(name: &str, shared: Arc<Shared>, body: F) -> Option<JoinHandle<()>>
+where
+    F: FnOnce() + Send + 'static,
+{
+    match thread::Builder::new().name(name.to_owned()).spawn(body) {
+        Ok(handle) => Some(handle),
+        Err(err) => {
+            let _ = shared.events.send(PlayerEvent::TrackError {
+                epoch: 0,
+                track_id: 0,
+                message: format!("thread '{name}' spawn failed: {err}"),
+            });
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::path::PathBuf;
+
+    const TEST_SAMPLE_RATE: u32 = 48_000;
+    const TEST_FRAMES: usize = 48_000; // 1 секунда звука
+    const WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+    const WAIT_STEP: Duration = Duration::from_millis(5);
+
+    // -- фикстуры --------------------------------------------------------------
+
+    /// WAV-фикстура (44-байтный RIFF + PCM16 стерео) — та же схема, что в тестах
+    /// decoder.rs (его помощник приватен).
+    fn write_wav_fixture(file_name: &str) -> PathBuf {
+        let sample_rate = TEST_SAMPLE_RATE;
+        let frames = TEST_FRAMES;
+        let path = std::env::temp_dir().join(file_name);
+        let data_len = (frames * 2 * 2) as u32;
+        let mut bytes = Vec::with_capacity(44 + data_len as usize);
+
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+        bytes.extend_from_slice(b"WAVE");
+        bytes.extend_from_slice(b"fmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // формат: PCM
+        bytes.extend_from_slice(&2u16.to_le_bytes()); // стерео
+        bytes.extend_from_slice(&sample_rate.to_le_bytes());
+        bytes.extend_from_slice(&(sample_rate * 4).to_le_bytes());
+        bytes.extend_from_slice(&4u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_len.to_le_bytes());
+
+        for frame in 0..frames {
+            let t = frame as f32 / sample_rate as f32;
+            let left = (t * 440.0 * 2.0 * std::f32::consts::PI).sin() * 0.5;
+            let right = -left;
+            bytes.extend_from_slice(&((left * 32767.0) as i16).to_le_bytes());
+            bytes.extend_from_slice(&((right * 32767.0) as i16).to_le_bytes());
+        }
+
+        std::fs::write(&path, bytes).expect("фикстура должна записываться");
+        path
+    }
+
+    fn good_item(track_id: i64, path: PathBuf) -> QueueItem {
+        QueueItem {
+            track_id,
+            path,
+            duration_ms: 1000,
+        }
+    }
+
+    fn missing_item(track_id: i64, suffix: &str) -> QueueItem {
+        QueueItem {
+            track_id,
+            path: PathBuf::from(format!("mmplayer_missing_{suffix}.wav")),
+            duration_ms: 1000,
+        }
+    }
+
+    /// Элемент очереди с большой длительностью в БД: проверка partial-порога
+    /// переключения (30 с) — позиция в headless-режиме задаётся напрямую через
+    /// `played_frames` и не должна обрезаться длительностью фиксстуры.
+    fn long_item(track_id: i64, path: PathBuf) -> QueueItem {
+        QueueItem {
+            track_id,
+            path,
+            duration_ms: 300_000,
+        }
+    }
+
+    /// Ожидание перехода snapshot'а в целевое состояние с таймаутом.
+    fn wait_for_state(handle: &PlayerHandle, target: PlaybackState) -> PlayerSnapshot {
+        let deadline = Instant::now() + WAIT_TIMEOUT;
+        loop {
+            let snapshot = handle.snapshot();
+            if snapshot.state == target {
+                return snapshot;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "состояние {target:?} не достигнуто; текущее: {snapshot:?}"
+            );
+            thread::sleep(WAIT_STEP);
+        }
+    }
+
+    /// Ожидание произвольного условия с таймаутом.
+    fn wait_until(mut predicate: impl FnMut() -> bool) {
+        let deadline = Instant::now() + WAIT_TIMEOUT;
+        while !predicate() {
+            assert!(Instant::now() < deadline, "условие не выполнено за таймаут");
+            thread::sleep(WAIT_STEP);
+        }
+    }
+
+    /// Ожидание очередного события с таймаутом (для случаев, когда за
+    /// событием не следует наблюдаемая смена состояния — напр. рестарт prev).
+    fn wait_for_event(handle: &PlayerHandle) -> PlayerEvent {
+        let deadline = Instant::now() + WAIT_TIMEOUT;
+        loop {
+            if let Some(event) = handle.take_event() {
+                return event;
+            }
+            assert!(Instant::now() < deadline, "событие не доставлено за таймаут");
+            thread::sleep(WAIT_STEP);
+        }
+    }
+
+    // -- (c) чистая функция позиции ---------------------------------------------
+
+    #[test]
+    fn position_ms_calculates_from_counters() {
+        // Ровно секунда кадров на 48 кГц.
+        assert_eq!(position_ms(0, 48_000, 0, 48_000), 1000);
+        // База seek плюс отыгранные кадры.
+        assert_eq!(position_ms(500, 24_000, 0, 48_000), 1000);
+        // Задержка ресемплера вычитается с насыщением у нуля.
+        assert_eq!(position_ms(0, 1_000, 2_000, 48_000), 0);
+        assert_eq!(position_ms(300, 49_000, 1_000, 48_000), 1300);
+        // Нулевая частота устройства — безопасный fallback.
+        assert_eq!(position_ms(700, 5_000, 0, 0), 700);
+    }
+
+    #[test]
+    fn clamp_to_duration_bounds_position() {
+        assert_eq!(clamp_to_duration(1500, 1000), 1000);
+        assert_eq!(clamp_to_duration(-5, 1000), 0);
+        assert_eq!(clamp_to_duration(500, 1000), 500);
+        // Неизвестная длительность — только нижняя граница.
+        assert_eq!(clamp_to_duration(500, 0), 500);
+    }
+
+    // -- (d) gain ramp -----------------------------------------------------------
+
+    #[test]
+    fn gain_step_matches_ramp_window() {
+        // 10 мс при 48 кГц = 480 кадров → шаг 1/480.
+        let step = gain_step_for_rate(TEST_SAMPLE_RATE);
+        let expected = 1.0 / (TEST_SAMPLE_RATE as f64 * GAIN_RAMP_MS / 1000.0) as f32;
+        assert!((step - expected).abs() < 1e-9);
+        // Нулевая частота — мгновенный переход.
+        assert_eq!(gain_step_for_rate(0), 1.0);
+    }
+
+    #[test]
+    fn ramp_gain_toward_converges_up_within_ramp_window() {
+        let step = gain_step_for_rate(TEST_SAMPLE_RATE);
+        let ramp_frames = (TEST_SAMPLE_RATE as f64 * GAIN_RAMP_MS / 1000.0) as usize;
+        let mut current = 0.0f32;
+        let mut frames_to_target = 0usize;
+        while current < 1.0 {
+            current = ramp_gain_toward(current, 1.0, step);
+            frames_to_target += 1;
+            assert!(
+                frames_to_target <= ramp_frames + 1,
+                "рамп должен укладываться в ~{ramp_frames} кадров, занято {frames_to_target}"
+            );
+        }
+        assert_eq!(current, 1.0);
+    }
+
+    #[test]
+    fn ramp_gain_toward_converges_down_monotonically() {
+        let step = gain_step_for_rate(TEST_SAMPLE_RATE);
+        let mut current = 1.0f32;
+        let mut previous = current;
+        let mut frames_to_target = 0usize;
+        while current > 0.0 {
+            current = ramp_gain_toward(current, 0.0, step);
+            assert!(current <= previous, "спад громкости должен быть монотонным");
+            previous = current;
+            frames_to_target += 1;
+            assert!(frames_to_target <= 481, "спад затянулся: {frames_to_target} кадров");
+        }
+        assert_eq!(current, 0.0);
+    }
+
+    #[test]
+    fn ramp_gain_toward_handles_degenerate_inputs() {
+        // Вырожденный шаг — мгновенный переход к цели, без зависаний.
+        assert_eq!(ramp_gain_toward(0.2, 0.8, 0.0), 0.8);
+        assert_eq!(ramp_gain_toward(0.2, 0.8, f32::NAN), 0.8);
+        // Нечисловая цель → 0.
+        assert_eq!(ramp_gain_toward(0.2, f32::NAN, 0.01), 0.0);
+        // Цель вне диапазона клампится.
+        assert_eq!(ramp_gain_toward(0.5, 2.0, 0.1), 0.6);
+        assert_eq!(ramp_gain_toward(0.5, -2.0, 0.1), 0.4);
+        // Цель равна текущему — значение стабильно.
+        assert_eq!(ramp_gain_toward(0.5, 0.5, 0.1), 0.5);
+    }
+
+    // -- зеркало очереди ----------------------------------------------------------
+
+    #[test]
+    fn mirror_follows_queue_semantics() {
+        let mut queue = PlayerQueue::new();
+        let mut mirror = QueueMirror::new();
+
+        let items: Vec<QueueItem> = (0..3)
+            .map(|id| QueueItem {
+                track_id: id,
+                path: PathBuf::from(format!("track_{id}.flac")),
+                duration_ms: 1000,
+            })
+            .collect();
+
+        queue.set_queue(items, 0);
+        mirror.set_queue(3, 0);
+        assert_eq!(mirror.pos, Some(0));
+        assert_eq!(mirror.len, 3);
+
+        assert!(queue.next().is_some());
+        mirror.on_advance(true);
+        assert_eq!(mirror.pos, Some(1));
+
+        assert!(queue.next().is_some());
+        mirror.on_advance(true);
+        assert_eq!(mirror.pos, Some(2));
+
+        // repeat=Off на последнем: None, позиция не меняется.
+        assert!(queue.next().is_none());
+        mirror.on_advance(false);
+        assert_eq!(mirror.pos, Some(2));
+
+        // repeat=All: wrap на начало.
+        queue.set_repeat(RepeatMode::All);
+        mirror.repeat = RepeatMode::All;
+        assert!(queue.next().is_some());
+        mirror.on_advance(true);
+        assert_eq!(mirror.pos, Some(0));
+
+        // repeat=One: рестарт — позиция не меняется.
+        queue.set_repeat(RepeatMode::One);
+        mirror.repeat = RepeatMode::One;
+        assert!(queue.next().is_some());
+        mirror.on_advance(true);
+        assert_eq!(mirror.pos, Some(0));
+
+        // Очередь, заполненная через enqueue без старта: позиция None,
+        // первый next() стартует с первого элемента порядка.
+        let mut enqueue_queue = PlayerQueue::new();
+        enqueue_queue.enqueue(
+            (0..2)
+                .map(|id| QueueItem {
+                    track_id: id,
+                    path: PathBuf::from(format!("track_{id}.flac")),
+                    duration_ms: 1000,
+                })
+                .collect(),
+        );
+        let mut enqueue_mirror = QueueMirror {
+            len: 2,
+            pos: None,
+            repeat: RepeatMode::Off,
+        };
+        assert!(enqueue_queue.next().is_some());
+        enqueue_mirror.on_advance(true);
+        assert_eq!(enqueue_mirror.pos, Some(0));
+    }
+
+    #[test]
+    fn mirror_follows_prev_semantics() {
+        // Позиция > 3000 мс — рестарт: позиция не меняется.
+        let mut mirror = QueueMirror::new();
+        mirror.set_queue(3, 1);
+        mirror.on_prev(3001, true);
+        assert_eq!(mirror.pos, Some(1));
+
+        // Позиция ≤ 3000 мс — шаг назад.
+        mirror.on_prev(2999, true);
+        assert_eq!(mirror.pos, Some(0));
+
+        // Первый элемент, repeat=All — wrap на последний.
+        let mut wrap = QueueMirror::new();
+        wrap.set_queue(3, 0);
+        wrap.repeat = RepeatMode::All;
+        wrap.on_prev(1000, true);
+        assert_eq!(wrap.pos, Some(2));
+
+        // Первый элемент, repeat=One — рестарт (позиция сохраняется).
+        let mut restart = QueueMirror::new();
+        restart.set_queue(3, 0);
+        restart.repeat = RepeatMode::One;
+        restart.on_prev(1000, true);
+        assert_eq!(restart.pos, Some(0));
+    }
+
+    // -- (a) переходы snapshot -----------------------------------------------------
+
+    #[test]
+    fn snapshot_transitions_playing_paused_stopped() {
+        let path = write_wav_fixture("mmplayer_player_transitions.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        handle.play(vec![good_item(42, path.clone())], 0);
+        let playing = wait_for_state(&handle, PlaybackState::Playing);
+        assert_eq!(playing.track_id, Some(42));
+        assert_eq!(playing.queue_len, 1);
+        assert_eq!(playing.queue_pos, Some(0));
+        assert_eq!(playing.duration_ms, 1000);
+        assert_eq!(playing.repeat, RepeatMode::Off);
+        assert_eq!(playing.shuffle, false);
+
+        handle.pause();
+        let paused = wait_for_state(&handle, PlaybackState::Paused);
+        assert_eq!(paused.track_id, Some(42));
+
+        handle.resume();
+        wait_for_state(&handle, PlaybackState::Playing);
+
+        handle.stop();
+        let stopped = wait_for_state(&handle, PlaybackState::Stopped);
+        assert_eq!(stopped.track_id, None);
+        assert_eq!(stopped.position_ms, 0);
+        assert_eq!(stopped.duration_ms, 0);
+
+        handle.shutdown();
+    }
+
+    /// Ручной Next на одиночном треке при repeat=Off — конец очереди → стоп.
+    #[test]
+    fn next_at_queue_end_stops_playback() {
+        let path = write_wav_fixture("mmplayer_player_next_stop.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        handle.play(vec![good_item(7, path.clone())], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+
+        handle.next_track();
+        let stopped = wait_for_state(&handle, PlaybackState::Stopped);
+        assert_eq!(stopped.track_id, None);
+
+        handle.shutdown();
+    }
+
+    // -- (b) epoch-инвалидация -------------------------------------------------------
+
+    #[test]
+    fn seek_bumps_epoch_and_updates_position() {
+        let path = write_wav_fixture("mmplayer_player_seek.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        handle.play(vec![good_item(11, path.clone())], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+        let epoch_before = handle.epoch_for_tests();
+
+        handle.seek(500);
+        wait_until(|| handle.epoch_for_tests() == epoch_before + 1);
+        wait_until(|| handle.snapshot().position_ms == 500);
+
+        // Seek за пределами длительности клампится к концу трека.
+        handle.seek(999_999);
+        wait_until(|| handle.snapshot().position_ms == 1000);
+
+        handle.shutdown();
+    }
+
+    #[test]
+    fn stale_events_dropped_after_epoch_bump() {
+        let handle = PlayerHandle::spawn_headless();
+
+        // Два битых трека в двух разных очередях: каждый порождает TrackError,
+        // но событие первой очереди устаревает после bump'а epoch второй.
+        // Watermark-модель: после второй очереди watermark = 2 → TrackError
+        // epoch 1 дрейнируется ниже watermark, epoch 2 доставляется.
+        handle.play(vec![missing_item(1, "first")], 0);
+        // spawn_headless уже находится в Stopped — ждать Stopped после первого
+        // play() недетерминировано. Синхронизация по epoch (set_queue бампит
+        // его всегда): 0 → 1 после первой очереди.
+        wait_until(|| handle.epoch_for_tests() == 1);
+        wait_for_state(&handle, PlaybackState::Stopped);
+        handle.play(vec![missing_item(2, "second")], 0);
+        wait_until(|| handle.epoch_for_tests() == 2);
+        wait_for_state(&handle, PlaybackState::Stopped);
+
+        // Первое событие (epoch первой очереди) — stale: отброшено.
+        let event = handle.take_event().expect("второе событие должно быть доставлено");
+        match event {
+            PlayerEvent::TrackError { track_id, .. } => assert_eq!(track_id, 2),
+            other => panic!("ожидался TrackError, получено: {other:?}"),
+        }
+        assert!(handle.take_event().is_none(), "очередь событий должна опустеть");
+
+        handle.shutdown();
+    }
+
+    // -- watermark-инвалидация take_event (фикс ревью 3.3) -----------------------
+
+    /// (a) Достижимость EOS headless: decode доигрывает до конца при
+    /// дрейнующем потребителе, `handle_eos` шлёт `TrackEnded` ДО
+    /// `advance_on_eos` (бамп epoch) — и событие при этом доставлено
+    /// `take_event`'ом (epoch события не ниже watermark). Регрессия
+    /// блокера: фильтр по строгому равенству epoch терял это событие.
+    #[test]
+    fn track_ended_delivered_on_natural_eos() {
+        let path = write_wav_fixture("mmplayer_player_eos_delivery.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        // Headless: cpal-колбэка нет — ring никто не дренирует, decode
+        // застынет на полном ring и до EOS не дойдёт. Запускаем потребителя,
+        // повторяющего поведение колбэка: gate + pop_slice + короткий sleep.
+        let drain_stop = Arc::new(AtomicBool::new(false));
+        let drainer = {
+            let shared = Arc::clone(&handle.inner.shared);
+            let stop = Arc::clone(&drain_stop);
+            thread::spawn(move || {
+                let mut buffer = [0f32; 2048];
+                while !stop.load(Ordering::Acquire) {
+                    if !shared.callback_enabled.load(Ordering::Acquire) {
+                        thread::sleep(WAIT_STEP);
+                        continue;
+                    }
+                    if shared.ring.pop_slice(&mut buffer) == 0 {
+                        thread::sleep(WAIT_STEP);
+                    }
+                }
+            })
+        };
+
+        handle.play(vec![good_item(42, path.clone())], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+        // Трек (1 с) доигрывает до конца: EOS-переход, очередь из одного
+        // элемента исчерпана → стоп. Stopped ставится в finish_queue —
+        // ПОСЛЕ send_event, так что событие уже в канале.
+        wait_for_state(&handle, PlaybackState::Stopped);
+
+        drain_stop.store(true, Ordering::Release);
+        drainer.join().expect("поток-потребитель ring не должен паниковать");
+
+        // Водяной знак не двигался после set_queue (авто-переходы его
+        // не бампят): TrackEnded с epoch очереди обязан быть доставлен.
+        let watermark = handle.inner.shared.stale_below_epoch.load(Ordering::Acquire);
+        let event = handle
+            .take_event()
+            .expect("TrackEnded после естественного EOS должен быть доставлен");
+        match event {
+            PlayerEvent::TrackEnded { epoch, track_id, completed, .. } => {
+                assert_eq!(track_id, 42);
+                assert!(completed, "естественный EOS — completed=true");
+                assert!(
+                    epoch >= watermark,
+                    "epoch события {epoch} должен быть не ниже watermark {watermark}"
+                );
+            }
+            other => panic!("ожидался TrackEnded, получено: {other:?}"),
+        }
+        assert!(
+            handle.take_event().is_none(),
+            "после доставки TrackEnded канал событий должен опустеть"
+        );
+
+        handle.shutdown();
+    }
+
+    /// (b) Seek бампит watermark (note_seek): не забранное из канала
+    /// событие авто-skip'а старого epoch дрейнируется и не доставляется.
+    #[test]
+    fn seek_watermark_discards_pending_events() {
+        let path = write_wav_fixture("mmplayer_player_seek_watermark.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        // Очередь [битый, хороший]: авто-skip шлёт TrackError{epoch 1} и
+        // переходит к хорошему треку (epoch 2). Watermark после set_queue — 1.
+        handle.play(vec![missing_item(1, "seek_wm"), good_item(2, path.clone())], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+        assert_eq!(handle.snapshot().track_id, Some(2));
+        assert_eq!(handle.inner.shared.stale_below_epoch.load(Ordering::Acquire), 1);
+
+        // Seek: note_seek бампит epoch до 3 и watermark до 3 — pending
+        // TrackError{epoch 1} становится устаревшим.
+        handle.seek(500);
+        wait_until(|| handle.snapshot().position_ms == 500);
+        assert_eq!(
+            handle.inner.shared.stale_below_epoch.load(Ordering::Acquire),
+            handle.epoch_for_tests()
+        );
+
+        // Событие старого epoch дрейнировано: канал пуст.
+        let event = handle.take_event();
+        assert!(
+            event.is_none(),
+            "событие старого epoch после seek должно дрейнироваться, получено: {event:?}"
+        );
+        // Дрен — насовсем: повторное чтение тоже пусто.
+        assert!(handle.take_event().is_none(), "дрен должен удалять событие из канала");
+
+        handle.shutdown();
+    }
+
+    /// (c) Новая очередь (set_queue в handle_play) бампит watermark:
+    /// не забранное событие первой очереди дрейнируется, вторая очередь
+    /// играет с чистым каналом событий.
+    #[test]
+    fn new_queue_watermark_discards_pending_events() {
+        let path = write_wav_fixture("mmplayer_player_queue_watermark.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        // Первая очередь: битый трек → TrackError{epoch 1} → конец очереди.
+        handle.play(vec![missing_item(1, "queue_wm_first")], 0);
+        wait_until(|| handle.epoch_for_tests() == 1);
+        wait_for_state(&handle, PlaybackState::Stopped);
+
+        // Вторая очередь: set_queue бампит epoch до 2 и watermark до 2.
+        // Хороший трек без потребителя ring стоит на полном буфере —
+        // новых событий не порождает.
+        handle.play(vec![good_item(2, path)], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+        assert_eq!(handle.snapshot().track_id, Some(2));
+
+        // TrackError первой очереди (epoch 1 < watermark 2) дрейнирован.
+        let event = handle.take_event();
+        assert!(
+            event.is_none(),
+            "событие первой очереди должно дрейнироваться после set_queue, получено: {event:?}"
+        );
+
+        handle.shutdown();
+    }
+
+    /// (c) EOS-доставка при преемнике: очередь из двух треков (оба — WAV-фикстуры
+    /// кодом), дрейнующий потребитель ring. Оба трека доигрывают до конца —
+    /// доставлены ОБА `TrackEnded` (первый `completed:true`), переход по
+    /// `advance_on_eos` с бампом epoch; watermark после `set_queue` не двигается —
+    /// события с epoch >= watermark доставляются (семантика watermark >=).
+    #[test]
+    fn eos_delivery_with_successor_delivers_both_track_ended() {
+        let first_path = write_wav_fixture("mmplayer_player_eos_succ_first.wav");
+        let second_path = write_wav_fixture("mmplayer_player_eos_succ_second.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        // Потребитель ring (повторяет поведение cpal-колбэка): без него decode
+        // застынет на полном ring и до EOS не дойдёт.
+        let drain_stop = Arc::new(AtomicBool::new(false));
+        let drainer = {
+            let shared = Arc::clone(&handle.inner.shared);
+            let stop = Arc::clone(&drain_stop);
+            thread::spawn(move || {
+                let mut buffer = [0f32; 2048];
+                while !stop.load(Ordering::Acquire) {
+                    if !shared.callback_enabled.load(Ordering::Acquire) {
+                        thread::sleep(WAIT_STEP);
+                        continue;
+                    }
+                    if shared.ring.pop_slice(&mut buffer) == 0 {
+                        thread::sleep(WAIT_STEP);
+                    }
+                }
+            })
+        };
+
+        handle.play(vec![good_item(1, first_path), good_item(2, second_path)], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+        // Оба трека (по 1 с) доигрывают: EOS-переход к преемнику, затем конец
+        // очереди → стоп. Stopped ставится после ОБОИХ send_event.
+        wait_for_state(&handle, PlaybackState::Stopped);
+
+        drain_stop.store(true, Ordering::Release);
+        drainer.join().expect("поток-потребитель ring не должен паниковать");
+
+        // Переход по advance_on_eos бампит epoch; watermark (set_queue) — нет.
+        let watermark = handle.inner.shared.stale_below_epoch.load(Ordering::Acquire);
+        let first_event = handle
+            .take_event()
+            .expect("первый TrackEnded (с преемником) должен быть доставлен");
+        let second_event = handle
+            .take_event()
+            .expect("второй TrackEnded должен быть доставлен");
+        match (first_event, second_event) {
+            (
+                PlayerEvent::TrackEnded { epoch: first_epoch, track_id: first_id, completed: first_completed, .. },
+                PlayerEvent::TrackEnded { epoch: second_epoch, track_id: second_id, completed: second_completed, .. },
+            ) => {
+                assert_eq!(first_id, 1);
+                assert!(first_completed, "естественный EOS — completed=true");
+                assert_eq!(second_id, 2);
+                assert!(second_completed, "второй трек тоже доигран до конца");
+                assert_eq!(
+                    second_epoch,
+                    first_epoch + 1,
+                    "переход к преемнику по advance_on_eos бампит epoch"
+                );
+                assert!(
+                    first_epoch >= watermark && second_epoch >= watermark,
+                    "оба события должны иметь epoch >= watermark: события {first_epoch}/{second_epoch}, watermark {watermark}"
+                );
+            }
+            other => panic!("ожидались два TrackEnded, получено: {other:?}"),
+        }
+        assert!(
+            handle.take_event().is_none(),
+            "после доставки обоих событий канал должен опустеть"
+        );
+
+        handle.shutdown();
+    }
+
+    /// (b) Ручной Next: ниже порога 30 с — без события; отыграно >= 30 с —
+    /// `TrackEnded{completed:false}` (partial-событие для БД) завершаемого трека.
+    #[test]
+    fn manual_next_sends_partial_track_ended_above_threshold() {
+        let first_path = write_wav_fixture("mmplayer_player_next_partial_first.wav");
+        let second_path = write_wav_fixture("mmplayer_player_next_partial_second.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        handle.play(vec![long_item(1, first_path), long_item(2, second_path)], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+
+        // 29 с отыграно — ниже порога: переключение без события.
+        handle
+            .inner
+            .shared
+            .played_frames
+            .store(29 * u64::from(VIRTUAL_DEVICE_RATE), Ordering::Release);
+        handle.next_track();
+        wait_until(|| handle.snapshot().track_id == Some(2));
+        assert!(
+            handle.take_event().is_none(),
+            "переключение ниже порога 30 с не должно отправлять событие"
+        );
+
+        // 40 с отыграно — partial TrackEnded{completed:false} для трека 2.
+        handle
+            .inner
+            .shared
+            .played_frames
+            .store(40 * u64::from(VIRTUAL_DEVICE_RATE), Ordering::Release);
+        handle.next_track();
+        // Конец очереди (repeat=Off) — стоп; событие отправлено до стопа.
+        wait_for_state(&handle, PlaybackState::Stopped);
+
+        let event = handle
+            .take_event()
+            .expect("переключение с played_ms >= 30 с должно отправлять TrackEnded");
+        match event {
+            PlayerEvent::TrackEnded { track_id, played_ms, completed, .. } => {
+                assert_eq!(track_id, 2, "событие относится к завершаемому треку");
+                assert_eq!(played_ms, 40_000, "позиция на момент переключения");
+                assert!(!completed, "ручное переключение — partial-событие");
+            }
+            other => panic!("ожидался TrackEnded, получено: {other:?}"),
+        }
+        assert!(handle.take_event().is_none(), "канал событий должен опустеть");
+
+        handle.shutdown();
+    }
+
+    /// (b) Ручной Prev с позицией > 3000 мс: рестарт текущего трека — это
+    /// завершившееся прослушивание, поэтому тоже шлётся partial TrackEnded
+    /// (порог 30 с), а воспроизведение продолжается тем же треком.
+    #[test]
+    fn manual_prev_above_threshold_sends_partial_and_restarts() {
+        let first_path = write_wav_fixture("mmplayer_player_prev_partial_first.wav");
+        let second_path = write_wav_fixture("mmplayer_player_prev_partial_second.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        // Старт со второго трека: prev при позиции > 3000 мс рестартует текущий.
+        handle.play(vec![long_item(1, first_path), long_item(2, second_path)], 1);
+        wait_for_state(&handle, PlaybackState::Playing);
+        assert_eq!(handle.snapshot().track_id, Some(2));
+
+        handle
+            .inner
+            .shared
+            .played_frames
+            .store(35 * u64::from(VIRTUAL_DEVICE_RATE), Ordering::Release);
+        handle.prev_track();
+
+        let event = wait_for_event(&handle);
+        match event {
+            PlayerEvent::TrackEnded { track_id, played_ms, completed, .. } => {
+                assert_eq!(track_id, 2, "событие относится к завершаемому прослушиванию");
+                assert_eq!(played_ms, 35_000);
+                assert!(!completed, "ручное переключение — partial-событие");
+            }
+            other => panic!("ожидался TrackEnded, получено: {other:?}"),
+        }
+
+        // Рестарт того же трека: epoch бампнут (новое прослушивание), играет.
+        wait_until(|| handle.epoch_for_tests() >= 2);
+        assert_eq!(handle.snapshot().state, PlaybackState::Playing);
+        assert_eq!(handle.snapshot().track_id, Some(2));
+
+        handle.shutdown();
+    }
+    // -- serde-контракты -----------------------------------------------------------
+
+    #[test]
+    fn snapshot_serializes_camel_case_fields() {
+        let snapshot = PlayerSnapshot {
+            state: PlaybackState::Playing,
+            track_id: Some(7),
+            position_ms: 1500,
+            duration_ms: 3000,
+            volume: 0.5,
+            shuffle: true,
+            repeat: RepeatMode::All,
+            queue_len: 10,
+            queue_pos: Some(3),
+        };
+        let json = serde_json::to_string(&snapshot).expect("snapshot должен сериализоваться");
+        assert!(json.contains("\"state\":\"playing\""), "json: {json}");
+        assert!(json.contains("\"trackId\":7"), "json: {json}");
+        assert!(json.contains("\"positionMs\":1500"), "json: {json}");
+        assert!(json.contains("\"durationMs\":3000"), "json: {json}");
+        assert!(json.contains("\"volume\":0.5"), "json: {json}");
+        assert!(json.contains("\"shuffle\":true"), "json: {json}");
+        assert!(json.contains("\"repeat\":\"all\""), "json: {json}");
+        assert!(json.contains("\"queueLen\":10"), "json: {json}");
+        assert!(json.contains("\"queuePos\":3"), "json: {json}");
+    }
+
+    #[test]
+    fn playback_state_serializes_lowercase() {
+        assert_eq!(
+            serde_json::to_string(&PlaybackState::Playing).expect("должно сериализоваться"),
+            "\"playing\""
+        );
+        assert_eq!(
+            serde_json::to_string(&PlaybackState::Paused).expect("должно сериализоваться"),
+            "\"paused\""
+        );
+        assert_eq!(
+            serde_json::to_string(&PlaybackState::Stopped).expect("должно сериализоваться"),
+            "\"stopped\""
+        );
+    }
+
+    // -- нормализация громкости ------------------------------------------------------
+
+    #[test]
+    fn volume_is_normalized_to_unit_range() {
+        assert_eq!(normalize_volume(0.25), 0.25);
+        assert_eq!(normalize_volume(-1.0), 0.0);
+        assert_eq!(normalize_volume(2.0), 1.0);
+        assert_eq!(normalize_volume(f32::NAN), 0.0);
+        assert_eq!(normalize_volume(f32::INFINITY), 0.0);
+    }
+}

@@ -1,12 +1,16 @@
-//! MMPlayer — точка входа бэкенда: инициализация БД, регистрация команд.
+//! MMPlayer — точка входа бэкенда: инициализация БД, плеера и регистрация команд.
 
+pub mod audio;
 mod commands;
 mod db;
+pub mod dsp;
 mod indexer;
 mod state;
 
+use audio::player::PlayerHandle;
+use commands::PlaybackEventLoop;
 use state::AppState;
-use tauri::Manager;
+use tauri::{Manager, RunEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -21,12 +25,25 @@ pub fn run() {
                 .expect("не удалось получить каталог данных приложения");
             std::fs::create_dir_all(&data_dir)
                 .expect("не удалось создать каталог данных приложения");
-            let conn = db::open_at(&data_dir.join("mmplayer.db"))
-                .expect("не удалось открыть/инициализировать БД");
+            let db_path = data_dir.join("mmplayer.db");
+            let conn = db::open_at(&db_path).expect("не удалось открыть/инициализировать БД");
             app.manage(AppState::new(conn));
+
+            // Плеер — ОТДЕЛЬНЫЙ managed state (не внутри AppState: не смешивать
+            // Mutex<Connection> с аудио-состоянием; порядок локов: БД → плеер).
+            let player = PlayerHandle::spawn();
+            app.manage(player.clone());
+
+            // Emitter-поток — единственный потребитель take_event (обязательство
+            // ревью 3.3/3.4): события плеера → Tauri-события; поток-писатель со
+            // своим соединением БД пишет play_events (EventWriter).
+            let event_loop =
+                commands::spawn_playback_event_loop(app.handle().clone(), player.clone(), db_path)?;
+            app.manage(event_loop);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            // Библиотека (существующие).
             commands::greet,
             commands::list_folders,
             commands::add_folder,
@@ -35,7 +52,30 @@ pub fn run() {
             commands::list_tracks,
             commands::search_tracks,
             commands::library_stats,
+            // Плеер (задача 3.4).
+            commands::play_tracks,
+            commands::play_track,
+            commands::enqueue,
+            commands::pause,
+            commands::resume,
+            commands::stop,
+            commands::next_track,
+            commands::previous_track,
+            commands::seek,
+            commands::set_volume,
+            commands::set_shuffle,
+            commands::set_repeat,
+            commands::player_state,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                // Спека фазы 3: в exit-пути допускается блокировка до 2 с
+                // (panic = "abort" — на Drop деструкторы не рассчитывать).
+                // Сначала плеер (прекращает события), затем flush EventWriter.
+                app.state::<PlayerHandle>().shutdown();
+                app.state::<PlaybackEventLoop>().flush();
+            }
+        });
 }

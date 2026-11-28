@@ -2,6 +2,17 @@
 
 Все значимые изменения проекта MMPlayer документируются в этом файле.
 
+## 2.0.0 — 2026-11-28
+
+### Добавлено
+- Движок воспроизведения: декодирование FLAC/MP3/OGG Vorbis/Opus (symphonia 0.6.1 + symphonia-opus 0.1.3) в f32 PCM, ресемплинг rubato 5.1.0 (bypass при совпадении частот), очередь с repeat off/all/one, детерминированным shuffle и prev-порогом 3с, ленивый WASAPI-вывод cpal 0.18.2, DSP bypass-тракт (точка подключения будущего EQ).
+- Бэкенд-модули src-tauri/src/audio/{ring,decoder,resampler,queue,player} и src-tauri/src/dsp: собственный lock-free SPSC ring buffer (валидирован reviewer'ом), линейный volume 0..1 с ramp 10мс, seek с quiesce, EOS-переход, watermark-инвалидация устаревших событий.
+- 13 новых Tauri-команд плеера (play_tracks, play_track, enqueue, pause, resume, stop, next_track, previous_track, seek, set_volume, set_shuffle, set_repeat, player_state) и 5 событий (playback-progress, track-started, track-ended, player-state, track-error).
+- БД: началась запись play_events и счётчиков треков (WAL, busy_timeout); schema.sql не менялся — версия схемы остаётся 1.0.0.
+
+### Изменено
+- Версия проекта 1.0.0 → 2.0.0 (package.json, package-lock.json, src-tauri/Cargo.toml, src-tauri/tauri.conf.json).
+
 ## 1.0.0 — 2026-11-28
 
 ### Добавлено

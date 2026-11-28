@@ -15,12 +15,27 @@ pub mod schema {
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::time::Duration;
 
 /// Открыть (или создать) БД по указанному пути и применить схему.
 pub fn open_at(db_path: &Path) -> Result<Connection, rusqlite::Error> {
     let conn = Connection::open(db_path)?;
+    configure_connection(&conn)?;
     init(&conn)?;
     Ok(conn)
+}
+
+/// Прагмы соединения поверх схемы (schema.sql не меняется — это уровень
+/// соединения, а не схемы):
+/// * `journal_mode=WAL` — читатели не блокируются писателем (сканирование
+///   и поток-писатель play_events работают параллельно с выборками фронтенда);
+/// * `busy_timeout=5000` — при конфликте блокировок ждать снятия до 5 с
+///   вместо мгновенной ошибки `SQLITE_BUSY`.
+pub fn configure_connection(conn: &Connection) -> Result<(), rusqlite::Error> {
+    // journal_mode возвращает строку-результат, поэтому не execute_batch,
+    // а явный запрос с чтением значения (заодно фиксирует применённый режим).
+    conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0))?;
+    conn.busy_timeout(Duration::from_millis(5000))
 }
 
 /// Применить схему к соединению (идемпотентно).
@@ -390,6 +405,50 @@ fn sanitize_fts_query(query: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// Журнал прослушиваний
+// ---------------------------------------------------------------------------
+
+/// Событие прослушивания одного трека: строка в `play_events` плюс бамп
+/// агрегатов (`play_count`, `total_played_ms`, `last_played_at`) в `tracks`.
+///
+/// Пороговые решения (completed / partial / без события) вычисляет вызывающая
+/// сторона — слой событий плеера, не БД: `record_play_event` пишет ровно то,
+/// что ему передали.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayEvent {
+    /// Идентификатор трека (`tracks.id`).
+    pub track_id: i64,
+    /// Момент события, мс от эпохи Unix (колонка TEXT — SQLite сохранит
+    /// целое в текстовом виде, совместимо с динамической типизацией SQLite).
+    pub played_at: i64,
+    /// Сколько было прослушано в рамках события, мс.
+    pub played_ms: i64,
+    /// Дослушано до конца (или до порога 90% длительности).
+    pub completed: bool,
+}
+
+/// Записывает событие прослушивания атомарно: INSERT в `play_events` и
+/// обновление агрегатов трека в одной транзакции `IMMEDIATE` (чтение и запись
+/// в одном шаге — защита от гонок между потоками-писателями).
+pub fn record_play_event(conn: &mut Connection, event: PlayEvent) -> Result<(), rusqlite::Error> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    tx.execute(
+        "INSERT INTO play_events (track_id, played_at, played_ms, completed)
+         VALUES (?1, ?2, ?3, ?4)",
+        rusqlite::params![event.track_id, event.played_at, event.played_ms, event.completed as i64],
+    )?;
+    tx.execute(
+        "UPDATE tracks
+         SET play_count = play_count + 1,
+             total_played_ms = total_played_ms + ?2,
+             last_played_at = ?3
+         WHERE id = ?1",
+        rusqlite::params![event.track_id, event.played_ms, event.played_at],
+    )?;
+    tx.commit()
+}
+
+// ---------------------------------------------------------------------------
 // Ошибки слоя БД
 // ---------------------------------------------------------------------------
 
@@ -637,5 +696,112 @@ mod tests {
         assert_eq!(sanitize_fts_query("  foo bar  "), "\"foo\" \"bar\"");
         assert_eq!(sanitize_fts_query("ne\"ft\""), "\"neft\"");
         assert_eq!(sanitize_fts_query(""), "");
+    }
+
+    /// Минимальная строка трека, валидная для play_events (FK + CHECK format).
+    fn insert_playable_track(conn: &Connection, path: &str, duration_ms: i64) -> i64 {
+        conn.execute(
+            "INSERT INTO tracks (path, title, format, duration_ms, added_at, artist_name, album_title)
+             VALUES (?1, 'Трек', 'flac', ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '', '')",
+            rusqlite::params![path, duration_ms],
+        )
+        .unwrap();
+        conn.last_insert_rowid()
+    }
+
+    #[test]
+    fn open_at_enables_wal_and_busy_timeout() {
+        let dir = std::env::temp_dir().join(format!("mmplayer_db_wal_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("wal.db");
+        let conn = open_at(&db_path).unwrap();
+
+        let journal_mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal_mode.to_lowercase(), "wal", "журнал должен быть в WAL-режиме");
+
+        let busy_timeout: i64 = conn
+            .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(busy_timeout, 5000, "busy_timeout должен быть 5000 мс");
+
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn record_play_event_appends_and_bumps_counters() {
+        let mut conn = mem_conn();
+        let track = insert_playable_track(&conn, "C:/music/played.flac", 200_000);
+
+        record_play_event(
+            &mut conn,
+            PlayEvent {
+                track_id: track,
+                played_at: 1_700_000_000_000,
+                played_ms: 190_000,
+                completed: true,
+            },
+        )
+        .unwrap();
+        // Partial-переключение (completed=false) — тоже легитимное событие.
+        record_play_event(
+            &mut conn,
+            PlayEvent {
+                track_id: track,
+                played_at: 1_700_000_100_000,
+                played_ms: 45_000,
+                completed: false,
+            },
+        )
+        .unwrap();
+
+        let (play_count, total_played_ms): (i64, i64) = conn
+            .query_row(
+                "SELECT play_count, total_played_ms FROM tracks WHERE id = ?1",
+                [track],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(play_count, 2, "одно событие — один бамп play_count");
+        assert_eq!(total_played_ms, 235_000, "total_played_ms накапливает played_ms");
+
+        let last_played_at: String = conn
+            .query_row("SELECT last_played_at FROM tracks WHERE id = ?1", [track], |row| row.get(0))
+            .unwrap();
+        assert_eq!(last_played_at, "1700000100000", "played_at пишется как есть (TEXT-аффинность)");
+
+        let (events, completed_rows): (i64, i64) = conn
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(completed), 0) FROM play_events WHERE track_id = ?1",
+                [track],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(events, 2);
+        assert_eq!(completed_rows, 1, "completed флаг пишется как 0/1");
+    }
+
+    #[test]
+    fn record_play_event_rejects_unknown_track_atomically() {
+        let mut conn = mem_conn();
+
+        let err = record_play_event(
+            &mut conn,
+            PlayEvent {
+                track_id: 999,
+                played_at: 0,
+                played_ms: 1_000,
+                completed: true,
+            },
+        );
+        assert!(err.is_err(), "FK play_events.track_id должен отклонить неизвестный трек");
+
+        // Транзакция откатилась: строк в журнале нет, агрегаты не тронуты.
+        let events: i64 = conn
+            .query_row("SELECT COUNT(*) FROM play_events", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(events, 0);
     }
 }
