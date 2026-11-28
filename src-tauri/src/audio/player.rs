@@ -4,7 +4,8 @@
 //! * [`PlayerHandle`] — публичный API для Tauri-команд (задача 3.4): команды
 //!   через `SyncSender` (bounded 16), снимок состояния под `Arc<RwLock>`,
 //!   атомики (volume/epoch/eos/seek_base_ms/played_frames) и приём событий
-//!   (`TrackEnded`/`TrackError`) через внутренний mpsc с epoch-guard.
+//!   (`TrackEnded`/`TrackError`) через внутренний mpsc с watermark-инвалидацией
+//!   (`stale_below_epoch`, см. [`PlayerHandle::take_event`]).
 //! * Decode-поток — единственный владелец декодера, ресемплера и очереди:
 //!   `recv_timeout`-цикл команд, декодирование в ring buffer, seek, EOS-переход
 //!   через [`PlayerQueue::advance_on_eos`], авто-skip при ошибке файла.
@@ -181,8 +182,10 @@ pub enum PlayerCommand {
 /// Событие плеера для слоя Tauri (задача 3.4): EOF/ошибки трека.
 ///
 /// `epoch` — значение счётчика очереди в момент события; приёмник
-/// ([`PlayerHandle::take_event`]) отбрасывает события с устаревшим epoch,
-/// чтобы seek/смена очереди инвалидовали уже отправленные сигналы.
+/// ([`PlayerHandle::take_event`]) доставляет события с epoch не ниже
+/// watermark (`stale_below_epoch`): seek/смена очереди инвалидируют уже
+/// отправленные сигналы, а переходы, бампящие epoch сами по себе
+/// (EOS-автопереход, авто-skip), остаются доставляемыми.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerEvent {
     /// Трек доиграл до конца (естественный EOS или авто-skip после ошибки).
@@ -333,8 +336,14 @@ struct Shared {
     dsp: DspPipeline,
     /// Целевая громкость: биты f32, линейный 0..1.
     volume: AtomicU32,
-    /// Зеркало epoch очереди — инвалидация устаревших событий.
+    /// Зеркало epoch очереди — штамп событий из cpal error_callback
+    /// и тестовый доступ (инвалидация событий — `stale_below_epoch`).
     epoch: AtomicU64,
+    /// Watermark инвалидации событий: события с epoch ниже этого значения
+    /// устарели. Бампается ТОЛЬКО при настоящей смене контекста прослушивания
+    /// (set_queue в `handle_play`, note_seek в `handle_seek`) — авто-переходы
+    /// (EOS-переход, авто-skip), бампящие epoch очереди, watermark не двигают.
+    stale_below_epoch: AtomicU64,
     /// EOS декодера: все данные трека отданы в ring.
     eos: AtomicBool,
     /// База позиции после seek, мс (0 после нового трека).
@@ -361,6 +370,7 @@ impl Shared {
             dsp: DspPipeline::new(),
             volume: AtomicU32::new(1.0f32.to_bits()),
             epoch: AtomicU64::new(0),
+            stale_below_epoch: AtomicU64::new(0),
             eos: AtomicBool::new(false),
             seek_base_ms: AtomicI64::new(0),
             played_frames: AtomicU64::new(0),
@@ -603,6 +613,8 @@ impl PlayerWorker {
         self.queue.set_queue(items, start_index);
         self.mirror.set_queue(queue_len, start_index);
         self.sync_queue_state();
+        // Новая очередь инвалидирует события прошлой сессии прослушивания.
+        self.publish_event_watermark();
         match self.queue.current().cloned() {
             Some(item) => self.begin_track(item),
             None => self.finish_queue(0), // пустая очередь — ничего не играет
@@ -686,6 +698,8 @@ impl PlayerWorker {
                 self.handled_eos_epoch = None;
                 self.queue.note_seek();
                 self.sync_queue_state();
+                // Seek инвалидирует события текущего прослушивания.
+                self.publish_event_watermark();
                 self.write_snapshot(|snapshot| snapshot.position_ms = target_ms);
                 self.resume_consumer(was_playing);
             }
@@ -1126,9 +1140,22 @@ impl PlayerWorker {
         (self.current_track_id.unwrap_or(0), self.current_position_ms())
     }
 
-    /// Публикует epoch очереди в атомик (guard для stale-событий).
+    /// Публикует epoch очереди в атомик (штамп для событий cpal
+    /// error_callback и тестового доступа).
     fn sync_queue_state(&mut self) {
         self.shared.epoch.store(self.queue.epoch(), Ordering::Release);
+    }
+
+    /// Поднимает watermark инвалидации событий до текущего epoch очереди.
+    /// Вызывается ТОЛЬКО в двух точках настоящей инвалидации — `handle_play`
+    /// (после `set_queue`) и `handle_seek` (после `note_seek`): переходы,
+    /// бампящие epoch сами по себе (EOS-переход, авто-skip), watermark не
+    /// двигают, иначе их собственные `TrackEnded`/`TrackError` стали бы
+    /// недоставляемыми (блокер ревью 3.3).
+    fn publish_event_watermark(&self) {
+        self.shared
+            .stale_below_epoch
+            .store(self.queue.epoch(), Ordering::Release);
     }
 
     fn send_event(&self, event: PlayerEvent) {
@@ -1367,21 +1394,30 @@ impl PlayerHandle {
             .clone()
     }
 
-    /// Забирает очередное событие (EOS/ошибка) с epoch-guard: события,
-    /// отправленные до последнего bump'а epoch (seek, новая очередь),
-    /// отбрасываются как устаревшие.
+    /// Забирает очередное событие (EOS/ошибка) с watermark-инвалидацией:
+    /// доставляется первое событие с `epoch >= stale_below_epoch`; события
+    /// ниже watermark дрейнируются (удаляются из канала) и пропускаются.
+    ///
+    /// Почему watermark, а не строгое равенство epoch: переходы, которые
+    /// сами бампят epoch (`TrackEnded` перед `advance_on_eos`, `TrackError`
+    /// перед авто-skip в `begin_track`), к моменту чтения всегда несут
+    /// прошлый epoch — фильтр по равенству терял бы их для всех треков
+    /// с преемником (тихая потеря play-history). Инвалидация осмыслена
+    /// только при настоящей смене контекста прослушивания — новая очередь
+    /// (`play`) и seek (`note_seek`); только эти две точки бампят watermark.
     pub fn take_event(&self) -> Option<PlayerEvent> {
         let receiver = self
             .events
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let current_epoch = self.shared.epoch.load(Ordering::Acquire);
+        let stale_below_epoch = self.shared.stale_below_epoch.load(Ordering::Acquire);
         loop {
             let event = receiver.try_recv().ok()?;
-            if event.epoch() == current_epoch {
+            if event.epoch() >= stale_below_epoch {
                 return Some(event);
             }
-            // Событие устарело — смотрим следующее.
+            // Событие ниже watermark устарело: выбрасываем его из канала
+            // (дрен) и смотрим следующее — иначе канал забьётся stale-событиями.
         }
     }
 
@@ -1781,6 +1817,8 @@ mod tests {
 
         // Два битых трека в двух разных очередях: каждый порождает TrackError,
         // но событие первой очереди устаревает после bump'а epoch второй.
+        // Watermark-модель: после второй очереди watermark = 2 → TrackError
+        // epoch 1 дрейнируется ниже watermark, epoch 2 доставляется.
         handle.play(vec![missing_item(1, "first")], 0);
         // spawn_headless уже находится в Stopped — ждать Stopped после первого
         // play() недетерминировано. Синхронизация по epoch (set_queue бампит
@@ -1798,6 +1836,139 @@ mod tests {
             other => panic!("ожидался TrackError, получено: {other:?}"),
         }
         assert!(handle.take_event().is_none(), "очередь событий должна опустеть");
+
+        handle.shutdown();
+    }
+
+    // -- watermark-инвалидация take_event (фикс ревью 3.3) -----------------------
+
+    /// (a) Достижимость EOS headless: decode доигрывает до конца при
+    /// дрейнующем потребителе, `handle_eos` шлёт `TrackEnded` ДО
+    /// `advance_on_eos` (бамп epoch) — и событие при этом доставлено
+    /// `take_event`'ом (epoch события не ниже watermark). Регрессия
+    /// блокера: фильтр по строгому равенству epoch терял это событие.
+    #[test]
+    fn track_ended_delivered_on_natural_eos() {
+        let path = write_wav_fixture("mmplayer_player_eos_delivery.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        // Headless: cpal-колбэка нет — ring никто не дренирует, decode
+        // застынет на полном ring и до EOS не дойдёт. Запускаем потребителя,
+        // повторяющего поведение колбэка: gate + pop_slice + короткий sleep.
+        let drain_stop = Arc::new(AtomicBool::new(false));
+        let drainer = {
+            let shared = Arc::clone(&handle.shared);
+            let stop = Arc::clone(&drain_stop);
+            thread::spawn(move || {
+                let mut buffer = [0f32; 2048];
+                while !stop.load(Ordering::Acquire) {
+                    if !shared.callback_enabled.load(Ordering::Acquire) {
+                        thread::sleep(WAIT_STEP);
+                        continue;
+                    }
+                    if shared.ring.pop_slice(&mut buffer) == 0 {
+                        thread::sleep(WAIT_STEP);
+                    }
+                }
+            })
+        };
+
+        handle.play(vec![good_item(42, path.clone())], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+        // Трек (1 с) доигрывает до конца: EOS-переход, очередь из одного
+        // элемента исчерпана → стоп. Stopped ставится в finish_queue —
+        // ПОСЛЕ send_event, так что событие уже в канале.
+        wait_for_state(&handle, PlaybackState::Stopped);
+
+        drain_stop.store(true, Ordering::Release);
+        drainer.join().expect("поток-потребитель ring не должен паниковать");
+
+        // Водяной знак не двигался после set_queue (авто-переходы его
+        // не бампят): TrackEnded с epoch очереди обязан быть доставлен.
+        let watermark = handle.shared.stale_below_epoch.load(Ordering::Acquire);
+        let event = handle
+            .take_event()
+            .expect("TrackEnded после естественного EOS должен быть доставлен");
+        match event {
+            PlayerEvent::TrackEnded { epoch, track_id, completed, .. } => {
+                assert_eq!(track_id, 42);
+                assert!(completed, "естественный EOS — completed=true");
+                assert!(
+                    epoch >= watermark,
+                    "epoch события {epoch} должен быть не ниже watermark {watermark}"
+                );
+            }
+            other => panic!("ожидался TrackEnded, получено: {other:?}"),
+        }
+        assert!(
+            handle.take_event().is_none(),
+            "после доставки TrackEnded канал событий должен опустеть"
+        );
+
+        handle.shutdown();
+    }
+
+    /// (b) Seek бампит watermark (note_seek): не забранное из канала
+    /// событие авто-skip'а старого epoch дрейнируется и не доставляется.
+    #[test]
+    fn seek_watermark_discards_pending_events() {
+        let path = write_wav_fixture("mmplayer_player_seek_watermark.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        // Очередь [битый, хороший]: авто-skip шлёт TrackError{epoch 1} и
+        // переходит к хорошему треку (epoch 2). Watermark после set_queue — 1.
+        handle.play(vec![missing_item(1, "seek_wm"), good_item(2, path.clone())], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+        assert_eq!(handle.snapshot().track_id, Some(2));
+        assert_eq!(handle.shared.stale_below_epoch.load(Ordering::Acquire), 1);
+
+        // Seek: note_seek бампит epoch до 3 и watermark до 3 — pending
+        // TrackError{epoch 1} становится устаревшим.
+        handle.seek(500);
+        wait_until(|| handle.snapshot().position_ms == 500);
+        assert_eq!(
+            handle.shared.stale_below_epoch.load(Ordering::Acquire),
+            handle.epoch_for_tests()
+        );
+
+        // Событие старого epoch дрейнировано: канал пуст.
+        let event = handle.take_event();
+        assert!(
+            event.is_none(),
+            "событие старого epoch после seek должно дрейнироваться, получено: {event:?}"
+        );
+        // Дрен — насовсем: повторное чтение тоже пусто.
+        assert!(handle.take_event().is_none(), "дрен должен удалять событие из канала");
+
+        handle.shutdown();
+    }
+
+    /// (c) Новая очередь (set_queue в handle_play) бампит watermark:
+    /// не забранное событие первой очереди дрейнируется, вторая очередь
+    /// играет с чистым каналом событий.
+    #[test]
+    fn new_queue_watermark_discards_pending_events() {
+        let path = write_wav_fixture("mmplayer_player_queue_watermark.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        // Первая очередь: битый трек → TrackError{epoch 1} → конец очереди.
+        handle.play(vec![missing_item(1, "queue_wm_first")], 0);
+        wait_until(|| handle.epoch_for_tests() == 1);
+        wait_for_state(&handle, PlaybackState::Stopped);
+
+        // Вторая очередь: set_queue бампит epoch до 2 и watermark до 2.
+        // Хороший трек без потребителя ring стоит на полном буфере —
+        // новых событий не порождает.
+        handle.play(vec![good_item(2, path)], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+        assert_eq!(handle.snapshot().track_id, Some(2));
+
+        // TrackError первой очереди (epoch 1 < watermark 2) дрейнирован.
+        let event = handle.take_event();
+        assert!(
+            event.is_none(),
+            "событие первой очереди должно дрейнироваться после set_queue, получено: {event:?}"
+        );
 
         handle.shutdown();
     }
