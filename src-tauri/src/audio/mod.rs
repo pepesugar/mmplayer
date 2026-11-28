@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod decoder;
+pub mod queue;
 pub mod resampler;
 pub mod ring;
 
