@@ -280,7 +280,11 @@ pub fn gain_step_for_rate(device_rate: u32) -> f32 {
 /// максимум на `max_step`. Гарантирует значение в [0, 1]; вырожденный шаг
 /// (≤ 0 / NaN) и нечисловая цель не зависают на промежуточном значении.
 pub fn ramp_gain_toward(current: f32, target: f32, max_step: f32) -> f32 {
-    let target = if target.is_finite() { target.clamp(0.0, 1.0) } else { 0.0 };
+    // Нечисловая цель — мгновенная тишина, без пошагового спуска.
+    if !target.is_finite() {
+        return 0.0;
+    }
+    let target = target.clamp(0.0, 1.0);
     if !max_step.is_finite() || max_step <= 0.0 {
         return target;
     }
@@ -432,10 +436,13 @@ impl QueueMirror {
             return; // рестарт текущего трека — позиция не меняется
         }
         match self.pos {
-            Some(0) => {
-                // Some вернулся на первом элементе — только repeat=All (wrap).
-                self.pos = Some(self.len - 1);
-            }
+            Some(0) => match self.repeat {
+                // repeat=One — рестарт текущего трека, позиция сохраняется.
+                RepeatMode::One => {}
+                // Some вернулся на первом элементе — wrap на последний
+                // (repeat=All; Off недостижим, wrap оставлен defensive).
+                RepeatMode::All | RepeatMode::Off => self.pos = Some(self.len - 1),
+            },
             Some(pos) => self.pos = Some(pos - 1),
             None => {
                 // Недостижимо: prev без активного трека возвращает None.
@@ -1775,8 +1782,13 @@ mod tests {
         // Два битых трека в двух разных очередях: каждый порождает TrackError,
         // но событие первой очереди устаревает после bump'а epoch второй.
         handle.play(vec![missing_item(1, "first")], 0);
+        // spawn_headless уже находится в Stopped — ждать Stopped после первого
+        // play() недетерминировано. Синхронизация по epoch (set_queue бампит
+        // его всегда): 0 → 1 после первой очереди.
+        wait_until(|| handle.epoch_for_tests() == 1);
         wait_for_state(&handle, PlaybackState::Stopped);
         handle.play(vec![missing_item(2, "second")], 0);
+        wait_until(|| handle.epoch_for_tests() == 2);
         wait_for_state(&handle, PlaybackState::Stopped);
 
         // Первое событие (epoch первой очереди) — stale: отброшено.
