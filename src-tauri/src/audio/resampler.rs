@@ -134,6 +134,12 @@ impl Resampler {
     }
 
     /// Обрабатывает чанк из ровно `input_frames_next()` кадров (интерлив).
+    ///
+    /// Внутренний контракт: длина входа трактуется целочисленно как
+    /// `input.len() / channels` полных кадров, поэтому хвост из
+    /// `input.len() % channels` сэмплов отбрасывается молча. Вызывающий
+    /// (decode-поток, задача 3.3) обязан подавать длину, кратную числу
+    /// каналов; для неполного хвоста потока используйте [`Self::process_partial`].
     pub fn process(&mut self, input: &[f32]) -> Result<Vec<f32>, ResamplerError> {
         let frames = input.len() / self.channels;
         self.process_partial(input, frames)
@@ -311,5 +317,78 @@ mod tests {
         let after_reset = resampler.process(&input).expect("чанк после reset должен обрабатываться");
         // После reset выход воспроизводим (задержка та же, размер тот же).
         assert_eq!(first.len(), after_reset.len());
+    }
+
+    /// Контракт `process` при длине входа, не кратной channels: хвостовые
+    /// сэмплы отбрасываются молча — подача «кратная часть + хвост» обязана
+    /// дать бит-в-бит тот же выход, что и подача одной кратной части.
+    #[test]
+    fn process_drops_tail_when_length_not_multiple_of_channels() {
+        let mut with_tail_resampler = Resampler::new(44100, 48000, 2)
+            .expect("частоты различаются — ресемплер должен создаваться")
+            .expect("ресемплер не должен быть None");
+
+        // Кратная часть: ровно `input_frames_next()` полных стерео-кадров.
+        let frames = with_tail_resampler.input_frames_next();
+        let multiple: Vec<f32> = (0..frames)
+            .flat_map(|frame| {
+                let t = frame as f32 / 44100.0;
+                let sample = (t * 1000.0 * 2.0 * std::f32::consts::PI).sin() * 0.8;
+                [sample, -sample]
+            })
+            .collect();
+        assert_eq!(multiple.len() % 2, 0, "кратная часть должна быть целым числом кадров");
+
+        // Тот же сигнал + 1 хвостовой сэмпл-«маркер» (длина уже не кратна 2).
+        let mut with_tail = multiple.clone();
+        with_tail.push(7.5);
+        assert_eq!(with_tail.len() % 2, 1, "хвост должен делать длину некратной");
+
+        let out_with_tail = with_tail_resampler
+            .process(&with_tail)
+            .expect("некратный чанк не должен приводить к ошибке");
+
+        let mut multiple_resampler = Resampler::new(44100, 48000, 2)
+            .expect("контрольный ресемплер должен создаваться")
+            .expect("ресемплер не должен быть None");
+        let out_multiple = multiple_resampler
+            .process(&multiple)
+            .expect("кратный чанк должен обрабатываться");
+
+        assert_eq!(
+            out_with_tail.len(),
+            out_multiple.len(),
+            "хвост не должен менять число выходных кадров"
+        );
+        assert_eq!(
+            out_with_tail, out_multiple,
+            "выход для «кратная часть + хвост» должен совпасть с выходом кратной части"
+        );
+    }
+
+    /// Контрольный кейс: длина ровно `input_frames_next()` кадров (кратна
+    /// channels) — обычный путь, полный входной чанк даёт полный выходной.
+    #[test]
+    fn process_accepts_full_chunk_of_multiple_length() {
+        let mut resampler = Resampler::new(44100, 48000, 2)
+            .expect("частоты различаются — ресемплер должен создаваться")
+            .expect("ресемплер не должен быть None");
+
+        let input: Vec<f32> = vec![0.25; resampler.input_frames_next() * 2];
+        let output = resampler
+            .process(&input)
+            .expect("кратный чанк должен обрабатываться");
+
+        assert!(!output.is_empty(), "полный чанк должен давать непустой выход");
+        assert_eq!(
+            output.len() % 2,
+            0,
+            "выход должен быть целым числом стерео-кадров"
+        );
+        assert_eq!(
+            output.len(),
+            resampler.output_frames_next() * 2,
+            "полный входной чанк обязан дать полный выходной чанк"
+        );
     }
 }

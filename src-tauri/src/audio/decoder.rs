@@ -402,4 +402,72 @@ mod tests {
         let result = Decoder::open(Path::new("mmplayer_definitely_missing.wav"));
         assert!(matches!(result, Err(DecoderError::Io(_))));
     }
+
+    /// mix_to_stereo: mono-вход (1 plane) дублируется в оба канала —
+    /// левый и правый каждого кадра равны исходному сэмплу.
+    #[test]
+    fn mix_to_stereo_duplicates_mono_to_both_channels() {
+        let mono: Vec<f32> = vec![0.0, 0.25, -0.5, 1.0, -1.0, 0.125];
+        let mut out: Vec<f32> = Vec::new();
+
+        mix_to_stereo(&mut out, &mono, mono.len(), 1);
+
+        assert_eq!(out.len(), mono.len() * 2, "выход — стерео (2 сэмпла на кадр)");
+        for (frame, &sample) in mono.iter().enumerate() {
+            assert_eq!(out[frame * 2], sample, "левый канал кадра {frame} должен повторять исходный сэмпл");
+            assert_eq!(
+                out[frame * 2 + 1], sample,
+                "правый канал кадра {frame} должен повторять исходный сэмпл"
+            );
+        }
+    }
+
+    /// mix_to_stereo: вход >2 каналов (6ch) усредняется в стерео —
+    /// каждый выходной канал равен сумме сэмплов кадра, делённой на число
+    /// planes (ожидаемые значения посчитаны независимо от кода).
+    #[test]
+    fn mix_to_stereo_averages_more_than_two_channels() {
+        const FRAMES: usize = 3;
+        const PLANES: usize = 6;
+        // Значения кадров — целые: суммы (15, 51, 87) и частные (2.5, 8.5,
+        // 14.5) представимы в f32 точно, сравнение без эпсилона корректно.
+        let scratch: Vec<f32> = (0..FRAMES * PLANES).map(|index| index as f32).collect();
+        let mut out: Vec<f32> = Vec::new();
+
+        mix_to_stereo(&mut out, &scratch, FRAMES, PLANES);
+
+        assert_eq!(out.len(), FRAMES * 2, "выход — стерео (2 сэмпла на кадр)");
+        let expected: [f32; FRAMES] = [2.5, 8.5, 14.5];
+        for frame in 0..FRAMES {
+            assert_eq!(out[frame * 2], expected[frame], "левый канал кадра {frame} — усреднение 6 planes");
+            assert_eq!(
+                out[frame * 2 + 1], expected[frame],
+                "правый канал кадра {frame} — усреднение 6 planes"
+            );
+        }
+    }
+
+    /// mix_to_stereo: стерео-вход (2 planes) копится без изменений.
+    #[test]
+    fn mix_to_stereo_passes_stereo_through() {
+        let stereo: Vec<f32> = vec![0.5, -0.5, 0.25, -0.75, 1.0, -1.0];
+        let mut out: Vec<f32> = Vec::new();
+
+        mix_to_stereo(&mut out, &stereo, stereo.len() / 2, 2);
+
+        assert_eq!(out, stereo, "стерео-вход должен попадать в выход без изменений");
+    }
+
+    /// mix_to_stereo: пустой вход (frames = 0 или planes = 0) очищает
+    /// выход и не паникует.
+    #[test]
+    fn mix_to_stereo_clears_output_on_empty_input() {
+        let mut out: Vec<f32> = vec![0.5, -0.5];
+
+        mix_to_stereo(&mut out, &[], 0, 2);
+        assert!(out.is_empty(), "frames = 0 должен очистить выход");
+
+        mix_to_stereo(&mut out, &[], 4, 0);
+        assert!(out.is_empty(), "planes = 0 должен очистить выход");
+    }
 }
