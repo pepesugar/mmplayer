@@ -28,6 +28,17 @@ walkdir = "2.5.1"
 rayon = "1.12.0"
 tauri-plugin-dialog = "2.8.4"
 
+# Аудио-ядро (фаза playback-engine): декодирование, вывод звука, ресемплер.
+# MP3 в symphonia 0.6 НЕ входит в default — включается явно.
+symphonia = { version = "0.6.1", default-features = false, features = ["flac", "mp3", "ogg", "vorbis", "opt-simd"] }
+symphonia-opus = "0.1.3"
+cpal = "0.18.2"
+rubato = "5"
+
+[dev-dependencies]
+# WAV-фикстуры для тестов декодера: формат wav и кодек pcm не входят в продуктовый набор features.
+symphonia = { version = "0.6.1", default-features = false, features = ["wav", "pcm"] }
+
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

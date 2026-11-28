@@ -1,7 +1,9 @@
 //! MMPlayer — точка входа бэкенда: инициализация БД, регистрация команд.
 
+pub mod audio;
 mod commands;
 mod db;
+pub mod dsp;
 mod indexer;
 mod state;
 
