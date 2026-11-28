@@ -2,7 +2,7 @@
 
 - **Файл:** [`src-tauri/src/db/schema.sql`](../src-tauri/src/db/schema.sql)
 - **Движок:** SQLite 3 с расширением **FTS5**
-- **Версия схемы:** 0.1.0
+- **Версия схемы:** 1.0.0
 - **Применение:** скрипт исполняется Rust-бэкендом (`rusqlite`) при первом запуске; идемпотентен — все объекты создаются с `IF NOT EXISTS`.
 
 ## Соглашения
@@ -88,9 +88,9 @@ tracks_fts                  Полнотекстовый индекс (FTS5, ext
 - `albums_after_insert_title_sync`, `albums_after_update_title_sync`;
 - `artists_after_insert_name_sync`, `artists_after_update_name_sync`;
 - `artists_after_delete_name_sync`, `albums_after_delete_title_sync` — очистка денормализованных полей при удалении артиста/альбома (FK устанавливает `NULL`);
-- `tracks_after_update_denorm` — заполнение `artist_name`/`album_title` из связей при привязке артиста/альбома к треку после вставки (`UPDATE tracks SET artist_id = ...`).
+- `tracks_after_update_denorm` не используется: денормализованные `artist_name`/`album_title` передаёт писатель в каждом `INSERT`/`UPDATE` трека, триггер на пересчёт при смене `artist_id`/`album_id` отсутствует.
 
-**Контракт индексатора:** при вставке трека (`INSERT INTO tracks`) индексатор обязан передавать `artist_name` и `album_title` в самом INSERT — значения уже известны при разборе метаданных. Заполнение этих колонок через самоподUpdate внутри `AFTER INSERT`-триггера невозможно: chained UPDATE контент-таблицы в рамках той же инструкции портит индекс FTS5 external-content (`database disk image is malformed`).
+**Контракт индексатора:** денормализованные `artist_name` и `album_title` принадлежат писателю (writer) и передаются в **каждом** `INSERT INTO tracks` и `UPDATE tracks` — в том числе при изменении `artist_id`/`album_id`. Триггера, который автоматически пересчитывал бы эти поля после смены связи, **нет**. Переименование и удаление артистов/альбомов синхронизируются каскадными триггерами, перечисленными выше.
 
 ## Индексы (горячие запросы)
 
