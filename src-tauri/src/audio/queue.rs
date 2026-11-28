@@ -444,8 +444,20 @@ mod tests {
         };
         let mut a = build();
         let mut b = build();
-        let seq_a: Vec<i64> = std::iter::from_fn(|| a.next().map(|i| i.track_id)).collect();
-        let seq_b: Vec<i64> = std::iter::from_fn(|| b.next().map(|i| i.track_id)).collect();
+        // Полная последовательность воспроизведения: стартовый current
+        // (играет сразу) + цепочка next() (сдвиги к следующему).
+        let drain = |q: &mut PlayerQueue| -> Vec<i64> {
+            let mut seq = Vec::new();
+            if let Some(c) = q.current() {
+                seq.push(c.track_id);
+            }
+            while let Some(i) = q.next() {
+                seq.push(i.track_id);
+            }
+            seq
+        };
+        let seq_a = drain(&mut a);
+        let seq_b = drain(&mut b);
         assert_eq!(seq_a, seq_b);
         // Перестановка — все треки присутствуют ровно по одному разу.
         let mut sorted_a = seq_a.clone();
@@ -457,15 +469,15 @@ mod tests {
     fn shuffle_on_preserves_played_prefix_and_current() {
         let mut q = queue(6, 0);
         q.next();
-        q.next(); // сыграли треки 0 и 1, текущий — 1
+        q.next(); // Стартовый 0 и next→1 сыграны; текущий — 2 (next() — сдвиг).
         q.set_shuffle(true);
-        // Сыгра́нная часть (включая текущий) не перемешана.
-        assert_eq!(&q.order[0..=1], &[0, 1]);
-        assert_eq!(q.current().map(|i| i.track_id), Some(1));
-        // Несыгранная часть — перестановка оставшихся индексов.
-        let mut tail = q.order[2..].to_vec();
+        // Сыгранная часть ВКЛЮЧАЯ текущий не перемешана.
+        assert_eq!(q.current().map(|i| i.track_id), Some(2));
+        assert_eq!(&q.order[0..=2], &[0, 1, 2]);
+        // Несыгранная часть — перестановка оставшихся.
+        let mut tail = q.order[3..].to_vec();
         tail.sort_unstable();
-        assert_eq!(tail, vec![2, 3, 4, 5]);
+        assert_eq!(tail, vec![3, 4, 5]);
     }
 
     #[test]
