@@ -81,6 +81,7 @@ mmplayer/
 ├── docs/                       # Документация к проекту
 ├── mockups/                    # Макеты интерфейса
 ├── AGENTS.md
+├── TODO.md
 └── README.md
 ```
 
