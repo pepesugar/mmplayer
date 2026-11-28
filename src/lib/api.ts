@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Folder, LibraryStats, ScanProgress, TrackItem } from './types.js';
+import type { Folder, LibraryStats, ScanProgress, ScanResult, TrackItem } from './types.js';
 
 export async function listFolders(): Promise<Folder[]> {
 	return invoke<Folder[]>('list_folders');
@@ -14,8 +14,8 @@ export async function removeFolder(folderId: number): Promise<void> {
 	return invoke<void>('remove_folder', { folderId });
 }
 
-export async function scanFolder(folderId: number): Promise<void> {
-	return invoke<void>('scan_folder', { folderId });
+export async function scanFolder(folderId: number): Promise<ScanResult> {
+	return invoke<ScanResult>('scan_folder', { folderId });
 }
 
 export async function listTracks(): Promise<TrackItem[]> {

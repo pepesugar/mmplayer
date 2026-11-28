@@ -355,6 +355,9 @@ pub fn list_tracks(conn: &Connection, limit: i64) -> Result<Vec<TrackItem>, rusq
 
 /// Полнотекстовый поиск по трекам (FTS5). Запрос разбивается на слова,
 /// каждое оборачивается в кавычки (защита от спецсинтаксиса FTS).
+///
+/// При ошибке выполнения FTS-запроса возвращается пустая выборка вместо
+/// полной библиотеки: fallback = empty results by design, FTS errors are not surfaced.
 pub fn search_tracks(conn: &Connection, query: &str, limit: i64) -> Result<Vec<TrackItem>, rusqlite::Error> {
     let sanitized = sanitize_fts_query(query);
     if sanitized.is_empty() {
@@ -372,11 +375,8 @@ pub fn search_tracks(conn: &Connection, query: &str, limit: i64) -> Result<Vec<T
     let result: Result<Vec<_>, _> = rows.collect();
     match result {
         Ok(items) => Ok(items),
-        // Некорректный запрос FTS — откатываемся к обычной выборке.
-        Err(e) => {
-            let _ = e;
-            list_tracks(conn, limit)
-        }
+        // Некорректный запрос FTS — не откатываемся к полной библиотеке.
+        Err(_) => Ok(Vec::new()),
     }
 }
 

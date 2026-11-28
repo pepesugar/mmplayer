@@ -119,7 +119,7 @@ mmplayer/
 * **Фронтенд:**
   * Типизированный слой `src/lib/{types.ts, api.ts}` с обёртками `invoke`.
   * Страница библиотеки (`src/routes/+page.svelte`) — таблица треков + FTS-поиск с `debounce 300 мс`.
-  * Страница настроек (`src/routes/settings/+page.svelte`) — управление папками, добавление через системный диалог (`@tauri-apps/plugin-dialog`), прогресс сканирования через `onScanProgress` с `unlisten()` в `cleanup`.
+  * Страница настроек (`src/routes/settings/+page.svelte`) — управление папками, добавление через системный диалог (Cargo: `tauri-plugin-dialog`, npm: `@tauri-apps/plugin-dialog`), прогресс сканирования через `onScanProgress` с `unlisten()` в `cleanup`.
   * На клиенте результаты `listTracks`/`searchTracks` обрезаются до `.slice(0, 200)` — этого достаточно для текущего экрана без виртуализации; виртуализация больших списков будет добавлена позже на постоянном экране фонотеки.
 
 * **База данных:**
