@@ -14,7 +14,6 @@ pub mod schema {
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::path::Path;
 
 /// Открыть (или создать) БД по указанному пути и применить схему.
@@ -207,19 +206,6 @@ pub struct TrackRecord {
     pub file_size: i64,
     pub mtime_ms: i64,
     pub genres: Vec<String>,
-}
-
-/// Состояние уже проиндексированных файлов (path -> (mtime_ms, file_size)).
-/// Используется индексатором, чтобы не перепарсивать неизменённые файлы.
-pub fn existing_file_state(conn: &Connection) -> Result<HashMap<String, (i64, i64)>, rusqlite::Error> {
-    let mut stmt = conn.prepare("SELECT path, mtime_ms, file_size FROM tracks")?;
-    let rows = stmt.query_map([], |row| {
-        let path: String = row.get(0)?;
-        let mtime: i64 = row.get(1)?;
-        let size: i64 = row.get(2)?;
-        Ok((path, (mtime, size)))
-    })?;
-    rows.collect()
 }
 
 /// Вставить или обновить трек. Возвращает `(id, created)`:
