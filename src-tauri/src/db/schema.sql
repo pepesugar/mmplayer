@@ -272,21 +272,15 @@ BEGIN
 END;
 
 -- Денормализация при привязке артиста/альбома к треку ПОСЛЕ вставки
--- (UPDATE tracks SET artist_id = ...): заполняет artist_name/album_title из
--- связей, далее FTS обновляется триггером tracks_fts_update.
--- ВАЖНО: при вставке трека индексатор должен передавать artist_name/album_title
--- в самом INSERT (самоподUpdate колонок внутри AFTER INSERT-триггера ломает
--- FTS5 external-content: "database disk image is malformed").
-CREATE TRIGGER IF NOT EXISTS tracks_after_update_denorm
-AFTER UPDATE OF artist_id, album_id ON tracks
-BEGIN
-    UPDATE tracks SET
-        artist_name = COALESCE((SELECT name FROM artists WHERE id = NEW.artist_id), ''),
-        album_title = COALESCE((SELECT title FROM albums WHERE id = NEW.album_id), '')
-    WHERE id = NEW.id;
-END;
-
--- Очистка денормализации при удалении артиста (FK устанавливает artist_id = NULL)
+-- (UPDATE OF artist_id/album_id) сознательно НЕ реализована триггером:
+-- при совместном UPDATE имён и id в одном выражении триггер срабатывает после
+-- изменения строки, но до синхронизации FTS-индекса, и его вложенный UPDATE
+-- вызывает tracks_fts_update с 'delete' по значениям, которых в индексе ещё
+-- нет ("database disk image is malformed").
+-- Контракт: денормализованные имена принадлежат писателю — индексатор обязан
+-- передавать artist_name/album_title вместе с artist_id/album_id в самом
+-- INSERT/UPDATE (см. upsert_track). Переименования/удаления артистов и
+-- альбомов синхронизируют каскадные триггеры выше.
 CREATE TRIGGER IF NOT EXISTS artists_after_delete_name_sync
 AFTER DELETE ON artists
 BEGIN

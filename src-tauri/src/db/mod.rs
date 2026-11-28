@@ -1,0 +1,655 @@
+//! Слой доступа к БД фонотеки (SQLite + FTS5).
+//!
+//! Отвечает за:
+//! * открытие/инициализацию БД из [`SCHEMA_SQL`] (`db/schema.sql`);
+//! * CRUD папок фонотеки (для меню настроек и watcher'а);
+//! * вставку/обновление треков при индексировании (контракт денормализации:
+//!   `artist_name` / `album_title` передаются в самом INSERT — см. docs/schema.md);
+//! * выборку и полнотекстовый поиск треков для страницы фонотеки.
+
+pub mod schema {
+    /// Полный инициализирующий SQL-скрипт (идемпотентный).
+    pub const SQL: &str = include_str!("schema.sql");
+}
+
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::Path;
+
+/// Открыть (или создать) БД по указанному пути и применить схему.
+pub fn open_at(db_path: &Path) -> Result<Connection, rusqlite::Error> {
+    let conn = Connection::open(db_path)?;
+    init(&conn)?;
+    Ok(conn)
+}
+
+/// Применить схему к соединению (идемпотентно).
+pub fn init(conn: &Connection) -> Result<(), rusqlite::Error> {
+    // Внешний FTS5-контент требует, чтобы ВСЕ каскадные обновления
+    // (триггер внутри триггера) тоже срабатывали, иначе FTS-индекс
+    // рассинхронизируется с таблицей tracks.
+    conn.pragma_update(None, "recursive_triggers", true)?;
+    conn.execute_batch(schema::SQL)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Папки фонотеки
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Folder {
+    pub id: i64,
+    pub path: String,
+    pub recursive: bool,
+    pub added_at: String,
+    pub last_scan_at: Option<String>,
+}
+
+/// Добавить папку фонотеки. Путь должен существовать и быть каталогом.
+pub fn add_folder(conn: &Connection, path: &str, recursive: bool) -> Result<Folder, DbError> {
+    if !Path::new(path).is_dir() {
+        return Err(DbError::InvalidFolder(format!(
+            "Путь не существует или не является каталогом: {path}"
+        )));
+    }
+    conn.execute(
+        "INSERT INTO folders (path, recursive, added_at)
+         VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+        rusqlite::params![path, recursive as i64],
+    )
+    .map_err(DbError::Sql)?;
+    get_folder(conn, conn.last_insert_rowid())
+}
+
+pub fn get_folder(conn: &Connection, id: i64) -> Result<Folder, DbError> {
+    conn.query_row(
+        "SELECT id, path, recursive, added_at, last_scan_at FROM folders WHERE id = ?1",
+        [id],
+        |row| folder_from_row(row),
+    )
+    .map_err(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => DbError::NotFound(format!("Папка #{id} не найдена")),
+        other => DbError::Sql(other),
+    })
+}
+
+fn folder_from_row(row: &rusqlite::Row<'_>) -> Result<Folder, rusqlite::Error> {
+    Ok(Folder {
+        id: row.get(0)?,
+        path: row.get(1)?,
+        recursive: row.get::<_, i64>(2)? != 0,
+        added_at: row.get(3)?,
+        last_scan_at: row.get(4)?,
+    })
+}
+
+pub fn list_folders(conn: &Connection) -> Result<Vec<Folder>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT id, path, recursive, added_at, last_scan_at FROM folders ORDER BY id",
+    )?;
+    let rows = stmt.query_map([], folder_from_row)?;
+    rows.collect()
+}
+
+/// Удалить папку из списка фонотеки. Треки при этом остаются в БД.
+pub fn remove_folder(conn: &Connection, id: i64) -> Result<(), rusqlite::Error> {
+    conn.execute("DELETE FROM folders WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+/// Отметить время последнего сканирования папки.
+pub fn set_folder_last_scan(conn: &Connection, id: i64) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "UPDATE folders SET last_scan_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1",
+        [id],
+    )?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Справочники: исполнители / альбомы / жанры
+// ---------------------------------------------------------------------------
+
+/// Найти исполнителя по имени или создать нового. Возвращает id или `None`,
+/// если имя пустое (трек без тегов исполнителя).
+pub fn get_or_create_artist(conn: &Connection, name: &str) -> Result<Option<i64>, rusqlite::Error> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Ok(None);
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO artists (name) VALUES (?1)",
+        [name],
+    )?;
+    let id: i64 = conn.query_row("SELECT id FROM artists WHERE name = ?1", [name], |r| {
+        r.get(0)
+    })?;
+    Ok(Some(id))
+}
+
+/// Найти альбом по (название, исполнитель) или создать новый.
+pub fn get_or_create_album(
+    conn: &Connection,
+    title: &str,
+    artist_id: Option<i64>,
+    year: Option<i64>,
+) -> Result<Option<i64>, rusqlite::Error> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Ok(None);
+    }
+    // Уникальность albums(title, artist_id): при поиске NULL artist_id
+    // сравнение `artist_id IS ?` срабатывает и для NULL, и для конкретного id.
+    conn.execute(
+        "INSERT INTO albums (title, artist_id, year, created_at)
+         SELECT ?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE NOT EXISTS (
+             SELECT 1 FROM albums WHERE title = ?1 AND artist_id IS ?2
+         )",
+        rusqlite::params![title, artist_id, year],
+    )?;
+    let id: i64 = conn.query_row(
+        "SELECT id FROM albums WHERE title = ?1 AND artist_id IS ?2",
+        rusqlite::params![title, artist_id],
+        |r| r.get(0),
+    )?;
+    Ok(Some(id))
+}
+
+/// Найти жанр по имени или создать новый. Возвращает все id по списку имён.
+pub fn get_or_create_genres(
+    conn: &Connection,
+    names: &[String],
+) -> Result<Vec<i64>, rusqlite::Error> {
+    let mut ids: Vec<i64> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for name in names {
+        let name = name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        // Дедупликация входа (регистронезависимо): один жанр — один id.
+        let key = name.to_lowercase();
+        if !seen.insert(key) {
+            continue;
+        }
+        conn.execute("INSERT OR IGNORE INTO genres (name) VALUES (?1)", [name])?;
+        let id: i64 = conn.query_row("SELECT id FROM genres WHERE name = ?1", [name], |r| {
+            r.get(0)
+        })?;
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+// ---------------------------------------------------------------------------
+// Треки
+// ---------------------------------------------------------------------------
+
+/// Метаданные одного аудиофайла, подготовленные индексатором к записи.
+#[derive(Debug, Clone)]
+pub struct TrackRecord {
+    pub path: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub year: Option<i64>,
+    pub disc_number: Option<i64>,
+    pub track_number: Option<i64>,
+    pub format: String,
+    pub sample_rate: Option<i64>,
+    pub bit_depth: Option<i64>,
+    pub channels: Option<i64>,
+    pub duration_ms: i64,
+    pub file_size: i64,
+    pub mtime_ms: i64,
+    pub genres: Vec<String>,
+}
+
+/// Состояние уже проиндексированных файлов (path -> (mtime_ms, file_size)).
+/// Используется индексатором, чтобы не перепарсивать неизменённые файлы.
+pub fn existing_file_state(conn: &Connection) -> Result<HashMap<String, (i64, i64)>, rusqlite::Error> {
+    let mut stmt = conn.prepare("SELECT path, mtime_ms, file_size FROM tracks")?;
+    let rows = stmt.query_map([], |row| {
+        let path: String = row.get(0)?;
+        let mtime: i64 = row.get(1)?;
+        let size: i64 = row.get(2)?;
+        Ok((path, (mtime, size)))
+    })?;
+    rows.collect()
+}
+
+/// Вставить или обновить трек. Возвращает `(id, created)`:
+/// `created == true`, если трек добавлен впервые.
+///
+/// Контракт денормализации (docs/schema.md): `artist_name` / `album_title`
+/// передаются в самом INSERT, чтобы FTS-триггер получил согласованные данные.
+pub fn upsert_track(
+    conn: &Connection,
+    rec: &TrackRecord,
+    artist_id: Option<i64>,
+    album_id: Option<i64>,
+) -> Result<(i64, bool), rusqlite::Error> {
+    let artist_name = rec.artist.as_deref().unwrap_or("").trim().to_string();
+    let album_title = rec.album.as_deref().unwrap_or("").trim().to_string();
+
+    let existing: Option<i64> = conn
+        .query_row("SELECT id FROM tracks WHERE path = ?1", [&rec.path], |r| r.get(0))
+        .map(Some)
+        .or_else(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            other => Err(other),
+        })?;
+
+    let id = if let Some(id) = existing {
+        conn.execute(
+            "UPDATE tracks SET
+                title = ?2, album_id = ?3, artist_id = ?4, disc_number = ?5,
+                track_number = ?6, year = ?7, format = ?8, sample_rate = ?9,
+                bit_depth = ?10, channels = ?11, duration_ms = ?12,
+                file_size = ?13, mtime_ms = ?14, available = 1,
+                artist_name = ?15, album_title = ?16
+             WHERE id = ?1",
+            rusqlite::params![
+                id,
+                rec.title,
+                album_id,
+                artist_id,
+                rec.disc_number,
+                rec.track_number,
+                rec.year,
+                rec.format,
+                rec.sample_rate,
+                rec.bit_depth,
+                rec.channels,
+                rec.duration_ms,
+                rec.file_size,
+                rec.mtime_ms,
+                artist_name,
+                album_title,
+            ],
+        )?;
+        id
+    } else {
+        conn.execute(
+            "INSERT INTO tracks (
+                path, title, album_id, artist_id, disc_number, track_number,
+                year, format, sample_rate, bit_depth, channels, duration_ms,
+                file_size, mtime_ms, added_at, artist_name, album_title
+             ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?15, ?16
+             )",
+            rusqlite::params![
+                rec.path,
+                rec.title,
+                album_id,
+                artist_id,
+                rec.disc_number,
+                rec.track_number,
+                rec.year,
+                rec.format,
+                rec.sample_rate,
+                rec.bit_depth,
+                rec.channels,
+                rec.duration_ms,
+                rec.file_size,
+                rec.mtime_ms,
+                artist_name,
+                album_title,
+            ],
+        )?;
+        conn.last_insert_rowid()
+    };
+
+    // Жанры: полная замена набора связей для трека.
+    let genre_ids = get_or_create_genres(conn, &rec.genres)?;
+    conn.execute("DELETE FROM track_genres WHERE track_id = ?1", [id])?;
+    for gid in genre_ids {
+        conn.execute(
+            "INSERT OR IGNORE INTO track_genres (track_id, genre_id) VALUES (?1, ?2)",
+            [id, gid],
+        )?;
+    }
+
+    Ok((id, existing.is_none()))
+}
+
+/// Строка трека для страницы фонотеки.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackItem {
+    pub id: i64,
+    pub path: String,
+    pub title: String,
+    pub artist_name: String,
+    pub album_title: String,
+    pub format: String,
+    pub duration_ms: i64,
+    pub file_size: i64,
+    pub track_number: Option<i64>,
+    pub year: Option<i64>,
+    pub available: bool,
+}
+
+const TRACK_COLUMNS: &str = "t.id, t.path, t.title, t.artist_name, t.album_title, \
+     t.format, t.duration_ms, t.file_size, t.track_number, t.year, t.available";
+
+fn track_from_row(row: &rusqlite::Row<'_>) -> Result<TrackItem, rusqlite::Error> {
+    Ok(TrackItem {
+        id: row.get(0)?,
+        path: row.get(1)?,
+        title: row.get(2)?,
+        artist_name: row.get(3)?,
+        album_title: row.get(4)?,
+        format: row.get(5)?,
+        duration_ms: row.get(6)?,
+        file_size: row.get(7)?,
+        track_number: row.get(8)?,
+        year: row.get(9)?,
+        available: row.get::<_, i64>(10)? != 0,
+    })
+}
+
+/// Все треки библиотеки (для страницы фонотеки). Максимум `limit` строк.
+pub fn list_tracks(conn: &Connection, limit: i64) -> Result<Vec<TrackItem>, rusqlite::Error> {
+    let sql = format!(
+        "SELECT {TRACK_COLUMNS} FROM tracks t
+         ORDER BY t.artist_name COLLATE NOCASE, t.album_title COLLATE NOCASE,
+                  t.disc_number, t.track_number, t.title COLLATE NOCASE
+         LIMIT ?1"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([limit], track_from_row)?;
+    rows.collect()
+}
+
+/// Полнотекстовый поиск по трекам (FTS5). Запрос разбивается на слова,
+/// каждое оборачивается в кавычки (защита от спецсинтаксиса FTS).
+pub fn search_tracks(conn: &Connection, query: &str, limit: i64) -> Result<Vec<TrackItem>, rusqlite::Error> {
+    let sanitized = sanitize_fts_query(query);
+    if sanitized.is_empty() {
+        return list_tracks(conn, limit);
+    }
+    let sql = format!(
+        "SELECT {TRACK_COLUMNS} FROM tracks_fts f
+         JOIN tracks t ON t.id = f.rowid
+         WHERE tracks_fts MATCH ?1
+         ORDER BY rank
+         LIMIT ?2"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params![sanitized, limit], track_from_row)?;
+    let result: Result<Vec<_>, _> = rows.collect();
+    match result {
+        Ok(items) => Ok(items),
+        // Некорректный запрос FTS — откатываемся к обычной выборке.
+        Err(e) => {
+            let _ = e;
+            list_tracks(conn, limit)
+        }
+    }
+}
+
+/// Обернуть каждое слово запроса в двойные кавычки, вырезав внутренние `\"`.
+fn sanitize_fts_query(query: &str) -> String {
+    query
+        .split_whitespace()
+        .map(|word| format!("\"{}\"", word.replace('"', "")))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+// ---------------------------------------------------------------------------
+// Ошибки слоя БД
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub enum DbError {
+    Sql(rusqlite::Error),
+    NotFound(String),
+    InvalidFolder(String),
+}
+
+impl std::fmt::Display for DbError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DbError::Sql(e) => write!(f, "Ошибка БД: {e}"),
+            DbError::NotFound(msg) => write!(f, "Не найдено: {msg}"),
+            DbError::InvalidFolder(msg) => write!(f, "Некорректная папка: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for DbError {}
+
+impl From<rusqlite::Error> for DbError {
+    fn from(e: rusqlite::Error) -> Self {
+        DbError::Sql(e)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Тесты
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mem_conn() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        init(&conn).unwrap();
+        conn
+    }
+
+    #[test]
+    fn schema_applies_idempotently() {
+        let conn = mem_conn();
+        init(&conn).expect("повторное применение схемы не должно падать");
+    }
+
+    #[test]
+    fn folder_crud_roundtrip() {
+        let conn = mem_conn();
+        let tmp = std::env::temp_dir();
+        let folder = add_folder(&conn, tmp.to_str().unwrap(), true).unwrap();
+        assert!(folder.recursive);
+        assert_eq!(list_folders(&conn).unwrap().len(), 1);
+        remove_folder(&conn, folder.id).unwrap();
+        assert!(list_folders(&conn).unwrap().is_empty());
+        assert!(get_folder(&conn, folder.id).is_err());
+    }
+
+    #[test]
+    fn add_folder_rejects_nonexistent_path() {
+        let conn = mem_conn();
+        let err = add_folder(&conn, "Z:/точно/нет/такой/папки", true).unwrap_err();
+        assert!(matches!(err, DbError::InvalidFolder(_)));
+    }
+
+    #[test]
+    fn fts_update_names_and_ids_stay_consistent() {
+        let conn = mem_conn();
+        let rt: i64 = conn
+            .query_row("PRAGMA recursive_triggers", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rt, 1, "recursive_triggers должен быть включён");
+
+        // Шаг 1: вставка трека (как делает upsert_track).
+        conn.execute(
+            "INSERT INTO tracks (path, title, artist_id, album_id, format, duration_ms,
+                                 added_at, artist_name, album_title)
+             VALUES ('p', 'Трек', NULL, NULL, 'flac', 1,
+                     strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'Артист', 'Альбом')",
+            [],
+        )
+        .unwrap();
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tracks_fts WHERE tracks_fts MATCH '\"Артист\"'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "после вставки");
+        conn.execute("INSERT INTO tracks_fts(tracks_fts) VALUES('integrity-check')", [])
+            .unwrap();
+
+        // Шаг 2a: изменение ТОЛЬКО artist_name (без artist_id).
+        conn.execute(
+            "UPDATE tracks SET artist_name = 'Новый артист' WHERE id = 1",
+            [],
+        )
+        .unwrap();
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tracks_fts WHERE tracks_fts MATCH '\"Новый артист\"'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "после смены artist_name");
+        conn.execute("INSERT INTO tracks_fts(tracks_fts) VALUES('integrity-check')", [])
+            .unwrap();
+
+        // Шаг 2b: установка artist_id = NULL (denorm, без смены имён).
+        conn.execute(
+            "UPDATE tracks SET artist_id = NULL WHERE id = 1",
+            [],
+        )
+        .unwrap();
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tracks_fts WHERE tracks_fts MATCH '\"Новый артист\"'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "после artist_id = NULL");
+        conn.execute("INSERT INTO tracks_fts(tracks_fts) VALUES('integrity-check')", [])
+            .unwrap();
+
+        // Шаг 2c: совместное обновление имён и id в одном выражении
+        // (как второй upsert) — FTS-индекс должен остаться согласованным
+        // (регрессия: вложенный denorm-триггер ломал external content).
+        conn.execute(
+            "UPDATE tracks SET artist_id = NULL, album_id = NULL,
+                               artist_name = 'Третий', album_title = 'Третий альбом'
+             WHERE id = 1",
+            [],
+        )
+        .unwrap();
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tracks_fts WHERE tracks_fts MATCH '\"Третий\"'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "после совместного обновления");
+        conn.execute("INSERT INTO tracks_fts(tracks_fts) VALUES('integrity-check')", [])
+            .unwrap();
+        // Старые значения не должны находиться поиском.
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tracks_fts WHERE tracks_fts MATCH '\"Новый артист\"'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0, "старое имя удалено из индекса");
+    }
+
+    #[test]
+    fn artist_album_genre_deduplication() {
+        let conn = mem_conn();
+        // SQLite NOCASE сворачивает регистр только ASCII-символов,
+        // поэтому дедупликация по регистру проверяется на латинице.
+        let a1 = get_or_create_artist(&conn, "Test Artist").unwrap().unwrap();
+        let a2 = get_or_create_artist(&conn, "test artist").unwrap().unwrap(); // NOCASE
+        assert_eq!(a1, a2);
+        assert!(get_or_create_artist(&conn, "   ").unwrap().is_none());
+
+        let al1 = get_or_create_album(&conn, "Album", Some(a1), Some(2000)).unwrap().unwrap();
+        let al2 = get_or_create_album(&conn, "Album", Some(a1), None).unwrap().unwrap();
+        assert_eq!(al1, al2);
+        // Тот же альбом, но другой артист — отдельная запись.
+        let a3 = get_or_create_artist(&conn, "Другой").unwrap().unwrap();
+        let al3 = get_or_create_album(&conn, "Album", Some(a3), None).unwrap().unwrap();
+        assert_ne!(al1, al3);
+        // Альбом без артиста.
+        let al4 = get_or_create_album(&conn, "Без артиста", None, None).unwrap().unwrap();
+        let al5 = get_or_create_album(&conn, "Без артиста", None, None).unwrap().unwrap();
+        assert_eq!(al4, al5);
+
+        let g = get_or_create_genres(&conn, &["Rock".into(), "rock".into(), "".into()]).unwrap();
+        assert_eq!(g.len(), 1, "жанры дедуплицируются, пустые пропускаются");
+    }
+
+    fn record(path: &str) -> TrackRecord {
+        TrackRecord {
+            path: path.to_string(),
+            title: "Трек".into(),
+            artist: Some("Артист".into()),
+            album: Some("Альбом".into()),
+            year: Some(2024),
+            disc_number: Some(1),
+            track_number: Some(3),
+            format: "flac".into(),
+            sample_rate: Some(44100),
+            bit_depth: Some(16),
+            channels: Some(2),
+            duration_ms: 123_456,
+            file_size: 12_345_678,
+            mtime_ms: 1_700_000_000_000,
+            genres: vec!["Rock".into()],
+        }
+    }
+
+    #[test]
+    fn upsert_track_insert_then_update_and_fts() {
+        let conn = mem_conn();
+        let rec = record("C:/music/song.flac");
+
+        // Первая вставка.
+        let (aid, cid) = upsert_track(&conn, &rec, None, None).unwrap();
+        assert!(cid, "первая вставка должна считаться новой");
+
+        // Повторная вставка того же пути — обновление, а не дубль.
+        let (id2, created2) = upsert_track(&conn, &rec, None, None).unwrap();
+        assert!(!created2);
+        assert_eq!(aid, id2);
+
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+
+        // FTS-индекс видит трек (и после обновления тоже).
+        let found = search_tracks(&conn, "трек", 10).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, "Трек");
+        assert_eq!(found[0].artist_name, "Артист");
+
+        // Поиск по исполнителю.
+        let found = search_tracks(&conn, "артист", 10).unwrap();
+        assert_eq!(found.len(), 1);
+
+        // Жанры связаны ровно один раз.
+        let links: i64 = conn
+            .query_row("SELECT COUNT(*) FROM track_genres", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(links, 1);
+    }
+
+    #[test]
+    fn upsert_track_updates_denormalized_fields() {
+        let conn = mem_conn();
+        let mut rec = record("C:/music/song.flac");
+        let (_, _) = upsert_track(&conn, &rec, None, None).unwrap();
+
+        rec.artist = Some("Новый артист".into());
+        rec.album = Some("Новый альбом".into());
+        let (id, _) = upsert_track(&conn, &rec, None, None).unwrap();
+
+        let item = &list_tracks(&conn, 10).unwrap()[0];
+        assert_eq!(item.artist_name, "Новый артист");
+        assert_eq!(item.album_title, "Новый альбом");
+
+        // FTS отражает новые значения после обновления.
+        let found = search_tracks(&conn, "новый артист", 10).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, id);
+    }
+
+    #[test]
+    fn sanitize_fts_query_quotes_tokens() {
+        assert_eq!(sanitize_fts_query("  foo bar  "), "\"foo\" \"bar\"");
+        assert_eq!(sanitize_fts_query("ne\"ft\""), "\"neft\"");
+        assert_eq!(sanitize_fts_query(""), "");
+    }
+}
