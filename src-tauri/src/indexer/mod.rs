@@ -16,6 +16,7 @@ use lofty::probe::Probe;
 use lofty::tag::{Accessor, ItemKey, ItemValue};
 use rayon::prelude::*;
 use rusqlite::Connection;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
@@ -176,6 +177,26 @@ fn under_root(root: &str, path: &str) -> bool {
         && matches!(p.get(root.len()..root.len() + 1), Some(s) if s == "/" || s == "\\")
 }
 
+/// Состояние уже проиндексированных файлов (path -> (mtime_ms, file_size, available)).
+/// Используется индексатором, чтобы не перепарсивать неизменённые доступные файлы
+/// и при этом восстанавливать файлы, вернувшиеся после пометки unavailable.
+fn existing_file_state(conn: &Connection) -> Result<HashMap<String, (i64, i64, bool)>, String> {
+    let mut stmt = conn
+        .prepare("SELECT path, mtime_ms, file_size, available FROM tracks")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| {
+            let path: String = row.get(0)?;
+            let mtime: i64 = row.get(1)?;
+            let size: i64 = row.get(2)?;
+            let available: i64 = row.get(3)?;
+            Ok((path, (mtime, size, available != 0)))
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<HashMap<_, _>, _>>()
+        .map_err(|e| e.to_string())
+}
+
 /// Просканировать папку фонотеки и записать результат в БД.
 ///
 /// * `recursive` — обходить подкаталоги;
@@ -190,9 +211,9 @@ pub fn scan_folder(
     let files = collect_audio_files(root, recursive);
     let total = files.len();
 
-    // Существующие записи: path -> (mtime_ms, file_size) — для пропуска
-    // неизменённых файлов и пометки исчезнувших как unavailable.
-    let existing = db::existing_file_state(conn).map_err(|e| e.to_string())?;
+    // Существующие записи: path -> (mtime_ms, file_size, available) — для пропуска
+    // неизменённых доступных файлов и пометки исчезнувших как unavailable.
+    let existing = existing_file_state(conn)?;
 
     let mut unchanged_paths: Vec<String> = Vec::new();
     let mut to_parse: Vec<PathBuf> = Vec::new();
@@ -203,9 +224,13 @@ pub fn scan_folder(
             .map(|m| m.len() as i64)
             .unwrap_or(0);
         match existing.get(&key) {
-            Some(&(old_mtime, old_size)) if old_mtime == mtime && old_size == size => {
+            Some(&(old_mtime, old_size, old_available))
+                if old_mtime == mtime && old_size == size && old_available =>
+            {
                 unchanged_paths.push(key);
             }
+            // Файл новый, изменился или ранее был помечен unavailable — нужен parse,
+            // чтобы upsert_track восстановил available = 1.
             _ => to_parse.push(path.clone()),
         }
     }
@@ -228,6 +253,12 @@ pub fn scan_folder(
             }
         }
         processed += chunk_len;
+        on_progress(processed, total);
+    }
+    // Неизменённые файлы тоже считаются обработанными, иначе финальное
+    // событие progress не дойдёт до total. Когда файлов нет, событий не шлём.
+    processed += unchanged_paths.len();
+    if total > 0 {
         on_progress(processed, total);
     }
 
@@ -304,6 +335,7 @@ pub fn scan_folder(
 mod tests {
     use super::*;
     use std::fs;
+    use std::time::{Duration, SystemTime};
 
     /// Создать уникальную временную папку для теста.
     fn temp_dir(name: &str) -> PathBuf {
@@ -312,6 +344,40 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Создать минимальный валидный MP3-файл, который lofty сможет распарсить:
+    /// MPEG1 Layer III, 128 kbps, 44.1 kHz, stereo, без CRC. Несколько кадров
+    /// дают парсеру уверенность, что поток корректен.
+    fn write_minimal_mp3(path: &Path) {
+        // Длина кадра = (144 * 128000) / 44100 = 417 байт.
+        let frame_len = 417usize;
+        let frame_count = 10usize;
+        let mut data = vec![0u8; frame_len * frame_count];
+        for i in 0..frame_count {
+            let off = i * frame_len;
+            // Синхрослово + MPEG1 + Layer III + отсутствие CRC (0xFB = 1111 1011:
+            // версия 11 = MPEG1, layer 01 = III, protection 1). Формула длины кадра
+            // 144*bitrate/sample ниже верна именно для MPEG1.
+            data[off] = 0xFF;
+            data[off + 1] = 0xFB;
+            // Битрейт 128 kbps (индекс 9), частота 44.1 kHz (индекс 0), без padding.
+            data[off + 2] = 0x90;
+            // Стерео, без флагов.
+            data[off + 3] = 0x00;
+        }
+        fs::write(path, &data).unwrap();
+    }
+
+    /// Установить mtime файла в заданное количество миллисекунд от эпохи.
+    fn set_file_mtime_ms(path: &Path, mtime_ms: i64) {
+        let mtime = SystemTime::UNIX_EPOCH + Duration::from_millis(mtime_ms as u64);
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap();
+        file.set_times(fs::FileTimes::new().set_modified(mtime))
+            .unwrap();
     }
 
     #[test]
@@ -407,6 +473,124 @@ mod tests {
         let items = db::list_tracks(&conn, 10).unwrap();
         assert_eq!(items.len(), 1);
         assert!(!items[0].available, "исчезнувший файл должен стать unavailable");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_folder_restores_unavailable_file_with_same_mtime() {
+        let dir = temp_dir("restore");
+        let path = dir.join("track.mp3");
+        write_minimal_mp3(&path);
+
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::init(&conn).unwrap();
+
+        // Первое сканирование добавляет трек.
+        let first = scan_folder(&mut conn, &dir, true, &|_, _| {}).unwrap();
+        assert_eq!(first.added, 1, "трек должен быть добавлен");
+
+        let stored_size = db::list_tracks(&conn, 10).unwrap()[0].file_size;
+        let stored_mtime: i64 = conn
+            .query_row(
+                "SELECT mtime_ms FROM tracks WHERE path = ?1",
+                [path.to_string_lossy().to_string()],
+                |r| r.get(0),
+            )
+            .unwrap();
+
+        // Удаляем файл и помечаем unavailable.
+        fs::remove_file(&path).unwrap();
+        let second = scan_folder(&mut conn, &dir, true, &|_, _| {}).unwrap();
+        assert_eq!(second.missing, 1, "файл должен быть помечен missing");
+        let missing = db::list_tracks(&conn, 10).unwrap();
+        assert!(
+            !missing[0].available,
+            "после удаления трек должен стать unavailable"
+        );
+
+        // Восстанавливаем файл с ТЕМ ЖЕ mtime и размером.
+        write_minimal_mp3(&path);
+        set_file_mtime_ms(&path, stored_mtime);
+        let restored_size = fs::metadata(&path).unwrap().len() as i64;
+        assert_eq!(
+            restored_size, stored_size,
+            "восстановленный файл должен совпадать по размеру"
+        );
+
+        // Повторное сканирование должно распарсить файл и восстановить available = 1,
+        // несмотря на совпадение mtime и размера.
+        let third = scan_folder(&mut conn, &dir, true, &|_, _| {}).unwrap();
+        assert_eq!(
+            third.updated, 1,
+            "восстановленный файл должен быть обновлён"
+        );
+        let items = db::list_tracks(&conn, 10).unwrap();
+        assert_eq!(items.len(), 1);
+        assert!(
+            items[0].available,
+            "восстановленный файл должен снова стать available"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_folder_emits_final_progress_for_unchanged_files() {
+        let dir = temp_dir("progress");
+        let path = dir.join("track.mp3");
+        // Содержимое не важно: трек уже есть в БД с совпадающим mtime/size,
+        // поэтому parse не вызывается.
+        fs::write(&path, b"anything").unwrap();
+
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::init(&conn).unwrap();
+
+        let mtime = mtime_ms(&path).unwrap_or(0);
+        let size = fs::metadata(&path).unwrap().len() as i64;
+        let rec = TrackRecord {
+            path: path.to_string_lossy().to_string(),
+            title: "Существующий".into(),
+            artist: Some("Артист".into()),
+            album: Some("Альбом".into()),
+            year: None,
+            disc_number: None,
+            track_number: None,
+            format: "mp3".into(),
+            sample_rate: Some(44100),
+            bit_depth: Some(16),
+            channels: Some(2),
+            duration_ms: 1000,
+            file_size: size,
+            mtime_ms: mtime,
+            genres: vec![],
+        };
+        db::upsert_track(&conn, &rec, None, None).unwrap();
+
+        let progress = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let progress_clone = progress.clone();
+        let result = scan_folder(&mut conn, &dir, true, &move |p, t| {
+            progress_clone.lock().unwrap().push((p, t));
+        })
+        .unwrap();
+
+        assert_eq!(result.total, 1, "должен быть найден один файл");
+        assert_eq!(
+            result.unchanged, 1,
+            "файл должен быть отмечен как неизменённый"
+        );
+
+        let events = progress.lock().unwrap();
+        assert!(
+            !events.is_empty(),
+            "должно быть хотя бы одно событие прогресса"
+        );
+        let last = events.last().unwrap();
+        assert_eq!(
+            *last,
+            (1, 1),
+            "финальное событие должно достигать (processed, total)"
+        );
+
         let _ = fs::remove_dir_all(&dir);
     }
 }
