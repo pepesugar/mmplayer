@@ -1,8 +1,10 @@
-//! Аудио-ядро MMPlayer: lock-free ring buffer, декодер symphonia, ресемплер rubato.
+//! Аудио-ядро MMPlayer: lock-free ring buffer, декодер symphonia, ресемплер rubato,
+//! player-ядро (cpal + очередь + позиция).
 
 use serde::{Deserialize, Serialize};
 
 pub mod decoder;
+pub mod player;
 pub mod queue;
 pub mod resampler;
 pub mod ring;
