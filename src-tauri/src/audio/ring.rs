@@ -234,25 +234,33 @@ mod tests {
     #[test]
     fn wrap_around_preserves_data() {
         let ring = SpscRing::new();
-        let block: Vec<f32> = (0..8000).map(|i| i as f32).collect();
         let mut total_popped = 0;
 
-        for _round in 0..4 {
-            // Заполняем блоками по 6000 (больше половины ёмкости),
-            // потребляя по 7000 — границы заворота смещаются каждый круг.
+        // Нулевой баланс раунда: за раунд записывается ровно 7000 сэмплов
+        // (двумя срезами по ~3500) и читается ровно 7000 — буфер пуст между
+        // раундами, а указатели каждый круг смещаются на 7000 и пересекают
+        // границу ёмкости 16384 (28000 > 16384 за 4 раунда).
+        for round in 0..4u64 {
+            let block: Vec<f32> = (0..7000).map(|i| (round * 7000 + i) as f32).collect();
+
             let mut pushed = 0;
-            while pushed < 7000 {
-                let pushed_now = ring.push_slice(&block);
+            while pushed < block.len() {
+                let end = (pushed + 3500).min(block.len());
+                let pushed_now = ring.push_slice(&block[pushed..end]);
                 assert!(pushed_now > 0);
                 pushed += pushed_now;
             }
+            assert_eq!(pushed, 7000);
+
+            let mut received = vec![0.0f32; 7000];
             let mut popped = 0;
-            let mut slot = [0.0f32; 7000];
-            while popped < 7000 {
-                let popped_now = ring.pop_slice(&mut slot[popped..]);
+            while popped < received.len() {
+                let want = 3000.min(received.len() - popped);
+                let popped_now = ring.pop_slice(&mut received[popped..popped + want]);
                 assert!(popped_now > 0);
                 popped += popped_now;
             }
+            assert_eq!(received, block);
             total_popped += popped;
         }
         assert_eq!(total_popped, 28000);

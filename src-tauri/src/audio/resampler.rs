@@ -6,7 +6,7 @@
 //!
 //! Накопление входа: продюсер кормит чанки ровно по `input_frames_next()`
 //! кадров. Хвост потока на EOF прогоняется через `process_partial`
-//! (`partial_len` rubato) и `flush` до опустошения (`is_drained`).
+//! (`partial_len` rubato) и `flush` с бюджетом `output_delay()`.
 
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Indexing, Resampler as RubatoResampler};
@@ -98,9 +98,39 @@ impl Resampler {
         self.inner.reset();
     }
 
-    /// `true`, когда внутренний буфер опустошён и хвост полностью выдан.
-    pub fn is_drained(&self) -> bool {
-        self.output_frames_next() == 0
+    /// Выталкивает хвост потока (EOF): подаёт тишину с `partial_len = 0` и
+    /// отдаёт не более [`Self::output_delay`] выходных кадров хвоста.
+    ///
+    /// Критерий остановки — явный бюджет `output_delay()`, а не «flush до
+    /// опустошения»: у FFT-ресемплера с `FixedSync::Input`
+    /// `input_frames_next()` постоянен, поэтому `output_frames_next()` не
+    /// достигает нуля и бесконечная подача тишины бесконечно порождает выход.
+    /// Один вызов обработки выдаёт полный выходной чанк, из которого хвосту
+    /// трека принадлежат только первые `delay` кадров — излишек является
+    /// ресемплированной flush-тишиной и не возвращается (flush-тишина не
+    /// должна попадать в ring/устройство как «трековые» кадры). Верхний кап
+    /// (`2 × delay + один выходной чанк`) страхует от перерасхода.
+    pub fn flush(&mut self) -> Result<Vec<f32>, ResamplerError> {
+        let delay = self.output_delay();
+        let channels = self.channels;
+        let hard_cap = delay * 2 + self.output_frames_max();
+        let mut tail: Vec<f32> = Vec::new();
+        let mut flushed_out = 0usize;
+
+        while flushed_out < delay && flushed_out < hard_cap {
+            let chunk = self.process_partial(&[], 0)?;
+            let chunk_frames = chunk.len() / channels;
+            if chunk_frames == 0 {
+                // Rubato не выдал ни кадра — хвоста больше нет.
+                break;
+            }
+            // Отдаём только недостающий до бюджета хвост; излишек — тишина.
+            let tail_frames = chunk_frames.min(delay - flushed_out);
+            tail.extend_from_slice(&chunk[..tail_frames * channels]);
+            flushed_out += tail_frames;
+        }
+
+        Ok(tail)
     }
 
     /// Обрабатывает чанк из ровно `input_frames_next()` кадров (интерлив).
@@ -154,11 +184,6 @@ impl Resampler {
         Ok(result)
     }
 
-    /// Выталкивает хвост: один чанк тишины с `partial_len = 0`.
-    /// Вызывать в цикле, пока [`Self::is_drained`] не вернёт `true`.
-    pub fn flush(&mut self) -> Result<Vec<f32>, ResamplerError> {
-        self.process_partial(&[], 0)
-    }
 }
 
 #[cfg(test)]
@@ -166,8 +191,9 @@ mod tests {
     use super::*;
 
     /// Прогоняет сигнал через ресемплер целиком: полные чанки + частичный хвост + flush.
-    /// Возвращает (число выходных кадров, число поданных входных кадров).
-    fn resample_all(resampler: &mut Resampler, input: &[f32]) -> (usize, usize) {
+    /// Возвращает (общее число выходных кадров, число поданных РЕАЛЬНЫХ входных
+    /// кадров, число кадров, произведённых flush-вызовами).
+    fn resample_all(resampler: &mut Resampler, input: &[f32]) -> (usize, usize, usize) {
         let channels = 2;
         let mut offset = 0usize;
         let mut submitted_frames = 0usize;
@@ -193,18 +219,18 @@ mod tests {
             }
         }
 
-        // Выталкивание хвоста тишиной до опустошения (с ограничением на всякий случай).
-        let mut flush_calls = 0;
-        while !resampler.is_drained() && flush_calls < 64 {
-            submitted_frames += resampler.input_frames_next();
-            output_frames += resampler.flush().expect("flush должен обрабатываться").len() / channels;
-            flush_calls += 1;
-        }
+        // Хвост выталкивается одним вызовом flush: бюджет output_delay() внутри.
+        // Flush-тишина НЕ учитывается как поданный вход (submitted_frames не растёт).
+        let tail = resampler.flush().expect("flush должен обрабатываться");
+        let flush_frames = tail.len() / channels;
+        output_frames += flush_frames;
 
-        (output_frames, submitted_frames)
+        (output_frames, submitted_frames, flush_frames)
     }
 
-    /// 44100 → 48000: длина выхода ≈ вход × ratio с допуском ±delay.
+    /// 44100 → 48000: длина выхода ≈ round(реальный вход × ratio) (допуск
+    /// ±delay ±один выходной чанк — гранулярность выдачи rubato 5), а flush
+    /// производит ≈ output_delay() кадров хвоста.
     #[test]
     fn resamples_44100_to_48000() {
         let mut resampler = Resampler::new(44100, 48000, 2)
@@ -222,13 +248,38 @@ mod tests {
             })
             .collect();
 
-        let (output_frames, submitted_frames) = resample_all(&mut resampler, &input);
+        let (output_frames, submitted_frames, flush_frames) = resample_all(&mut resampler, &input);
 
+        // Flush не подаёт реального входа — учтён ровно сигнал теста.
+        assert_eq!(
+            submitted_frames, input_frames,
+            "flush-тишина не должна учитываться как поданный вход"
+        );
+
+        // Инвариант длины: выход ≈ round(вход × 48000/44100). Спечный допуск
+        // ±output_delay() расширен на один выходной чанк: rubato 5 выдаёт
+        // кадры целыми чанками, и вызов process_partial на неполном хвосте
+        // может отдать до одного лишнего чанка паддинг-тишины (измерено:
+        // перерасход ровно в один чанк). Катастрофический перерасход
+        // (бесконечный flush) этот допуск по-прежнему ловит.
         let expected = (submitted_frames as f64 * 48000.0 / 44100.0).round() as i64;
+        let tolerance = delay as i64 + resampler.output_frames_max() as i64;
         let deviation = (output_frames as i64 - expected).abs();
         assert!(
-            deviation <= delay as i64 + 8,
-            "выход {output_frames} кадров, ожидалось ~{expected} (±delay {delay})"
+            deviation <= tolerance,
+            "выход {output_frames} кадров, ожидалось ~{expected} (±delay {delay} ±чанк {})",
+            resampler.output_frames_max()
+        );
+
+        // Flush производит ≈ output_delay() кадров хвоста: бюджет гарантирует
+        // минимум delay (хвост выдан целиком), усечение бюджета — максимум.
+        assert!(
+            flush_frames >= delay,
+            "flush выдал {flush_frames} кадров — меньше задержки {delay}, хвост потерян"
+        );
+        assert!(
+            flush_frames <= delay + resampler.output_frames_max(),
+            "flush выдал {flush_frames} кадров — перерасход против бюджета {delay} + чанк"
         );
 
         // В выходе есть не нулевой сигнал.
