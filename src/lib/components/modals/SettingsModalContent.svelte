@@ -3,7 +3,7 @@
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { themeStore } from "$lib/stores/theme.svelte";
-  import type { SettingsTab, ThemeMode } from "$lib/types";
+  import type { DynamicColorScope, SettingsTab, ThemeMode } from "$lib/types";
   import { pluralize } from "$lib/utils/format";
 
   interface Props {
@@ -15,7 +15,7 @@
   let search = $state("");
 
   const tabs: Array<{ id: SettingsTab; label: string; icon: string; keywords: string }> = [
-    { id: "themes", label: "Темы", icon: "palette", keywords: "темы цвет светлый темный по умол палитра" },
+    { id: "themes", label: "Темы", icon: "palette", keywords: "темы цвет светлый темный по умол палитра акцент альбом динамическая" },
     { id: "storage", label: "Хранилище", icon: "folder", keywords: "хранилище медиатека папка сканирование переиндексация" },
   ];
 
@@ -31,6 +31,11 @@
     { value: "system", label: "по умол." },
     { value: "light", label: "светлый" },
     { value: "dark", label: "темный" },
+  ];
+
+  const dynamicScopeOptions: Array<{ value: DynamicColorScope; label: string }> = [
+    { value: "accent", label: "Только акценты" },
+    { value: "full", label: "Вся тема" },
   ];
 
   $effect(() => {
@@ -60,16 +65,16 @@
       />
     </div>
 
-    <nav class="space-y-1">
+    <nav class="space-y-1.5">
       {#each visibleTabs as tab (tab.id)}
         {@const active = activeTab === tab.id}
         <button
           type="button"
-          class="flex w-full items-center gap-3 rounded-full px-4 py-2.5 text-left text-sm font-medium transition-colors"
+          class="flex w-full items-center gap-3 rounded-full px-4 py-2.5 text-left text-sm font-semibold transition-all duration-150"
           style="background-color: {active
-            ? 'var(--md-sys-color-secondary-container)'
+            ? 'var(--md-sys-color-primary)'
             : 'transparent'}; color: {active
-            ? 'var(--md-sys-color-on-secondary-container)'
+            ? 'var(--md-sys-color-on-primary)'
             : 'var(--md-sys-color-on-surface-variant)'};"
           onclick={() => modalStore.setSettingsTab(tab.id)}
         >
@@ -98,26 +103,23 @@
         </div>
 
         <div
-          class="inline-flex overflow-hidden rounded-full border"
-          style="border-color: var(--md-sys-color-outline);"
+          class="inline-flex items-center rounded-full border p-1"
+          style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
           role="radiogroup"
           aria-label="Цвет темы"
         >
-          {#each themeOptions as option, i (option.value)}
+          {#each themeOptions as option (option.value)}
             {@const selected = themeStore.mode === option.value}
-            {#if i > 0}
-              <div class="w-px" style="background-color: var(--md-sys-color-outline);"></div>
-            {/if}
             <button
               type="button"
               role="radio"
               aria-checked={selected}
-              class="flex items-center gap-1.5 px-5 py-2 text-sm font-medium transition-colors"
+              class="flex items-center gap-1.5 rounded-full px-5 py-1.5 text-sm font-semibold transition-all duration-150"
               style="background-color: {selected
-                ? 'var(--md-sys-color-secondary-container)'
+                ? 'var(--md-sys-color-primary)'
                 : 'transparent'}; color: {selected
-                ? 'var(--md-sys-color-on-secondary-container)'
-                : 'var(--md-sys-color-on-surface)'};"
+                ? 'var(--md-sys-color-on-primary)'
+                : 'var(--md-sys-color-on-surface-variant)'};"
               onclick={() => themeStore.setMode(option.value)}
             >
               {#if selected}
@@ -129,13 +131,65 @@
         </div>
 
         <p class="mt-3 text-xs" style="color: var(--md-sys-color-on-surface-variant);">
-          Акцентная палитра Material Design 3 автоматически подстраивается под обложку текущего трека.
+          Выбор светлой, тёмной или системной цветовой схемы интерфейса.
+        </p>
+      </div>
+
+      <div
+        class="mt-4 rounded-2xl border p-5"
+        style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
+      >
+        <div class="mb-3 text-sm font-medium" style="color: var(--md-sys-color-on-surface);">
+          Окрашивание цветом активного альбома
+        </div>
+
+        <div
+          class="inline-flex items-center rounded-full border p-1"
+          style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
+          role="radiogroup"
+          aria-label="Окрашивание цветом активного альбома"
+        >
+          {#each dynamicScopeOptions as option (option.value)}
+            {@const selected = themeStore.dynamicScope === option.value}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              class="flex items-center gap-1.5 rounded-full px-5 py-1.5 text-sm font-semibold transition-all duration-150"
+              style="background-color: {selected
+                ? 'var(--md-sys-color-primary)'
+                : 'transparent'}; color: {selected
+                ? 'var(--md-sys-color-on-primary)'
+                : 'var(--md-sys-color-on-surface-variant)'};"
+              onclick={() => themeStore.setDynamicScope(option.value)}
+            >
+              {#if selected}
+                <Icon name="check" size={16} />
+              {/if}
+              <span>{option.label}</span>
+            </button>
+          {/each}
+        </div>
+
+        <p class="mt-3 text-xs" style="color: var(--md-sys-color-on-surface-variant);">
+          {themeStore.dynamicScope === "full"
+            ? "Вся палитра поверхностей и фонов тонируется под обложку текущего трека (Material You)."
+            : "Фоны и карточки остаются нейтральными, цветом обложки окрашиваются только акцентные элементы."}
         </p>
       </div>
     {:else}
       <h2 class="mb-5 text-xl font-semibold" style="color: var(--md-sys-color-on-surface);">
         Медиатека
       </h2>
+
+      {#if libraryStore.error}
+        <div
+          class="mb-4 rounded-2xl px-4 py-2.5 text-xs font-medium"
+          style="background-color: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container);"
+        >
+          {libraryStore.error}
+        </div>
+      {/if}
 
       {#if libraryStore.folders.length === 0}
         <!-- Empty State (05-settings-storage.png) -->
@@ -183,14 +237,36 @@
                       {folder.path}
                     </div>
                     <div class="mt-0.5 text-xs" style="color: var(--md-sys-color-on-surface-variant);">
-                      {#if folder.status === "scanning"}
-                        Сканирование изменений...
-                      {:else if folder.status === "reindexing"}
-                        Полная переиндексация тегов...
+                      {#if folder.status === "scanning" || folder.status === "reindexing"}
+                        {#if folder.scanProgress && folder.scanProgress.total > 0}
+                          <span class="tabular-nums">
+                            {folder.status === "reindexing" ? "Переиндексация" : "Сканирование"}:
+                            {folder.scanProgress.processed} / {folder.scanProgress.total}
+                          </span>
+                        {:else}
+                          {folder.status === "reindexing"
+                            ? "Полная переиндексация тегов..."
+                            : "Сканирование изменений..."}
+                        {/if}
                       {:else}
                         {pluralize(folder.trackCount, ["трек", "трека", "треков"])}
+                        {#if folder.lastScanSummary}
+                          · {folder.lastScanSummary}
+                        {/if}
                       {/if}
                     </div>
+                    {#if (folder.status === "scanning" || folder.status === "reindexing") && folder.scanProgress && folder.scanProgress.total > 0}
+                      {@const pct = Math.min(100, Math.round((folder.scanProgress.processed / folder.scanProgress.total) * 100))}
+                      <div
+                        class="mt-2 h-1.5 w-full overflow-hidden rounded-full"
+                        style="background-color: var(--md-sys-color-surface-container-highest);"
+                      >
+                        <div
+                          class="h-full rounded-full transition-[width] duration-150"
+                          style="width: {pct}%; background-color: var(--md-sys-color-primary);"
+                        ></div>
+                      </div>
+                    {/if}
                   </div>
                 </div>
 

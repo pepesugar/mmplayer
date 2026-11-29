@@ -1,0 +1,268 @@
+import type {
+  Album,
+  Artist,
+  AudioFormat,
+  Mix,
+  Track,
+  TrackItem,
+} from "$lib/types";
+
+const PALETTE: ReadonlyArray<{ c1: string; c2: string; accent: string }> = [
+  { c1: "#3d1c1c", c2: "#141418", accent: "#D85C5C" },
+  { c1: "#3e2b14", c2: "#15110c", accent: "#D99B26" },
+  { c1: "#1a3444", c2: "#0e1a24", accent: "#4A8FD6" },
+  { c1: "#1d3c2d", c2: "#0e1d16", accent: "#4EA16C" },
+  { c1: "#3c2434", c2: "#191018", accent: "#A864B8" },
+  { c1: "#1a2744", c2: "#0b1121", accent: "#5C6BC0" },
+  { c1: "#263b38", c2: "#121d1c", accent: "#3D9A91" },
+  { c1: "#42221a", c2: "#17111a", accent: "#D96B43" },
+];
+
+function stableHash(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
+function getMonogram(label: string): string {
+  const words = label
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return "♪";
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0] ?? ""}${words[1][0] ?? ""}`.toUpperCase();
+}
+
+function makeProceduralCover(
+  key: string,
+  label: string,
+  badge?: string
+): {
+  coverUrl: string;
+  accentColor: string;
+} {
+  const hash = stableHash(key);
+  const colors = PALETTE[hash % PALETTE.length];
+  const secondary = PALETTE[(hash + 3) % PALETTE.length];
+  const variant = hash % 3;
+
+  const geometry =
+    variant === 0
+      ? `<circle cx="315" cy="95" r="165" fill="${colors.accent}" fill-opacity="0.34"/><circle cx="70" cy="340" r="185" fill="${secondary.accent}" fill-opacity="0.22"/><circle cx="200" cy="200" r="115" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1.5"/>`
+      : variant === 1
+        ? `<path d="M-20 250 Q110 155 220 235 T430 190 L430 420 L-20 420 Z" fill="${colors.accent}" fill-opacity="0.28"/><path d="M-20 315 Q140 245 260 310 T430 275 L430 420 L-20 420 Z" fill="${secondary.accent}" fill-opacity="0.2"/><circle cx="95" cy="95" r="110" fill="${colors.accent}" fill-opacity="0.2"/>`
+        : `<rect x="195" y="-35" width="240" height="240" rx="56" transform="rotate(18 315 85)" fill="${colors.accent}" fill-opacity="0.28"/><circle cx="115" cy="295" r="155" fill="${secondary.accent}" fill-opacity="0.24"/><rect x="42" y="42" width="110" height="110" rx="28" fill="#ffffff" fill-opacity="0.06"/>`;
+
+  const cornerTag = badge
+    ? `<rect x="24" y="24" width="${Math.min(220, badge.length * 13 + 32)}" height="36" rx="18" fill="#000000" fill-opacity="0.28"/><text x="40" y="47" font-family="Segoe UI, sans-serif" font-size="15" font-weight="600" fill="#ffffff" fill-opacity="0.92" letter-spacing="0.8">${badge}</text>`
+    : `<text x="28" y="50" font-family="Segoe UI, sans-serif" font-size="16" font-weight="600" fill="#ffffff" fill-opacity="0.34" letter-spacing="1.2">${getMonogram(label)}</text>`;
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${colors.c1}"/><stop offset="55%" stop-color="${colors.c2}"/><stop offset="100%" stop-color="#0d0f12"/></linearGradient></defs><rect width="400" height="400" fill="url(#g)"/>${geometry}${cornerTag}</svg>`;
+  return {
+    coverUrl: `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`,
+    accentColor: colors.accent,
+  };
+}
+
+function normalizeFormat(fmt: string): AudioFormat {
+  const lower = fmt.toLowerCase();
+  if (lower === "flac" || lower === "mp3" || lower === "opus" || lower === "ogg") {
+    return lower;
+  }
+  return "mp3";
+}
+
+export interface BuiltLibrary {
+  tracks: Track[];
+  albums: Album[];
+  artists: Artist[];
+  mixes: Mix[];
+}
+
+/**
+ * Builds rich UI entities (Track, Album, Artist, Mix) from flat SQLite TrackItem rows
+ * returned by the Rust indexer (`list_tracks`).
+ */
+export function buildLibraryFromTrackItems(
+  items: TrackItem[],
+  favoriteTrackIds: ReadonlySet<number> = new Set(),
+  favoriteAlbumIds: ReadonlySet<number> = new Set()
+): BuiltLibrary {
+  const availableItems = items.filter((t) => t.available);
+
+  const artistIdByKey = new Map<string, number>();
+  const artistMap = new Map<
+    number,
+    {
+      id: number;
+      name: string;
+      coverUrl: string;
+      accentColor: string;
+      albumIds: Set<number>;
+      trackCount: number;
+    }
+  >();
+
+  const albumIdByKey = new Map<string, number>();
+  const albumMap = new Map<number, Album>();
+
+  let nextArtistId = 1;
+  let nextAlbumId = 1;
+
+  const tracks: Track[] = availableItems.map((item, idx) => {
+    const artistName = item.artistName.trim() || "Неизвестный исполнитель";
+    const albumTitle = item.albumTitle.trim() || "Без альбома";
+
+    const artistKey = artistName.toLowerCase();
+    let artistId = artistIdByKey.get(artistKey);
+    if (artistId === undefined) {
+      artistId = nextArtistId++;
+      artistIdByKey.set(artistKey, artistId);
+      const art = makeProceduralCover(`artist:${artistKey}`, artistName);
+      artistMap.set(artistId, {
+        id: artistId,
+        name: artistName,
+        coverUrl: art.coverUrl,
+        accentColor: art.accentColor,
+        albumIds: new Set(),
+        trackCount: 0,
+      });
+    }
+
+    const albumKey = `${artistKey}::${albumTitle.toLowerCase()}`;
+    let albumId = albumIdByKey.get(albumKey);
+    if (albumId === undefined) {
+      albumId = nextAlbumId++;
+      albumIdByKey.set(albumKey, albumId);
+      const art = makeProceduralCover(`album:${albumKey}`, albumTitle);
+      // Use track id ordering as recency proxy until added_at is returned by list_tracks
+      const syntheticIso = new Date(Date.UTC(2026, 0, 1) + item.id * 1000).toISOString();
+      albumMap.set(albumId, {
+        id: albumId,
+        title: albumTitle,
+        artistId,
+        artistName,
+        year: item.year,
+        coverUrl: art.coverUrl,
+        accentColor: art.accentColor,
+        trackCount: 0,
+        totalDurationMs: 0,
+        isFavorite: favoriteAlbumIds.has(albumId),
+        addedAt: syntheticIso,
+      });
+    }
+
+    const artistEntry = artistMap.get(artistId)!;
+    artistEntry.albumIds.add(albumId);
+    artistEntry.trackCount += 1;
+
+    const albumEntry = albumMap.get(albumId)!;
+    albumEntry.trackCount += 1;
+    albumEntry.totalDurationMs += item.durationMs;
+    if (albumEntry.year === null && item.year !== null) {
+      albumEntry.year = item.year;
+    }
+    const trackIso = new Date(Date.UTC(2026, 0, 1) + item.id * 1000).toISOString();
+    if (trackIso > albumEntry.addedAt) {
+      albumEntry.addedAt = trackIso;
+    }
+
+    return {
+      id: item.id,
+      path: item.path,
+      title: item.title.trim() || item.path.split(/[\\/]/).pop() || `Трек #${item.id}`,
+      artistId,
+      artistName,
+      albumId,
+      albumTitle,
+      albumCoverUrl: albumEntry.coverUrl,
+      albumAccentColor: albumEntry.accentColor,
+      genre: item.format.toUpperCase(),
+      year: item.year,
+      discNumber: 1,
+      trackNumber: item.trackNumber ?? idx + 1,
+      durationMs: item.durationMs,
+      format: normalizeFormat(item.format),
+      playCount: 0,
+      isFavorite: favoriteTrackIds.has(item.id),
+      addedAt: trackIso,
+    };
+  });
+
+  const artists: Artist[] = Array.from(artistMap.values()).map((a) => ({
+    id: a.id,
+    name: a.name,
+    avatarUrl: a.coverUrl,
+    accentColor: a.accentColor,
+    albumCount: a.albumIds.size,
+    trackCount: a.trackCount,
+  }));
+
+  const albums: Album[] = Array.from(albumMap.values());
+
+  const mixes = buildDynamicMixes(tracks, artists);
+
+  return { tracks, albums, artists, mixes };
+}
+
+function buildDynamicMixes(tracks: Track[], artists: Artist[]): Mix[] {
+  if (tracks.length === 0) return [];
+
+  const allIds = tracks.map((t) => t.id);
+  const dailyCover = makeProceduralCover("mix:daily", "ДЕНЬ", "МИКС ДНЯ");
+  const weeklyCover = makeProceduralCover("mix:weekly", "NEW", "ОТКРЫТИЯ");
+
+  const mixes: Mix[] = [
+    {
+      id: "mix-daily",
+      kind: "daily",
+      title: "Микс дня",
+      subtitle: "Подборка из вашей фонотеки",
+      genre: null,
+      coverUrl: dailyCover.coverUrl,
+      accentColor: dailyCover.accentColor,
+      trackIds: allIds.slice(0, 30),
+      isFavorite: false,
+    },
+    {
+      id: "mix-weekly",
+      kind: "weekly",
+      title: "Открытия недели",
+      subtitle: "Свежие и редкие треки",
+      genre: null,
+      coverUrl: weeklyCover.coverUrl,
+      accentColor: weeklyCover.accentColor,
+      trackIds: [...allIds].reverse().slice(0, 30),
+      isFavorite: false,
+    },
+  ];
+
+  // Up to 3 mixes by top artists/formats so the 5-card grid populates dynamically
+  const topArtists = [...artists]
+    .sort((a, b) => b.trackCount - a.trackCount)
+    .slice(0, 3);
+
+  for (const artist of topArtists) {
+    const artistTrackIds = tracks
+      .filter((t) => t.artistId === artist.id)
+      .map((t) => t.id)
+      .slice(0, 30);
+    mixes.push({
+      id: `mix-artist-${artist.id}`,
+      kind: "genre",
+      title: `Микс: ${artist.name}`,
+      subtitle: "Подборка по фонотеке",
+      genre: artist.name,
+      coverUrl: artist.avatarUrl,
+      accentColor: artist.accentColor,
+      trackIds: artistTrackIds,
+      isFavorite: false,
+    });
+  }
+
+  return mixes;
+}

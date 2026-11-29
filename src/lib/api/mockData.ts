@@ -21,14 +21,17 @@ function makeCoverSvg(
 ): string {
   const deco =
     shape === "circles"
-      ? `<circle cx="310" cy="110" r="130" fill="${accent}" fill-opacity="0.28"/><circle cx="100" cy="320" r="150" fill="${c2}" fill-opacity="0.45"/>`
+      ? `<circle cx="315" cy="95" r="165" fill="${accent}" fill-opacity="0.34"/><circle cx="75" cy="335" r="180" fill="${c1}" fill-opacity="0.5"/><circle cx="200" cy="200" r="112" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1.5"/>`
       : shape === "waves"
-        ? `<path d="M0 260 Q100 200 200 250 T400 230 L400 400 L0 400 Z" fill="${accent}" fill-opacity="0.32"/><path d="M0 320 Q120 270 240 310 T400 290 L400 400 L0 400 Z" fill="${c2}" fill-opacity="0.55"/>`
+        ? `<path d="M-20 245 Q110 160 220 235 T430 190 L430 420 L-20 420 Z" fill="${accent}" fill-opacity="0.3"/><path d="M-20 315 Q140 245 260 310 T430 275 L430 420 L-20 420 Z" fill="${c2}" fill-opacity="0.55"/><circle cx="95" cy="95" r="105" fill="${accent}" fill-opacity="0.18"/>`
         : shape === "grid"
-          ? `<rect x="40" y="40" width="140" height="140" rx="28" fill="${accent}" fill-opacity="0.26"/><rect x="210" y="210" width="150" height="150" rx="28" fill="${c2}" fill-opacity="0.4"/>`
-          : `<circle cx="200" cy="200" r="145" fill="none" stroke="${accent}" stroke-opacity="0.32" stroke-width="26"/><circle cx="200" cy="200" r="52" fill="${accent}" fill-opacity="0.42"/>`;
+          ? `<rect x="190" y="-30" width="235" height="235" rx="52" transform="rotate(16 305 90)" fill="${accent}" fill-opacity="0.28"/><rect x="36" y="195" width="165" height="165" rx="36" fill="${c2}" fill-opacity="0.45"/><rect x="44" y="44" width="108" height="108" rx="26" fill="#ffffff" fill-opacity="0.06"/>`
+          : `<circle cx="215" cy="195" r="150" fill="none" stroke="${accent}" stroke-opacity="0.26" stroke-width="28"/><circle cx="215" cy="195" r="64" fill="${accent}" fill-opacity="0.32"/><circle cx="80" cy="340" r="130" fill="${c1}" fill-opacity="0.4"/>`;
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs><rect width="400" height="400" fill="url(#g)"/>${deco}<text x="200" y="222" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="78" font-weight="700" fill="#ffffff" fill-opacity="0.92" letter-spacing="2">${monogram}</text></svg>`;
+  const tagWidth = Math.min(180, monogram.length * 13 + 32);
+  const cornerBadge = `<rect x="24" y="24" width="${tagWidth}" height="34" rx="17" fill="#000000" fill-opacity="0.28"/><text x="40" y="46" font-family="Segoe UI, sans-serif" font-size="14" font-weight="600" fill="#ffffff" fill-opacity="0.88" letter-spacing="1">${monogram}</text>`;
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="60%" stop-color="${c2}"/><stop offset="100%" stop-color="#0d0f12"/></linearGradient></defs><rect width="400" height="400" fill="url(#g)"/>${deco}${cornerBadge}</svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 

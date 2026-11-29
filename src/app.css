@@ -9,7 +9,20 @@
 }
 
 :root {
-  /* Default M3 Dark fallback tokens before JS hydrates */
+  /* 4-Level Desktop M3 Dark Surface Hierarchy (FlClash-inspired) */
+  --md-sys-color-background: #0d0f12;
+  --md-sys-color-surface: #13161b;
+  --md-sys-color-surface-dim: #0d0f12;
+  --md-sys-color-surface-bright: #2a303b;
+  --md-sys-color-surface-container-lowest: #0d0f12;
+  --md-sys-color-surface-container-low: #13161b;
+  --md-sys-color-surface-container: #191d24;
+  --md-sys-color-surface-container-high: #222730;
+  --md-sys-color-surface-container-highest: #2b313c;
+  --md-sys-color-mini-player: #1c2029;
+  --md-sys-color-island-border: rgba(255, 255, 255, 0.06);
+  --md-sys-color-mini-player-border: rgba(255, 255, 255, 0.08);
+
   --md-sys-color-primary: #d0bcff;
   --md-sys-color-on-primary: #381e72;
   --md-sys-color-primary-container: #4f378b;
@@ -26,18 +39,10 @@
   --md-sys-color-on-error: #601410;
   --md-sys-color-error-container: #8c1d18;
   --md-sys-color-on-error-container: #f9dedc;
-  --md-sys-color-surface: #141218;
-  --md-sys-color-surface-dim: #141218;
-  --md-sys-color-surface-bright: #3b383e;
-  --md-sys-color-surface-container-lowest: #0f0d13;
-  --md-sys-color-surface-container-low: #1d1b20;
-  --md-sys-color-surface-container: #211f26;
-  --md-sys-color-surface-container-high: #2b2930;
-  --md-sys-color-surface-container-highest: #36343b;
-  --md-sys-color-on-surface: #e6e0e9;
-  --md-sys-color-on-surface-variant: #cac4d0;
-  --md-sys-color-outline: #938f99;
-  --md-sys-color-outline-variant: #49454f;
+  --md-sys-color-on-surface: #e8ecf2;
+  --md-sys-color-on-surface-variant: #9ca3b2;
+  --md-sys-color-outline: rgba(255, 255, 255, 0.16);
+  --md-sys-color-outline-variant: rgba(255, 255, 255, 0.07);
   --md-sys-color-scrim: #000000;
   --md-sys-color-shadow: #000000;
   --md-sys-color-inverse-surface: #e6e0e9;
@@ -52,7 +57,7 @@
 
   font-family: "Segoe UI Variable", "Segoe UI", Roboto, system-ui, -apple-system, sans-serif;
   color: var(--md-sys-color-on-surface);
-  background-color: var(--md-sys-color-surface);
+  background-color: var(--md-sys-color-background);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -67,7 +72,7 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background-color: var(--md-sys-color-surface);
+  background-color: var(--md-sys-color-background);
   color: var(--md-sys-color-on-surface);
   user-select: none;
 }
@@ -100,8 +105,8 @@ body {
 
 /* M3 Styled scrollbars */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
@@ -109,18 +114,19 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background-color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 28%, transparent);
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 24%, transparent);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background-color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 46%, transparent);
+  background-color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 42%, transparent);
 }
 
-/* M3 Horizontal Range Slider */
+/* M3 Horizontal Range Slider — compact thumb that expands on hover */
 input[type="range"].m3-slider {
   -webkit-appearance: none;
   appearance: none;
+  height: 16px;
   background: transparent;
   cursor: pointer;
 }
@@ -135,22 +141,32 @@ input[type="range"].m3-slider::-webkit-slider-runnable-track {
     var(--md-sys-color-surface-container-highest) var(--slider-pct, 0%),
     var(--md-sys-color-surface-container-highest) 100%
   );
+  transition: height 140ms ease;
+}
+
+input[type="range"].m3-slider:hover::-webkit-slider-runnable-track {
+  height: 5px;
 }
 
 input[type="range"].m3-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
-  margin-top: -5px;
+  width: 10px;
+  height: 10px;
+  margin-top: -3px;
   border-radius: 9999px;
   background: var(--md-sys-color-primary);
-  border: 2px solid var(--md-sys-color-surface);
-  transition: transform 120ms ease;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  transition: transform 140ms ease, width 140ms ease, height 140ms ease;
 }
 
 input[type="range"].m3-slider:hover::-webkit-slider-thumb {
-  transform: scale(1.2);
+  transform: scale(1.35);
+}
+
+input[type="range"].m3-slider:disabled {
+  cursor: default;
+  opacity: 0.45;
 }
 
 /* M3 Vertical EQ Slider */

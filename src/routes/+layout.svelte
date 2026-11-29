@@ -1,5 +1,6 @@
 <script lang="ts">
   import "../app.css";
+  import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
@@ -14,8 +15,11 @@
 
   $effect(() => {
     const cleanupTheme = themeStore.init();
+    void libraryStore.init();
+    void playerStore.init();
     return () => {
       cleanupTheme();
+      libraryStore.destroy();
       playerStore.destroy();
     };
   });

@@ -144,7 +144,31 @@
     </div>
   {:else}
     <div class="space-y-8 pb-4">
+      {#if libraryStore.tracks.length === 0 && !libraryStore.loading}
+        <div
+          class="flex flex-col items-center justify-center rounded-3xl border border-dashed px-6 py-16 text-center"
+          style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
+        >
+          <Icon name="library_music" size={48} class="mb-3 opacity-65" />
+          <h2 class="text-lg font-semibold" style="color: var(--md-sys-color-on-surface);">
+            Фонотека пока пуста
+          </h2>
+          <p class="mt-1.5 max-w-md text-sm" style="color: var(--md-sys-color-on-surface-variant);">
+            Добавьте папку с музыкой (FLAC, MP3, Opus, OGG), чтобы проиндексировать треки и сформировать миксы.
+          </p>
+          <button
+            type="button"
+            class="mt-5 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-medium transition-transform hover:scale-[1.02] active:scale-95"
+            style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
+            onclick={() => modalStore.openSettings("storage")}
+          >
+            <Icon name="folder_open" size={20} />
+            <span>Добавить папку в настройках</span>
+          </button>
+        </div>
+      {:else}
       <!-- Section 1: Миксы (5 крупных карточек) -->
+      {#if libraryStore.mixes.length > 0}
       <section>
         <div class="mb-3 flex items-center gap-2">
           <Icon name="music_note" size={22} class="text-[var(--md-sys-color-primary)]" />
@@ -164,6 +188,7 @@
           {/each}
         </div>
       </section>
+      {/if}
 
       <!-- Section 2: Плейлисты (до 7, скрывается если пусто) -->
       {#if libraryStore.visiblePlaylists.length > 0}
@@ -212,6 +237,7 @@
             {/each}
           </div>
         </section>
+      {/if}
       {/if}
     </div>
   {/if}

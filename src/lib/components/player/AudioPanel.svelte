@@ -95,25 +95,31 @@
       </div>
 
       <div
-        class="relative rounded-2xl border px-2.5 py-3"
+        class="rounded-2xl border px-2.5 py-3"
         class:opacity-55={dspStore.bypass}
         style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
       >
-        <!-- 0 dB reference hairline -->
-        <div
-          class="pointer-events-none absolute inset-x-3 top-[88px] h-px opacity-35"
-          style="background-color: var(--md-sys-color-outline);"
-        ></div>
-
-        <div class="grid grid-cols-10 gap-1">
+        <!-- Row 1: dB readouts -->
+        <div class="mb-1.5 grid grid-cols-10 gap-1">
           {#each EQ_FREQUENCIES as freq, idx (freq)}
-            <div class="flex flex-col items-center gap-1.5">
-              <span
-                class="tabular-nums text-[10px]"
-                style="color: var(--md-sys-color-on-surface-variant);"
-              >
-                {dspStore.bands[idx] > 0 ? `+${dspStore.bands[idx].toFixed(0)}` : dspStore.bands[idx].toFixed(0)}
-              </span>
+            <span
+              class="tabular-nums text-center text-[10px]"
+              style="color: var(--md-sys-color-on-surface-variant);"
+            >
+              {dspStore.bands[idx] > 0 ? `+${dspStore.bands[idx].toFixed(0)}` : dspStore.bands[idx].toFixed(0)}
+            </span>
+          {/each}
+        </div>
+
+        <!-- Row 2: Vertical sliders with exact 0 dB center line -->
+        <div class="relative grid h-[150px] grid-cols-10 items-center gap-1">
+          <div
+            class="pointer-events-none absolute inset-x-0 top-1/2 h-px -translate-y-1/2 opacity-45"
+            style="background-color: var(--md-sys-color-outline);"
+          ></div>
+
+          {#each EQ_FREQUENCIES as freq, idx (freq)}
+            <div class="relative z-10 flex h-full items-center justify-center">
               <input
                 type="range"
                 min="-12"
@@ -124,13 +130,19 @@
                 class="m3-eq-slider"
                 aria-label="Полоса {freq} Гц"
               />
-              <span
-                class="tabular-nums text-[10px] font-medium"
-                style="color: var(--md-sys-color-on-surface-variant);"
-              >
-                {freq}
-              </span>
             </div>
+          {/each}
+        </div>
+
+        <!-- Row 3: Frequency labels -->
+        <div class="mt-1.5 grid grid-cols-10 gap-1">
+          {#each EQ_FREQUENCIES as freq (freq)}
+            <span
+              class="tabular-nums text-center text-[10px] font-medium"
+              style="color: var(--md-sys-color-on-surface-variant);"
+            >
+              {freq}
+            </span>
           {/each}
         </div>
       </div>

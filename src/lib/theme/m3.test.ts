@@ -17,4 +17,16 @@ describe("generateM3Tokens", () => {
     const expected = generateM3Tokens(DEFAULT_SEED_HEX, true);
     expect(fallback.primary).toBe(expected.primary);
   });
+
+  it("tints surfaces in full mode while keeping neutral surfaces in accent mode", () => {
+    const redAccent = generateM3Tokens("#D85C5C", true, "accent");
+    const blueAccent = generateM3Tokens("#4A8FD6", true, "accent");
+    expect(redAccent.surface).toBe(blueAccent.surface);
+    expect(redAccent.primary).not.toBe(blueAccent.primary);
+
+    const redFull = generateM3Tokens("#D85C5C", true, "full");
+    const blueFull = generateM3Tokens("#4A8FD6", true, "full");
+    expect(redFull.surface).not.toBe(blueFull.surface);
+    expect(redFull.surfaceContainer).not.toBe(blueFull.surfaceContainer);
+  });
 });

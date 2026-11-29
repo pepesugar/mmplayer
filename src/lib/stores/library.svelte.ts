@@ -1,4 +1,15 @@
+import {
+  addFolder as ipcAddFolder,
+  isTauriRuntime,
+  listFolders as ipcListFolders,
+  listTracks as ipcListTracks,
+  onScanProgress,
+  removeFolder as ipcRemoveFolder,
+  scanFolder as ipcScanFolder,
+  searchTracks as ipcSearchTracks,
+} from "$lib/api";
 import { api } from "$lib/api/client";
+import { buildLibraryFromTrackItems } from "$lib/api/libraryMapper";
 import {
   INITIAL_ALBUMS,
   INITIAL_ARTISTS,
@@ -17,22 +28,39 @@ import type {
   Playlist,
   ReleaseKind,
   ReleaseView,
+  ScanResult,
   SortDirection,
   Track,
   TrackSortField,
 } from "$lib/types";
 
+function formatScanSummary(res: ScanResult): string {
+  const parts: string[] = [];
+  if (res.added > 0) parts.push(`+${res.added} доб.`);
+  if (res.updated > 0) parts.push(`${res.updated} обн.`);
+  if (res.missing > 0) parts.push(`${res.missing} недост.`);
+  if (res.failed > 0) parts.push(`${res.failed} ош.`);
+  if (parts.length === 0) return `Без изменений (${res.total})`;
+  return `${parts.join(", ")} · всего ${res.total}`;
+}
+
 export class LibraryStore {
-  tracks = $state<Track[]>([...INITIAL_TRACKS]);
-  albums = $state<Album[]>([...INITIAL_ALBUMS]);
-  artists = $state<Artist[]>([...INITIAL_ARTISTS]);
-  mixes = $state<Mix[]>([...INITIAL_MIXES]);
-  playlists = $state<Playlist[]>([...INITIAL_PLAYLISTS]);
-  folders = $state<MediaFolder[]>([...INITIAL_FOLDERS]);
+  tracks = $state<Track[]>(isTauriRuntime() ? [] : [...INITIAL_TRACKS]);
+  albums = $state<Album[]>(isTauriRuntime() ? [] : [...INITIAL_ALBUMS]);
+  artists = $state<Artist[]>(isTauriRuntime() ? [] : [...INITIAL_ARTISTS]);
+  mixes = $state<Mix[]>(isTauriRuntime() ? [] : [...INITIAL_MIXES]);
+  playlists = $state<Playlist[]>(isTauriRuntime() ? [] : [...INITIAL_PLAYLISTS]);
+  folders = $state<MediaFolder[]>(isTauriRuntime() ? [] : [...INITIAL_FOLDERS]);
+
+  loading = $state<boolean>(false);
+  error = $state<string | null>(null);
 
   activeSection = $state<LibrarySection>("home");
   sidebarExpanded = $state<boolean>(false);
   searchQuery = $state<string>("");
+
+  /** Matching track IDs returned by Rust FTS5 (`search_tracks`) when active. */
+  ftsMatchIds = $state<Set<number> | null>(null);
 
   tracksViewMode = $state<LibraryViewMode>("list");
   albumsViewMode = $state<LibraryViewMode>("grid");
@@ -40,6 +68,10 @@ export class LibraryStore {
 
   trackSortField = $state<TrackSortField>("default");
   trackSortDir = $state<SortDirection>("asc");
+
+  private unlistenScan: (() => void) | null = null;
+  private searchTimer: ReturnType<typeof setTimeout> | null = null;
+  private searchSeq = 0;
 
   recentAlbums = $derived<Album[]>(
     [...this.albums]
@@ -53,17 +85,143 @@ export class LibraryStore {
   filteredAlbums = $derived<Album[]>(this.computeFilteredAlbums());
   filteredArtists = $derived<Artist[]>(this.computeFilteredArtists());
 
+  async init(): Promise<void> {
+    if (!isTauriRuntime()) return;
+
+    try {
+      this.unlistenScan = await onScanProgress((progress) => {
+        this.folders = this.folders.map((f) =>
+          f.id === progress.folderId
+            ? {
+                ...f,
+                status: f.status === "reindexing" ? "reindexing" : "scanning",
+                scanProgress: {
+                  processed: progress.processed,
+                  total: progress.total,
+                },
+              }
+            : f
+        );
+      });
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : String(err);
+    }
+
+    await this.refreshFromBackend();
+  }
+
+  destroy(): void {
+    this.unlistenScan?.();
+    this.unlistenScan = null;
+    if (this.searchTimer !== null) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = null;
+    }
+  }
+
+  async refreshFromBackend(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    this.loading = true;
+    this.error = null;
+    try {
+      const [rawFolders, rawTracks] = await Promise.all([
+        ipcListFolders(),
+        ipcListTracks(),
+      ]);
+
+      const favTrackIds = new Set(
+        this.tracks.filter((t) => t.isFavorite).map((t) => t.id)
+      );
+      const favAlbumIds = new Set(
+        this.albums.filter((a) => a.isFavorite).map((a) => a.id)
+      );
+
+      const built = buildLibraryFromTrackItems(
+        rawTracks,
+        favTrackIds,
+        favAlbumIds
+      );
+      this.tracks = built.tracks;
+      this.albums = built.albums;
+      this.artists = built.artists;
+      this.mixes = built.mixes;
+
+      const prevFolderById = new Map(this.folders.map((f) => [f.id, f]));
+      this.folders = rawFolders.map((f) => {
+        const prev = prevFolderById.get(f.id);
+        const normPrefix = f.path.toLowerCase();
+        const folderTrackCount = built.tracks.filter((t) =>
+          (t.path ?? "").toLowerCase().startsWith(normPrefix)
+        ).length;
+        return {
+          id: f.id,
+          path: f.path,
+          recursive: f.recursive,
+          trackCount: folderTrackCount,
+          lastScanAt: f.lastScanAt,
+          status: prev?.status ?? "idle",
+          scanProgress: prev?.scanProgress ?? null,
+          lastScanSummary: prev?.lastScanSummary ?? null,
+        };
+      });
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : String(err);
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  /**
+   * Triggers debounced FTS5 search in Rust when running inside Tauri.
+   */
+  scheduleFtsSearch(query: string): void {
+    if (!isTauriRuntime()) return;
+
+    if (this.searchTimer !== null) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = null;
+    }
+
+    const trimmed = query.trim();
+    if (!trimmed) {
+      this.searchSeq += 1;
+      this.ftsMatchIds = null;
+      return;
+    }
+
+    const seq = ++this.searchSeq;
+    this.searchTimer = setTimeout(async () => {
+      try {
+        const results = await ipcSearchTracks(trimmed);
+        if (seq === this.searchSeq) {
+          this.ftsMatchIds = new Set(results.map((r) => r.id));
+        }
+      } catch {
+        if (seq === this.searchSeq) {
+          this.ftsMatchIds = null;
+        }
+      }
+    }, 200);
+  }
+
   private computeFilteredTracks(): Track[] {
     const q = this.searchQuery.trim().toLowerCase();
-    let list = q
-      ? this.tracks.filter(
-          (t) =>
-            t.title.toLowerCase().includes(q) ||
-            t.artistName.toLowerCase().includes(q) ||
-            t.albumTitle.toLowerCase().includes(q) ||
-            t.genre.toLowerCase().includes(q)
-        )
-      : [...this.tracks];
+    let list: Track[];
+
+    if (!q) {
+      list = [...this.tracks];
+    } else if (this.ftsMatchIds !== null) {
+      const ids = this.ftsMatchIds;
+      list = this.tracks.filter((t) => ids.has(t.id));
+    } else {
+      list = this.tracks.filter(
+        (t) =>
+          t.title.toLowerCase().includes(q) ||
+          t.artistName.toLowerCase().includes(q) ||
+          t.albumTitle.toLowerCase().includes(q) ||
+          t.genre.toLowerCase().includes(q)
+      );
+    }
 
     if (this.trackSortField !== "default") {
       const dir = this.trackSortDir === "asc" ? 1 : -1;
@@ -127,7 +285,9 @@ export class LibraryStore {
   getAlbumTracks(albumId: number): Track[] {
     return this.tracks
       .filter((t) => t.albumId === albumId)
-      .sort((a, b) => a.discNumber - b.discNumber || a.trackNumber - b.trackNumber);
+      .sort(
+        (a, b) => a.discNumber - b.discNumber || a.trackNumber - b.trackNumber
+      );
   }
 
   getArtistById(artistId: number): Artist | undefined {
@@ -248,8 +408,33 @@ export class LibraryStore {
   }
 
   async addFolder(): Promise<void> {
+    this.error = null;
     const path = await api.pickFolderPath();
     if (!path) return;
+
+    if (isTauriRuntime()) {
+      try {
+        const added = await ipcAddFolder(path);
+        const mediaFolder: MediaFolder = {
+          id: added.id,
+          path: added.path,
+          recursive: added.recursive,
+          trackCount: 0,
+          lastScanAt: added.lastScanAt,
+          status: "scanning",
+          scanProgress: null,
+          lastScanSummary: null,
+        };
+        if (!this.folders.some((f) => f.id === added.id)) {
+          this.folders = [...this.folders, mediaFolder];
+        }
+        await this.scanFolder(added.id);
+      } catch (err) {
+        this.error = err instanceof Error ? err.message : String(err);
+      }
+      return;
+    }
+
     if (this.folders.some((f) => f.path.toLowerCase() === path.toLowerCase())) {
       return;
     }
@@ -268,10 +453,36 @@ export class LibraryStore {
   }
 
   async scanFolder(folderId: number): Promise<void> {
+    this.error = null;
     this.folders = this.folders.map((f) =>
-      f.id === folderId ? { ...f, status: "scanning" } : f
+      f.id === folderId ? { ...f, status: "scanning", scanProgress: null } : f
     );
-    await api.scanFolder(folderId);
+
+    if (isTauriRuntime()) {
+      try {
+        const result = await ipcScanFolder(folderId);
+        const summary = formatScanSummary(result);
+        this.folders = this.folders.map((f) =>
+          f.id === folderId
+            ? {
+                ...f,
+                status: "idle",
+                scanProgress: null,
+                lastScanAt: new Date().toISOString(),
+                lastScanSummary: summary,
+              }
+            : f
+        );
+        await this.refreshFromBackend();
+      } catch (err) {
+        this.error = err instanceof Error ? err.message : String(err);
+        this.folders = this.folders.map((f) =>
+          f.id === folderId ? { ...f, status: "idle", scanProgress: null } : f
+        );
+      }
+      return;
+    }
+
     setTimeout(() => {
       this.folders = this.folders.map((f) =>
         f.id === folderId
@@ -283,25 +494,63 @@ export class LibraryStore {
             }
           : f
       );
-    }, 600);
+    }, 500);
   }
 
   async reindexFolder(folderId: number): Promise<void> {
+    this.error = null;
     this.folders = this.folders.map((f) =>
-      f.id === folderId ? { ...f, status: "reindexing" } : f
+      f.id === folderId
+        ? { ...f, status: "reindexing", scanProgress: null }
+        : f
     );
-    await api.reindexFolder(folderId);
+
+    if (isTauriRuntime()) {
+      try {
+        const result = await ipcScanFolder(folderId);
+        const summary = formatScanSummary(result);
+        this.folders = this.folders.map((f) =>
+          f.id === folderId
+            ? {
+                ...f,
+                status: "idle",
+                scanProgress: null,
+                lastScanAt: new Date().toISOString(),
+                lastScanSummary: summary,
+              }
+            : f
+        );
+        await this.refreshFromBackend();
+      } catch (err) {
+        this.error = err instanceof Error ? err.message : String(err);
+        this.folders = this.folders.map((f) =>
+          f.id === folderId ? { ...f, status: "idle", scanProgress: null } : f
+        );
+      }
+      return;
+    }
+
     setTimeout(() => {
       this.folders = this.folders.map((f) =>
         f.id === folderId
           ? { ...f, status: "idle", lastScanAt: new Date().toISOString() }
           : f
       );
-    }, 900);
+    }, 700);
   }
 
   async removeFolder(folderId: number): Promise<void> {
-    await api.removeFolder(folderId);
+    this.error = null;
+    if (isTauriRuntime()) {
+      try {
+        await ipcRemoveFolder(folderId);
+        this.folders = this.folders.filter((f) => f.id !== folderId);
+        await this.refreshFromBackend();
+      } catch (err) {
+        this.error = err instanceof Error ? err.message : String(err);
+      }
+      return;
+    }
     this.folders = this.folders.filter((f) => f.id !== folderId);
   }
 }

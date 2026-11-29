@@ -15,8 +15,8 @@
 </script>
 
 <aside
-  class="flex h-full shrink-0 flex-col border-r py-3 transition-[width] duration-200"
-  style="width: {expanded ? '236px' : '72px'}; background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
+  class="flex h-full shrink-0 flex-col py-3.5 transition-[width] duration-200"
+  style="width: {expanded ? '236px' : '74px'}; background-color: var(--md-sys-color-background);"
 >
   <!-- Top header: brand + collapse toggle -->
   <div
@@ -26,7 +26,7 @@
   >
     {#if expanded}
       <span
-        class="truncate pl-2 text-base font-semibold tracking-tight"
+        class="truncate pl-2.5 text-base font-semibold tracking-tight"
         style="color: var(--md-sys-color-on-surface);"
       >
         MM Player
@@ -34,13 +34,13 @@
     {/if}
     <button
       type="button"
-      class="flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+      class="flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-white/8"
       style="color: var(--md-sys-color-on-surface-variant);"
       onclick={() => libraryStore.toggleSidebar()}
       title={expanded ? "Свернуть панель" : "Развернуть панель"}
       aria-label={expanded ? "Свернуть панель" : "Развернуть панель"}
     >
-      <Icon name={expanded ? "left_panel_close" : "left_panel_open"} size={22} />
+      <Icon name={expanded ? "left_panel_close" : "left_panel_open"} size={21} />
     </button>
   </div>
 
@@ -48,36 +48,38 @@
   <div class="mb-4 px-3">
     <button
       type="button"
-      class="flex h-11 w-full items-center rounded-full font-medium transition-transform active:scale-[0.98]"
+      class="flex h-11 w-full items-center rounded-2xl font-medium shadow-sm transition-transform hover:brightness-105 active:scale-[0.98]"
       class:justify-center={!expanded}
       class:gap-2.5={expanded}
       class:px-4={expanded}
-      style="background-color: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);"
+      style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
       onclick={() => playerStore.playLibraryShuffled()}
       title="Вперемешку"
       aria-label="Запустить фонотеку вперемешку"
     >
       <Icon name="play_circle" filled size={22} />
       {#if expanded}
-        <span class="truncate text-sm">Вперемешку</span>
+        <span class="truncate text-sm font-semibold">Вперемешку</span>
       {/if}
     </button>
   </div>
 
-  <!-- Navigation items -->
-  <nav class="flex flex-1 flex-col gap-1 px-3" aria-label="Разделы фонотеки">
+  <!-- Navigation items (M3 Primary Container pill for active section) -->
+  <nav class="flex flex-1 flex-col gap-1.5 px-3" aria-label="Разделы фонотеки">
     {#each navItems as item (item.id)}
       {@const active = libraryStore.activeSection === item.id}
       <button
         type="button"
-        class="flex h-11 w-full items-center rounded-full transition-colors"
+        class="flex h-11 w-full items-center rounded-full transition-colors {active
+          ? ''
+          : 'hover:bg-white/6'}"
         class:justify-center={!expanded}
         class:gap-3={expanded}
         class:px-4={expanded}
         style="background-color: {active
-          ? 'var(--md-sys-color-secondary-container)'
+          ? 'var(--md-sys-color-primary-container)'
           : 'transparent'}; color: {active
-          ? 'var(--md-sys-color-on-secondary-container)'
+          ? 'var(--md-sys-color-on-primary-container)'
           : 'var(--md-sys-color-on-surface-variant)'};"
         onclick={() => libraryStore.setSection(item.id)}
         title={item.label}
@@ -95,7 +97,7 @@
   <div class="mt-auto px-3 pt-2">
     <button
       type="button"
-      class="flex h-11 w-full items-center rounded-full transition-colors hover:bg-white/10"
+      class="flex h-11 w-full items-center rounded-full transition-colors hover:bg-white/8"
       class:justify-center={!expanded}
       class:gap-3={expanded}
       class:px-4={expanded}

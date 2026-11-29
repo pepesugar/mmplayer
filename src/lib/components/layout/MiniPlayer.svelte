@@ -32,14 +32,14 @@
 </script>
 
 <footer
-  class="grid h-[78px] shrink-0 grid-cols-[minmax(200px,1fr)_minmax(340px,1.8fr)_minmax(200px,1fr)] items-center gap-4 border-t px-4"
-  style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
+  class="grid h-[80px] shrink-0 grid-cols-[minmax(210px,1fr)_minmax(360px,1.9fr)_minmax(210px,1fr)] items-center gap-5 border-t px-5"
+  style="background-color: var(--md-sys-color-mini-player); border-color: var(--md-sys-color-mini-player-border);"
 >
   <!-- Left: Cover + Track/Artist info -->
-  <div class="flex min-w-0 items-center gap-3">
+  <div class="flex min-w-0 items-center gap-3.5">
     <button
       type="button"
-      class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border transition-transform hover:scale-[1.03] disabled:cursor-default"
+      class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border transition-transform hover:scale-[1.04] disabled:cursor-default"
       style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface-variant);"
       onclick={() => playerStore.openFullscreen()}
       disabled={!track}
@@ -49,14 +49,14 @@
       {#if track?.albumCoverUrl}
         <img src={track.albumCoverUrl} alt={track.albumTitle} class="h-full w-full object-cover" />
       {:else}
-        <Icon name="person" size={26} />
+        <Icon name="person" size={24} />
       {/if}
     </button>
 
     <div class="min-w-0 flex-1">
       <button
         type="button"
-        class="block max-w-full truncate text-left text-sm font-medium leading-tight hover:underline disabled:no-underline"
+        class="block max-w-full truncate text-left text-sm font-semibold leading-tight hover:underline disabled:no-underline"
         style="color: var(--md-sys-color-on-surface);"
         onclick={() => playerStore.openFullscreen()}
         disabled={!track}
@@ -75,10 +75,10 @@
     </div>
   </div>
 
-  <!-- Center: Playback controls + seekbar + favorite -->
+  <!-- Center: Playback controls + compact seekbar + favorite -->
   <div class="flex items-center justify-center gap-3">
-    <div class="flex w-full max-w-xl flex-col items-center gap-1">
-      <div class="flex items-center gap-1.5">
+    <div class="flex w-full max-w-2xl flex-col items-center gap-1">
+      <div class="flex items-center gap-2">
         <button
           type="button"
           class="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/10"
@@ -89,7 +89,7 @@
           title="Вперемешку"
           aria-label="Вперемешку"
         >
-          <Icon name="shuffle" size={19} />
+          <Icon name="shuffle" size={18} />
         </button>
 
         <button
@@ -105,7 +105,7 @@
 
         <button
           type="button"
-          class="flex h-10 w-10 items-center justify-center rounded-full transition-transform hover:scale-105 active:scale-95"
+          class="flex h-10 w-10 items-center justify-center rounded-xl shadow-md transition-transform hover:scale-105 active:scale-95"
           style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
           onclick={() => playerStore.togglePlayPause()}
           title={playerStore.isPlaying ? "Пауза" : "Воспроизвести"}
@@ -135,13 +135,13 @@
           title="Повтор"
           aria-label="Режим повтора"
         >
-          <Icon name={playerStore.repeatMode === "one" ? "repeat_one" : "repeat"} size={19} />
+          <Icon name={playerStore.repeatMode === "one" ? "repeat_one" : "repeat"} size={18} />
         </button>
       </div>
 
-      <div class="flex w-full items-center gap-2">
+      <div class="flex w-full items-center gap-2.5">
         <span
-          class="tabular-nums w-9 text-right text-[11px]"
+          class="tabular-nums w-10 text-left text-[11px] font-medium"
           style="color: var(--md-sys-color-on-surface-variant);"
         >
           {formatDuration(playerStore.positionMs)}
@@ -158,7 +158,7 @@
           aria-label="Позиция воспроизведения"
         />
         <span
-          class="tabular-nums w-9 text-[11px]"
+          class="tabular-nums w-10 text-right text-[11px] font-medium"
           style="color: var(--md-sys-color-on-surface-variant);"
         >
           {formatDuration(durationMs)}
@@ -177,7 +177,7 @@
       title="Избранное"
       aria-label="Добавить в избранное"
     >
-      <Icon name="favorite" filled={Boolean(track?.isFavorite)} size={21} />
+      <Icon name="favorite" filled={Boolean(track?.isFavorite)} size={20} />
     </button>
   </div>
 
@@ -192,7 +192,7 @@
       title="Добавить в плейлист"
       aria-label="Добавить в плейлист"
     >
-      <Icon name="playlist_add" size={21} />
+      <Icon name="playlist_add" size={20} />
     </button>
 
     <div class="flex items-center gap-1.5">
@@ -228,11 +228,11 @@
 
     <button
       type="button"
-      class="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+      class="flex h-9 w-9 items-center justify-center rounded-xl transition-colors hover:bg-white/10"
       style="background-color: {playerStore.audioPanelOpen
-        ? 'var(--md-sys-color-secondary-container)'
+        ? 'var(--md-sys-color-primary-container)'
         : 'transparent'}; color: {playerStore.audioPanelOpen
-        ? 'var(--md-sys-color-on-secondary-container)'
+        ? 'var(--md-sys-color-on-primary-container)'
         : 'var(--md-sys-color-on-surface-variant)'};"
       onclick={() => playerStore.toggleAudioPanel()}
       title="Аудио панель (эквалайзер и DSP)"

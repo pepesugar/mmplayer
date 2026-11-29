@@ -79,22 +79,22 @@
 
     <!-- Right Column: Segmented Tabs + Tracks / Albums -->
     <div class="flex min-h-0 flex-col">
-      <!-- M3 Segmented Button -->
+      <!-- M3 Segmented Button (high-contrast Primary fill) -->
       <div
-        class="mb-4 inline-flex w-fit overflow-hidden rounded-full border"
-        style="border-color: var(--md-sys-color-outline);"
+        class="mb-4 inline-flex w-fit items-center rounded-full border p-1"
+        style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
         role="tablist"
       >
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === "tracks"}
-          class="flex items-center gap-1.5 px-6 py-2 text-sm font-medium transition-colors"
+          class="flex items-center gap-1.5 rounded-full px-5 py-1.5 text-sm font-semibold transition-all duration-150"
           style="background-color: {activeTab === 'tracks'
-            ? 'var(--md-sys-color-secondary-container)'
+            ? 'var(--md-sys-color-primary)'
             : 'transparent'}; color: {activeTab === 'tracks'
-            ? 'var(--md-sys-color-on-secondary-container)'
-            : 'var(--md-sys-color-on-surface)'};"
+            ? 'var(--md-sys-color-on-primary)'
+            : 'var(--md-sys-color-on-surface-variant)'};"
           onclick={() => modalStore.setArtistTab("tracks")}
         >
           {#if activeTab === "tracks"}
@@ -103,18 +103,16 @@
           <span>Треки</span>
         </button>
 
-        <div class="w-px" style="background-color: var(--md-sys-color-outline);"></div>
-
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === "albums"}
-          class="flex items-center gap-1.5 px-6 py-2 text-sm font-medium transition-colors"
+          class="flex items-center gap-1.5 rounded-full px-5 py-1.5 text-sm font-semibold transition-all duration-150"
           style="background-color: {activeTab === 'albums'
-            ? 'var(--md-sys-color-secondary-container)'
+            ? 'var(--md-sys-color-primary)'
             : 'transparent'}; color: {activeTab === 'albums'
-            ? 'var(--md-sys-color-on-secondary-container)'
-            : 'var(--md-sys-color-on-surface)'};"
+            ? 'var(--md-sys-color-on-primary)'
+            : 'var(--md-sys-color-on-surface-variant)'};"
           onclick={() => modalStore.setArtistTab("albums")}
         >
           {#if activeTab === "albums"}

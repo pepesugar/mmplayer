@@ -77,7 +77,8 @@ mmplayer/
 ├── src/                        # Frontend (TypeScript + Svelte 5)
 │   ├── app.css                 # M3-токены, Tailwind CSS и Material Symbols Rounded
 │   ├── lib/
-│   │   ├── api/                # Типизированный Tauri IPC-адаптер и локальные mock-данные
+│   │   ├── api.ts              # Типизированные Tauri IPC-команды и подписки на события (21 команда + 6 событий)
+│   │   ├── api/                # Адаптер настроек/диалога, маппер SQLite→UI (libraryMapper) и fallback mockData
 │   │   ├── components/
 │   │   │   ├── layout/         # Header, Sidebar (свёрнутый/развёрнутый), MiniPlayer
 │   │   │   ├── modals/         # Единый ModalHost (Релиз, Артист, Настройки) со стеком
@@ -128,10 +129,8 @@ mmplayer/
   * `library_stats()` — общая статистика фонотеки.
 
 * **Фронтенд:**
-  * Типизированный слой `src/lib/{types.ts, api.ts}` с обёртками `invoke`.
-  * Страница библиотеки (`src/routes/+page.svelte`) — таблица треков + FTS-поиск с `debounce 300 мс`.
-  * Страница настроек (`src/routes/settings/+page.svelte`) — управление папками, добавление через системный диалог (Cargo: `tauri-plugin-dialog`, npm: `@tauri-apps/plugin-dialog`), прогресс сканирования через `onScanProgress` с `unlisten()` в `cleanup`.
-  * На клиенте результаты `listTracks`/`searchTracks` обрезаются до `.slice(0, 200)` — этого достаточно для текущего экрана без виртуализации; виртуализация больших списков будет добавлена позже на постоянном экране фонотеки.
+  * Типизированный слой `src/lib/api.ts` + `src/lib/types/index.ts` со всеми IPC-обёртками и подписками (`onScanProgress`, `onPlaybackProgress`, `onTrackStarted`, `onTrackEnded`, `onPlayerState`, `onTrackError`).
+  * Единый M3-интерфейс (`HomeView`, виртуализированный `TracksView` через `@tanstack/svelte-virtual` без обрезки до 200 строк, `AlbumsView`, `ArtistsView`, модальное окно настроек `SettingsModalContent` с прогрессом сканирования и FTS5-поиском в `Header`).
 
 * **База данных:**
   * Файл `mmplayer.db` создаётся в каталоге данных приложения Tauri.

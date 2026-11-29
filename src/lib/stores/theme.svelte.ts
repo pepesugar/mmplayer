@@ -5,10 +5,11 @@ import {
   generateM3Tokens,
   type M3ColorTokens,
 } from "$lib/theme/m3";
-import type { ThemeMode } from "$lib/types";
+import type { DynamicColorScope, ThemeMode } from "$lib/types";
 
 class ThemeStore {
   mode = $state<ThemeMode>(api.loadThemeMode());
+  dynamicScope = $state<DynamicColorScope>(api.loadDynamicColorScope());
   seedHex = $state<string>(DEFAULT_SEED_HEX);
   systemPrefersDark = $state<boolean>(
     typeof window !== "undefined"
@@ -20,7 +21,9 @@ class ThemeStore {
     this.mode === "system" ? this.systemPrefersDark : this.mode === "dark"
   );
 
-  tokens = $derived<M3ColorTokens>(generateM3Tokens(this.seedHex, this.isDark));
+  tokens = $derived<M3ColorTokens>(
+    generateM3Tokens(this.seedHex, this.isDark, this.dynamicScope)
+  );
 
   private mediaCleanup: (() => void) | null = null;
 
@@ -46,6 +49,12 @@ class ThemeStore {
     this.mode = mode;
     this.apply();
     void api.saveThemeMode(mode);
+  }
+
+  setDynamicScope(scope: DynamicColorScope): void {
+    this.dynamicScope = scope;
+    this.apply();
+    void api.saveDynamicColorScope(scope);
   }
 
   setSeedHex(hex: string | null | undefined): void {
