@@ -1,0 +1,70 @@
+<script lang="ts">
+  import Icon from "$lib/components/ui/Icon.svelte";
+  import { modalStore } from "$lib/stores/modal.svelte";
+  import ArtistModalContent from "./ArtistModalContent.svelte";
+  import ReleaseModalContent from "./ReleaseModalContent.svelte";
+  import SettingsModalContent from "./SettingsModalContent.svelte";
+
+  const entry = $derived(modalStore.current);
+</script>
+
+{#if entry}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="fixed inset-0 z-40 flex items-center justify-center p-6"
+    style="background-color: color-mix(in srgb, var(--md-sys-color-scrim) 64%, transparent); backdrop-filter: blur(3px);"
+    onclick={() => modalStore.close()}
+  >
+    <div
+      class="relative flex h-[min(78vh,680px)] w-[min(92vw,960px)] flex-col overflow-hidden rounded-[28px] border shadow-2xl"
+      style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
+      onclick={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-modal="true"
+      tabindex="-1"
+    >
+      <!-- Top bar: Back (if stack > 1) and Close -->
+      <div class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between p-4">
+        <div class="pointer-events-auto">
+          {#if modalStore.canGoBack}
+            <button
+              type="button"
+              class="flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+              style="background-color: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface);"
+              onclick={() => modalStore.back()}
+              title="Назад"
+              aria-label="Назад"
+            >
+              <Icon name="arrow_back" size={20} />
+            </button>
+          {/if}
+        </div>
+
+        <div class="pointer-events-auto">
+          <button
+            type="button"
+            class="flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+            style="background-color: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface);"
+            onclick={() => modalStore.close()}
+            title="Закрыть (Esc)"
+            aria-label="Закрыть"
+          >
+            <Icon name="close" size={20} />
+          </button>
+        </div>
+      </div>
+
+      <!-- Swappable Content -->
+      <div class="h-full w-full overflow-hidden">
+        {#if entry.type === "release"}
+          <ReleaseModalContent releaseId={entry.releaseId} kind={entry.kind} />
+        {:else if entry.type === "artist"}
+          <ArtistModalContent artistId={entry.artistId} activeTab={entry.tab} />
+        {:else if entry.type === "settings"}
+          <SettingsModalContent activeTab={entry.tab} />
+        {/if}
+      </div>
+    </div>
+  </div>
+{/if}

@@ -1,0 +1,244 @@
+// ---------------------------------------------------------------------------
+// Backend IPC contracts (Rust Tauri commands & events)
+// ---------------------------------------------------------------------------
+
+export interface Folder {
+  id: number;
+  path: string;
+  recursive: boolean;
+  addedAt: string;
+  lastScanAt: string | null;
+}
+
+export interface ScanResult {
+  added: number;
+  updated: number;
+  unchanged: number;
+  missing: number;
+  failed: number;
+  total: number;
+}
+
+export interface ScanProgress {
+  folderId: number;
+  processed: number;
+  total: number;
+}
+
+export interface TrackItem {
+  id: number;
+  path: string;
+  title: string;
+  artistName: string;
+  albumTitle: string;
+  format: string;
+  durationMs: number;
+  fileSize: number;
+  trackNumber: number | null;
+  year: number | null;
+  available: boolean;
+}
+
+export type LibraryStats = number;
+
+export type RepeatMode = "off" | "all" | "one";
+export type PlaybackState = "playing" | "paused" | "stopped";
+
+export interface PlayerSnapshot {
+  state: PlaybackState;
+  trackId: number | null;
+  positionMs: number;
+  durationMs: number;
+  volume: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  queueLen: number;
+  queuePos: number | null;
+}
+
+export interface PlaybackProgressPayload {
+  trackId: number | null;
+  positionMs: number;
+  durationMs: number;
+}
+
+export interface TrackStartedPayload {
+  trackId: number;
+}
+
+export interface TrackEndedPayload {
+  trackId: number;
+  playedMs: number;
+  completed: boolean;
+}
+
+export interface PlayerStatePayload {
+  state: PlaybackState;
+}
+
+export interface TrackErrorPayload {
+  trackId: number;
+  message: string;
+}
+
+// ---------------------------------------------------------------------------
+// Frontend UI domain models
+// ---------------------------------------------------------------------------
+
+export type AudioFormat = "flac" | "mp3" | "opus" | "ogg";
+
+export interface Track {
+  id: number;
+  path?: string;
+  title: string;
+  artistId: number;
+  artistName: string;
+  albumId: number;
+  albumTitle: string;
+  albumCoverUrl: string | null;
+  albumAccentColor: string;
+  genre: string;
+  year: number | null;
+  discNumber: number;
+  trackNumber: number;
+  durationMs: number;
+  format: AudioFormat;
+  playCount: number;
+  isFavorite: boolean;
+  addedAt: string;
+}
+
+export interface Album {
+  id: number;
+  title: string;
+  artistId: number;
+  artistName: string;
+  year: number | null;
+  coverUrl: string | null;
+  accentColor: string;
+  trackCount: number;
+  totalDurationMs: number;
+  isFavorite: boolean;
+  addedAt: string;
+}
+
+export interface Artist {
+  id: number;
+  name: string;
+  avatarUrl: string | null;
+  accentColor: string;
+  albumCount: number;
+  trackCount: number;
+}
+
+export type ReleaseKind = "album" | "mix" | "playlist";
+export type MixKind = "daily" | "weekly" | "genre";
+
+export interface Mix {
+  id: string;
+  kind: MixKind;
+  title: string;
+  subtitle: string;
+  genre: string | null;
+  coverUrl: string | null;
+  accentColor: string;
+  trackIds: number[];
+  isFavorite: boolean;
+}
+
+export interface Playlist {
+  id: string;
+  name: string;
+  subtitle: string;
+  coverUrl: string | null;
+  accentColor: string;
+  trackIds: number[];
+  isFavorite: boolean;
+  createdAt: string;
+}
+
+export interface ReleaseView {
+  id: string;
+  kind: ReleaseKind;
+  title: string;
+  subtitle: string;
+  artistId: number | null;
+  year: number | null;
+  coverUrl: string | null;
+  accentColor: string;
+  isFavorite: boolean;
+  tracks: Track[];
+}
+
+export interface LyricLine {
+  timeMs: number | null;
+  text: string;
+}
+
+export interface TrackLyrics {
+  trackId: number;
+  isSynced: boolean;
+  source: "lrc" | "sylt" | "uslt" | "plain";
+  lines: LyricLine[];
+}
+
+export type ThemeMode = "system" | "light" | "dark";
+export type DynamicColorScope = "accent" | "full";
+export type LibraryViewMode = "grid" | "list";
+export type LibrarySection = "home" | "tracks" | "albums" | "artists";
+
+export type TrackSortField =
+  | "default"
+  | "title"
+  | "artistName"
+  | "albumTitle"
+  | "genre"
+  | "year"
+  | "durationMs";
+
+export type SortDirection = "asc" | "desc";
+
+export interface MediaFolder {
+  id: number;
+  path: string;
+  recursive: boolean;
+  trackCount: number;
+  lastScanAt: string | null;
+  status: "idle" | "scanning" | "reindexing";
+  scanProgress?: { processed: number; total: number } | null;
+  lastScanSummary?: string | null;
+}
+
+export const EQ_FREQUENCIES = [
+  "32",
+  "64",
+  "125",
+  "250",
+  "500",
+  "1k",
+  "2k",
+  "4k",
+  "8k",
+  "16k",
+] as const;
+
+export interface DspState {
+  bypass: boolean;
+  crossfadeSec: number;
+  preampDb: number;
+  bands: number[];
+}
+
+export type SettingsTab = "themes" | "storage";
+export type ArtistTab = "tracks" | "albums";
+
+export type ModalEntry =
+  | { type: "release"; releaseId: string; kind: ReleaseKind }
+  | { type: "artist"; artistId: number; tab: ArtistTab }
+  | { type: "settings"; tab: SettingsTab };
+
+export interface HomeOverview {
+  mixes: Mix[];
+  playlists: Playlist[];
+  recentAlbums: Album[];
+}

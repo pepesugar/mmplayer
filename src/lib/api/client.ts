@@ -1,0 +1,90 @@
+import { invoke } from "@tauri-apps/api/core";
+import { isTauriRuntime } from "$lib/api";
+import type { DynamicColorScope, DspState, ThemeMode, TrackLyrics } from "$lib/types";
+import { INITIAL_LYRICS } from "./mockData";
+
+/**
+ * Calls an optional/future Tauri IPC command and falls back cleanly
+ * when not yet implemented on the Rust side.
+ */
+async function safeInvoke<T>(
+  command: string,
+  args: Record<string, unknown> | undefined,
+  fallback: () => T | Promise<T>
+): Promise<T> {
+  if (!isTauriRuntime()) {
+    return fallback();
+  }
+  try {
+    return await invoke<T>(command, args);
+  } catch {
+    return fallback();
+  }
+}
+
+export const api = {
+  async pickFolderPath(): Promise<string | null> {
+    if (isTauriRuntime()) {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: "Выберите папку с музыкой",
+      });
+      if (typeof selected === "string") return selected;
+      return null;
+    }
+    const stamp = Math.floor(Math.random() * 90 + 10);
+    return `D:\\Music\\Collection_${stamp}`;
+  },
+
+  async saveThemeMode(mode: ThemeMode): Promise<void> {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem("mmplayer.themeMode", mode);
+    }
+    await safeInvoke("update_setting", { key: "theme_mode", value: mode }, () => undefined);
+  },
+
+  loadThemeMode(): ThemeMode {
+    if (typeof localStorage !== "undefined") {
+      const saved = localStorage.getItem("mmplayer.themeMode");
+      if (saved === "system" || saved === "light" || saved === "dark") {
+        return saved;
+      }
+    }
+    return "dark";
+  },
+
+  async saveDynamicColorScope(scope: DynamicColorScope): Promise<void> {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem("mmplayer.dynamicColorScope", scope);
+    }
+    await safeInvoke(
+      "update_setting",
+      { key: "dynamic_color_scope", value: scope },
+      () => undefined
+    );
+  },
+
+  loadDynamicColorScope(): DynamicColorScope {
+    if (typeof localStorage !== "undefined") {
+      const saved = localStorage.getItem("mmplayer.dynamicColorScope");
+      if (saved === "accent" || saved === "full") {
+        return saved;
+      }
+    }
+    return "accent";
+  },
+
+  async getTrackLyrics(trackId: number): Promise<TrackLyrics | null> {
+    return safeInvoke<TrackLyrics | null>(
+      "get_track_lyrics",
+      { trackId },
+      () => (isTauriRuntime() ? null : (INITIAL_LYRICS[trackId] ?? null))
+    );
+  },
+
+  async syncDspState(state: DspState): Promise<void> {
+    await safeInvoke("set_dsp_state", { state }, () => undefined);
+  },
+};

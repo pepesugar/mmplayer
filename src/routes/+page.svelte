@@ -1,124 +1,73 @@
 <script lang="ts">
-	import { listTracks, searchTracks } from '../lib/api';
-	import type { TrackItem } from '../lib/types';
-
-	let query = $state('');
-	let tracks = $state<TrackItem[]>([]);
-	let loading = $state(true);
-	let error = $state<string | null>(null);
-
-	async function loadTracks(searchQuery: string) {
-		loading = true;
-		error = null;
-		try {
-			tracks = searchQuery.trim() === '' ? await listTracks() : await searchTracks(searchQuery);
-		} catch (err) {
-			error = err instanceof Error ? err.message : 'Не удалось загрузить треки';
-			tracks = [];
-		} finally {
-			loading = false;
-		}
-	}
-
-	$effect(() => {
-		const q = query;
-		const timeoutId = setTimeout(() => {
-			loadTracks(q);
-		}, 300);
-		return () => {
-			clearTimeout(timeoutId);
-		};
-	});
-
-	function formatDuration(ms: number): string {
-		const totalSeconds = Math.round(ms / 1000);
-		const minutes = Math.floor(totalSeconds / 60);
-		const seconds = totalSeconds % 60;
-		return `${minutes}:${seconds.toString().padStart(2, '0')}`;
-	}
+  import Header from "$lib/components/layout/Header.svelte";
+  import MiniPlayer from "$lib/components/layout/MiniPlayer.svelte";
+  import Sidebar from "$lib/components/layout/Sidebar.svelte";
+  import ModalHost from "$lib/components/modals/ModalHost.svelte";
+  import AudioPanel from "$lib/components/player/AudioPanel.svelte";
+  import FullscreenPlayer from "$lib/components/player/FullscreenPlayer.svelte";
+  import AddToPlaylistMenu from "$lib/components/ui/AddToPlaylistMenu.svelte";
+  import AlbumsView from "$lib/components/views/AlbumsView.svelte";
+  import ArtistsView from "$lib/components/views/ArtistsView.svelte";
+  import HomeView from "$lib/components/views/HomeView.svelte";
+  import TracksView from "$lib/components/views/TracksView.svelte";
+  import Icon from "$lib/components/ui/Icon.svelte";
+  import { libraryStore } from "$lib/stores/library.svelte";
+  import { playerStore } from "$lib/stores/player.svelte";
 </script>
 
-<main class="library">
-	<h1>Библиотека</h1>
+<div
+  class="flex h-screen w-screen flex-col overflow-hidden"
+  style="background-color: var(--md-sys-color-background);"
+>
+  <!-- Main Workspace: Deep Navigation Rail + Elevated Island -->
+  <div class="flex min-h-0 flex-1 overflow-hidden">
+    <Sidebar />
 
-	<input
-		type="search"
-		bind:value={query}
-		placeholder="Поиск по библиотеке (FTS)"
-		class="search"
-	/>
+    <div
+      class="flex min-w-0 flex-1 flex-col overflow-hidden rounded-tl-2xl border-l border-t"
+      style="background-color: var(--md-sys-color-surface); border-color: var(--md-sys-color-island-border);"
+    >
+      <Header />
 
-	{#if loading}
-		<p class="message">Загрузка…</p>
-	{:else if error}
-		<p class="message error">{error}</p>
-	{:else if tracks.length === 0}
-		<p class="message">Ничего не найдено</p>
-	{:else}
-		<table>
-			<thead>
-				<tr>
-					<th>Название</th>
-					<th>Исполнитель</th>
-					<th>Альбом</th>
-					<th>Формат</th>
-					<th>Длительность</th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each tracks as track (track.id)}
-					<tr>
-						<td>{track.title}</td>
-						<td>{track.artistName}</td>
-						<td>{track.albumTitle}</td>
-						<td>{track.format}</td>
-						<td>{formatDuration(track.durationMs)}</td>
-					</tr>
-				{/each}
-			</tbody>
-		</table>
-	{/if}
-</main>
+      <main class="min-h-0 flex-1 overflow-hidden">
+        {#if libraryStore.activeSection === "home"}
+          <HomeView />
+        {:else if libraryStore.activeSection === "tracks"}
+          <TracksView />
+        {:else if libraryStore.activeSection === "albums"}
+          <AlbumsView />
+        {:else if libraryStore.activeSection === "artists"}
+          <ArtistsView />
+        {/if}
+      </main>
+    </div>
+  </div>
 
-<style>
-	.library {
-		padding: 1rem;
-		font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-	}
+  <!-- Bottom Persistent MiniPlayer -->
+  <MiniPlayer />
+</div>
 
-	.search {
-		width: 100%;
-		max-width: 32rem;
-		padding: 0.5rem 0.75rem;
-		margin-bottom: 1rem;
-		border: 1px solid #ccc;
-		border-radius: 0.375rem;
-		font-size: 1rem;
-	}
+<!-- Overlays -->
+<FullscreenPlayer />
+<ModalHost />
+<AudioPanel />
+<AddToPlaylistMenu />
 
-	table {
-		width: 100%;
-		border-collapse: collapse;
-	}
-
-	th,
-	td {
-		padding: 0.5rem 0.75rem;
-		border-bottom: 1px solid #e5e5e5;
-		text-align: left;
-	}
-
-	th {
-		font-weight: 600;
-		background-color: #f5f5f5;
-	}
-
-	.message {
-		margin-top: 1rem;
-		color: #666;
-	}
-
-	.error {
-		color: #d32f2f;
-	}
-</style>
+{#if playerStore.lastError}
+  <div
+    class="fixed bottom-24 left-1/2 z-50 flex max-w-lg -translate-x-1/2 items-center gap-3 rounded-2xl border px-4 py-2.5 text-xs font-medium shadow-xl"
+    style="background-color: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); border-color: var(--md-sys-color-error);"
+    role="alert"
+  >
+    <Icon name="error" size={18} class="shrink-0" />
+    <span class="min-w-0 flex-1">{playerStore.lastError}</span>
+    <button
+      type="button"
+      class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full hover:bg-black/15"
+      onclick={() => playerStore.clearError()}
+      aria-label="Скрыть ошибку"
+    >
+      <Icon name="close" size={16} />
+    </button>
+  </div>
+{/if}

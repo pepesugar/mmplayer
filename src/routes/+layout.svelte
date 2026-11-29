@@ -1,29 +1,57 @@
 <script lang="ts">
-	import { page } from '$app/state';
-	import type { Snippet } from 'svelte';
+  import "../app.css";
+  import { libraryStore } from "$lib/stores/library.svelte";
+  import { modalStore } from "$lib/stores/modal.svelte";
+  import { playerStore } from "$lib/stores/player.svelte";
+  import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
+  import { themeStore } from "$lib/stores/theme.svelte";
+  import type { Snippet } from "svelte";
 
-	let { children }: { children: Snippet } = $props();
+  interface Props {
+    children: Snippet;
+  }
+
+  let { children }: Props = $props();
+
+  $effect(() => {
+    const cleanupTheme = themeStore.init();
+    void libraryStore.init();
+    void playerStore.init();
+    return () => {
+      cleanupTheme();
+      libraryStore.destroy();
+      playerStore.destroy();
+    };
+  });
+
+  function handleKeydown(event: KeyboardEvent) {
+    if (event.key === "Escape") {
+      if (playlistMenuStore.isOpen) {
+        playlistMenuStore.close();
+      } else if (playerStore.audioPanelOpen) {
+        playerStore.closeAudioPanel();
+      } else if (modalStore.isOpen) {
+        modalStore.close();
+      } else if (playerStore.fullscreenOpen) {
+        playerStore.closeFullscreen();
+      }
+      return;
+    }
+
+    const target = event.target as HTMLElement | null;
+    const isInput =
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.isContentEditable);
+
+    if (event.code === "Space" && !isInput) {
+      event.preventDefault();
+      playerStore.togglePlayPause();
+    }
+  }
 </script>
 
-<nav>
-	<a href="/" aria-current={page.url.pathname === '/' ? 'page' : undefined}>Библиотека</a>
-	<a href="/settings" aria-current={page.url.pathname.startsWith('/settings') ? 'page' : undefined}>Настройки</a>
-</nav>
+<svelte:window onkeydown={handleKeydown} />
 
 {@render children()}
-
-<style>
-	nav {
-		display: flex;
-		gap: 1rem;
-		padding: 0.5rem 1rem;
-	}
-
-	a {
-		text-decoration: none;
-	}
-
-	a[aria-current='page'] {
-		text-decoration: underline;
-	}
-</style>
