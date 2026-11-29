@@ -1,0 +1,218 @@
+<script lang="ts">
+  import Icon from "$lib/components/ui/Icon.svelte";
+  import MediaCard from "$lib/components/ui/MediaCard.svelte";
+  import { libraryStore } from "$lib/stores/library.svelte";
+  import { modalStore } from "$lib/stores/modal.svelte";
+  import { playerStore } from "$lib/stores/player.svelte";
+  import { formatDuration, pluralize } from "$lib/utils/format";
+
+  const hasSearch = $derived(libraryStore.searchQuery.trim().length > 0);
+
+  function playMix(mixId: string) {
+    const view = libraryStore.getReleaseView(mixId, "mix");
+    if (view) playerStore.playTracks(view.tracks, 0, { shuffle: false });
+  }
+
+  function playPlaylist(playlistId: string, shuffle: boolean) {
+    const view = libraryStore.getReleaseView(playlistId, "playlist");
+    if (view) playerStore.playTracks(view.tracks, 0, { shuffle });
+  }
+
+  function playAlbum(albumId: number) {
+    const tracks = libraryStore.getAlbumTracks(albumId);
+    if (tracks.length > 0) playerStore.playTracks(tracks, 0, { shuffle: false });
+  }
+</script>
+
+<div class="h-full overflow-y-auto px-6 py-5">
+  {#if hasSearch}
+    <div class="space-y-7">
+      <div class="flex items-center justify-between">
+        <h1 class="text-xl font-semibold" style="color: var(--md-sys-color-on-surface);">
+          Результаты поиска: «{libraryStore.searchQuery.trim()}»
+        </h1>
+      </div>
+
+      {#if libraryStore.filteredTracks.length === 0 && libraryStore.filteredAlbums.length === 0 && libraryStore.filteredArtists.length === 0}
+        <div
+          class="flex flex-col items-center justify-center rounded-3xl border py-16 text-center"
+          style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
+        >
+          <Icon name="search_off" size={44} class="mb-3 opacity-60" />
+          <p class="text-base font-medium">Ничего не найдено</p>
+          <p class="mt-1 text-sm" style="color: var(--md-sys-color-on-surface-variant);">
+            Попробуйте изменить запрос
+          </p>
+        </div>
+      {/if}
+
+      {#if libraryStore.filteredTracks.length > 0}
+        <section>
+          <h2 class="mb-3 text-base font-semibold" style="color: var(--md-sys-color-on-surface);">
+            Треки ({libraryStore.filteredTracks.length})
+          </h2>
+          <div class="space-y-1">
+            {#each libraryStore.filteredTracks.slice(0, 8) as track, idx (track.id)}
+              {@const active = playerStore.currentTrackId === track.id}
+              <!-- svelte-ignore a11y_click_events_have_key_events -->
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div
+                class="group flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2 transition-colors hover:bg-[var(--md-sys-color-surface-container-high)]"
+                style={active
+                  ? "background-color: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);"
+                  : ""}
+                onclick={() => playerStore.playTracks(libraryStore.filteredTracks, idx)}
+              >
+                <div class="h-10 w-10 shrink-0 overflow-hidden rounded-lg">
+                  {#if track.albumCoverUrl}
+                    <img src={track.albumCoverUrl} alt={track.albumTitle} class="h-full w-full object-cover" />
+                  {/if}
+                </div>
+                <div class="min-w-0 flex-1">
+                  <div class="truncate text-sm font-medium">{track.title}</div>
+                  <div class="truncate text-xs opacity-75">
+                    <button
+                      type="button"
+                      class="hover:underline"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        modalStore.openArtist(track.artistId);
+                      }}
+                    >
+                      {track.artistName}
+                    </button>
+                    ·
+                    <button
+                      type="button"
+                      class="hover:underline"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        modalStore.openRelease(String(track.albumId), "album");
+                      }}
+                    >
+                      {track.albumTitle}
+                    </button>
+                  </div>
+                </div>
+                <span class="tabular-nums text-xs opacity-75">{formatDuration(track.durationMs)}</span>
+              </div>
+            {/each}
+          </div>
+        </section>
+      {/if}
+
+      {#if libraryStore.filteredAlbums.length > 0}
+        <section>
+          <h2 class="mb-3 text-base font-semibold" style="color: var(--md-sys-color-on-surface);">
+            Альбомы ({libraryStore.filteredAlbums.length})
+          </h2>
+          <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7">
+            {#each libraryStore.filteredAlbums as album (album.id)}
+              <MediaCard
+                title={album.title}
+                subtitle={album.artistName}
+                coverUrl={album.coverUrl}
+                onOpen={() => modalStore.openRelease(String(album.id), "album")}
+                onPlay={() => playAlbum(album.id)}
+                onSubtitleClick={() => modalStore.openArtist(album.artistId)}
+              />
+            {/each}
+          </div>
+        </section>
+      {/if}
+
+      {#if libraryStore.filteredArtists.length > 0}
+        <section>
+          <h2 class="mb-3 text-base font-semibold" style="color: var(--md-sys-color-on-surface);">
+            Исполнители ({libraryStore.filteredArtists.length})
+          </h2>
+          <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7">
+            {#each libraryStore.filteredArtists as artist (artist.id)}
+              <MediaCard
+                title={artist.name}
+                subtitle={pluralize(artist.trackCount, ["трек", "трека", "треков"])}
+                coverUrl={artist.avatarUrl}
+                circular
+                placeholderIcon="person"
+                onOpen={() => modalStore.openArtist(artist.id)}
+                onPlay={() => playerStore.playTracks(libraryStore.getArtistTracks(artist.id), 0)}
+              />
+            {/each}
+          </div>
+        </section>
+      {/if}
+    </div>
+  {:else}
+    <div class="space-y-8 pb-4">
+      <!-- Section 1: Миксы (5 крупных карточек) -->
+      <section>
+        <div class="mb-3 flex items-center gap-2">
+          <Icon name="music_note" size={22} class="text-[var(--md-sys-color-primary)]" />
+          <h2 class="text-lg font-semibold tracking-tight" style="color: var(--md-sys-color-on-surface);">
+            Миксы
+          </h2>
+        </div>
+        <div class="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-5">
+          {#each libraryStore.mixes as mix (mix.id)}
+            <MediaCard
+              title={mix.title}
+              subtitle={mix.subtitle}
+              coverUrl={mix.coverUrl}
+              onOpen={() => modalStore.openRelease(mix.id, "mix")}
+              onPlay={() => playMix(mix.id)}
+            />
+          {/each}
+        </div>
+      </section>
+
+      <!-- Section 2: Плейлисты (до 7, скрывается если пусто) -->
+      {#if libraryStore.visiblePlaylists.length > 0}
+        <section>
+          <div class="mb-3 flex items-center gap-2">
+            <Icon name="queue_music" size={22} class="text-[var(--md-sys-color-primary)]" />
+            <h2 class="text-lg font-semibold tracking-tight" style="color: var(--md-sys-color-on-surface);">
+              Плейлисты
+            </h2>
+          </div>
+          <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7">
+            {#each libraryStore.visiblePlaylists as playlist (playlist.id)}
+              <MediaCard
+                title={playlist.name}
+                subtitle={pluralize(playlist.trackIds.length, ["трек", "трека", "треков"])}
+                coverUrl={playlist.coverUrl}
+                showShuffle
+                onOpen={() => modalStore.openRelease(playlist.id, "playlist")}
+                onPlay={() => playPlaylist(playlist.id, false)}
+                onShuffle={() => playPlaylist(playlist.id, true)}
+              />
+            {/each}
+          </div>
+        </section>
+      {/if}
+
+      <!-- Section 3: Недавно добавлено (7 последних альбомов, скрывается если пусто) -->
+      {#if libraryStore.recentAlbums.length > 0}
+        <section>
+          <div class="mb-3 flex items-center gap-2">
+            <Icon name="play_arrow" filled size={22} class="text-[var(--md-sys-color-primary)]" />
+            <h2 class="text-lg font-semibold tracking-tight" style="color: var(--md-sys-color-on-surface);">
+              Недавно добавлено
+            </h2>
+          </div>
+          <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7">
+            {#each libraryStore.recentAlbums as album (album.id)}
+              <MediaCard
+                title={album.title}
+                subtitle={album.artistName}
+                coverUrl={album.coverUrl}
+                onOpen={() => modalStore.openRelease(String(album.id), "album")}
+                onPlay={() => playAlbum(album.id)}
+                onSubtitleClick={() => modalStore.openArtist(album.artistId)}
+              />
+            {/each}
+          </div>
+        </section>
+      {/if}
+    </div>
+  {/if}
+</div>

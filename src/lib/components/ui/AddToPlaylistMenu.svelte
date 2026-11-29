@@ -1,0 +1,130 @@
+<script lang="ts">
+  import Icon from "$lib/components/ui/Icon.svelte";
+  import { libraryStore } from "$lib/stores/library.svelte";
+  import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
+
+  let newName = $state("");
+  let feedback = $state<string | null>(null);
+
+  let posStyle = $derived.by(() => {
+    if (typeof window === "undefined") {
+      return `left: ${playlistMenuStore.anchorX}px; top: ${playlistMenuStore.anchorY}px;`;
+    }
+    const width = 264;
+    const height = 280;
+    const left = Math.max(12, Math.min(playlistMenuStore.anchorX - width + 36, window.innerWidth - width - 12));
+    const top =
+      playlistMenuStore.anchorY + height > window.innerHeight - 12
+        ? Math.max(12, playlistMenuStore.anchorY - height - 44)
+        : playlistMenuStore.anchorY;
+    return `left: ${left}px; top: ${top}px;`;
+  });
+
+  function handleAdd(playlistId: string) {
+    if (playlistMenuStore.trackId === null) return;
+    const added = libraryStore.addTrackToPlaylist(playlistId, playlistMenuStore.trackId);
+    feedback = added ? "Трек добавлен" : "Уже в плейлисте";
+    setTimeout(() => {
+      feedback = null;
+      playlistMenuStore.close();
+    }, 550);
+  }
+
+  function handleCreate(event: Event) {
+    event.preventDefault();
+    if (playlistMenuStore.trackId === null) return;
+    const created = libraryStore.createPlaylist(newName, playlistMenuStore.trackId);
+    if (created) {
+      newName = "";
+      playlistMenuStore.close();
+    }
+  }
+</script>
+
+{#if playlistMenuStore.isOpen && playlistMenuStore.trackId !== null}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="fixed inset-0 z-50"
+    onclick={() => playlistMenuStore.close()}
+  >
+    <div
+      class="fixed w-[264px] rounded-2xl border p-3 shadow-xl"
+      style="{posStyle} background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
+      onclick={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-label="Добавить в плейлист"
+      tabindex="-1"
+    >
+      <div class="mb-2 flex items-center justify-between px-1">
+        <span class="text-sm font-medium" style="color: var(--md-sys-color-on-surface);">
+          Добавить в плейлист
+        </span>
+        <button
+          type="button"
+          class="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+          style="color: var(--md-sys-color-on-surface-variant);"
+          onclick={() => playlistMenuStore.close()}
+          aria-label="Закрыть"
+        >
+          <Icon name="close" size={18} />
+        </button>
+      </div>
+
+      {#if feedback}
+        <div
+          class="mb-2 rounded-xl px-3 py-1.5 text-xs font-medium"
+          style="background-color: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);"
+        >
+          {feedback}
+        </div>
+      {/if}
+
+      <div class="max-h-40 space-y-1 overflow-y-auto pr-1">
+        {#each libraryStore.playlists as playlist (playlist.id)}
+          {@const alreadyIn = playlist.trackIds.includes(playlistMenuStore.trackId)}
+          <button
+            type="button"
+            class="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-sm transition-colors hover:bg-white/8"
+            style="color: var(--md-sys-color-on-surface);"
+            onclick={() => handleAdd(playlist.id)}
+          >
+            <span class="truncate">{playlist.name}</span>
+            {#if alreadyIn}
+              <Icon name="check" size={18} class="shrink-0" />
+            {:else}
+              <Icon name="add" size={18} class="shrink-0 opacity-70" />
+            {/if}
+          </button>
+        {:else}
+          <p class="px-2 py-2 text-xs" style="color: var(--md-sys-color-on-surface-variant);">
+            Плейлистов пока нет
+          </p>
+        {/each}
+      </div>
+
+      <form
+        class="mt-2.5 flex items-center gap-1.5 border-t pt-2.5"
+        style="border-color: var(--md-sys-color-outline-variant);"
+        onsubmit={handleCreate}
+      >
+        <input
+          type="text"
+          bind:value={newName}
+          placeholder="Новый плейлист..."
+          class="min-w-0 flex-1 rounded-xl border px-2.5 py-1.5 text-xs outline-none"
+          style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
+        />
+        <button
+          type="submit"
+          class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-opacity disabled:opacity-40"
+          style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
+          disabled={!newName.trim()}
+          aria-label="Создать плейлист"
+        >
+          <Icon name="add" size={18} />
+        </button>
+      </form>
+    </div>
+  </div>
+{/if}

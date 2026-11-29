@@ -1,0 +1,121 @@
+<script lang="ts">
+  import Icon from "$lib/components/ui/Icon.svelte";
+  import MediaCard from "$lib/components/ui/MediaCard.svelte";
+  import ViewModeMenu from "$lib/components/ui/ViewModeMenu.svelte";
+  import { libraryStore } from "$lib/stores/library.svelte";
+  import { modalStore } from "$lib/stores/modal.svelte";
+  import { playerStore } from "$lib/stores/player.svelte";
+  import { formatDuration, pluralize } from "$lib/utils/format";
+
+  const albums = $derived(libraryStore.filteredAlbums);
+
+  function playAlbum(albumId: number) {
+    const tracks = libraryStore.getAlbumTracks(albumId);
+    if (tracks.length > 0) playerStore.playTracks(tracks, 0, { shuffle: false });
+  }
+</script>
+
+<div class="flex h-full flex-col overflow-hidden">
+  <!-- Header -->
+  <div
+    class="flex shrink-0 items-center justify-between border-b px-6 py-3.5"
+    style="border-color: var(--md-sys-color-outline-variant);"
+  >
+    <div class="flex items-baseline gap-2.5">
+      <h1 class="text-xl font-semibold tracking-tight" style="color: var(--md-sys-color-on-surface);">
+        Альбомы
+      </h1>
+      <span class="tabular-nums text-xs" style="color: var(--md-sys-color-on-surface-variant);">
+        {albums.length}
+      </span>
+    </div>
+
+    <ViewModeMenu
+      value={libraryStore.albumsViewMode}
+      onChange={(mode) => (libraryStore.albumsViewMode = mode)}
+    />
+  </div>
+
+  {#if albums.length === 0}
+    <div class="flex flex-1 flex-col items-center justify-center p-8 text-center">
+      <Icon name="album" size={44} class="mb-3 opacity-50" />
+      <p class="text-base font-medium">Альбомы не найдены</p>
+    </div>
+  {:else if libraryStore.albumsViewMode === "grid"}
+    <div class="flex-1 overflow-y-auto px-6 py-5">
+      <div class="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
+        {#each albums as album (album.id)}
+          <MediaCard
+            title={album.title}
+            subtitle={album.artistName}
+            coverUrl={album.coverUrl}
+            onOpen={() => modalStore.openRelease(String(album.id), "album")}
+            onPlay={() => playAlbum(album.id)}
+            onSubtitleClick={() => modalStore.openArtist(album.artistId, "tracks")}
+          />
+        {/each}
+      </div>
+    </div>
+  {:else}
+    <div class="flex-1 overflow-y-auto px-6 py-3">
+      <div class="space-y-1">
+        {#each albums as album (album.id)}
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="group flex cursor-pointer items-center gap-3.5 rounded-xl px-3 py-2 transition-colors hover:bg-[var(--md-sys-color-surface-container-high)]"
+            onclick={() => modalStore.openRelease(String(album.id), "album")}
+          >
+            <div class="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border" style="border-color: var(--md-sys-color-outline-variant);">
+              {#if album.coverUrl}
+                <img src={album.coverUrl} alt={album.title} class="h-full w-full object-cover" loading="lazy" />
+              {:else}
+                <div class="flex h-full w-full items-center justify-center">
+                  <Icon name="album" size={22} />
+                </div>
+              {/if}
+            </div>
+
+            <div class="min-w-0 flex-1">
+              <div class="truncate text-sm font-medium">{album.title}</div>
+              <button
+                type="button"
+                class="truncate text-xs hover:underline"
+                style="color: var(--md-sys-color-on-surface-variant);"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  modalStore.openArtist(album.artistId, "tracks");
+                }}
+              >
+                {album.artistName}
+              </button>
+            </div>
+
+            <span class="tabular-nums text-xs" style="color: var(--md-sys-color-on-surface-variant);">
+              {album.year ?? "—"}
+            </span>
+            <span class="w-24 text-right text-xs" style="color: var(--md-sys-color-on-surface-variant);">
+              {pluralize(album.trackCount, ["трек", "трека", "треков"])}
+            </span>
+            <span class="tabular-nums w-14 text-right text-xs" style="color: var(--md-sys-color-on-surface-variant);">
+              {formatDuration(album.totalDurationMs)}
+            </span>
+
+            <button
+              type="button"
+              class="flex h-9 w-9 items-center justify-center rounded-full opacity-0 transition-opacity group-hover:opacity-100"
+              style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
+              onclick={(e) => {
+                e.stopPropagation();
+                playAlbum(album.id);
+              }}
+              aria-label="Воспроизвести {album.title}"
+            >
+              <Icon name="play_arrow" filled size={20} />
+            </button>
+          </div>
+        {/each}
+      </div>
+    </div>
+  {/if}
+</div>
