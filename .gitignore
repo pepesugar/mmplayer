@@ -14,3 +14,4 @@ vite.config.ts.timestamp-*
 .swarm-worktrees/
 .opencode/
 swarm/
+opencode-swarm.json
