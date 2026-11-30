@@ -123,6 +123,24 @@ pub fn set_folder_last_scan(conn: &Connection, id: i64) -> Result<(), rusqlite::
     Ok(())
 }
 
+/// Пометить недоступными треки, чьи файлы исчезли с диска (запуск при старте
+/// приложения, до первого скана папок). Возвращает количество помеченных.
+pub fn mark_missing_tracks(conn: &Connection) -> Result<usize, rusqlite::Error> {
+    let mut stmt = conn.prepare("SELECT id, path FROM tracks WHERE available = 1")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut marked = 0;
+    for row in rows {
+        let (id, path) = row?;
+        if !std::path::Path::new(&path).exists() {
+            conn.execute("UPDATE tracks SET available = 0 WHERE id = ?1", [id])?;
+            marked += 1;
+        }
+    }
+    Ok(marked)
+}
+
 // ---------------------------------------------------------------------------
 // Справочники: исполнители / альбомы / жанры
 // ---------------------------------------------------------------------------
@@ -209,6 +227,8 @@ pub struct TrackRecord {
     pub path: String,
     pub title: String,
     pub artist: Option<String>,
+    /// Исполнитель альбома из тегов (TPE2 / ALBUMARTIST).
+    pub album_artist: Option<String>,
     pub album: Option<String>,
     pub year: Option<i64>,
     pub disc_number: Option<i64>,
@@ -328,6 +348,10 @@ pub struct TrackItem {
     pub title: String,
     pub artist_name: String,
     pub album_title: String,
+    /// id альбома в БД (группировка альбомов, отличная от исполнителя трека).
+    pub album_id: Option<i64>,
+    /// Исполнитель альбома (из albums.artist_id), может отличаться от artist_name.
+    pub album_artist_name: Option<String>,
     pub format: String,
     pub duration_ms: i64,
     pub file_size: i64,
@@ -339,8 +363,7 @@ pub struct TrackItem {
 
 const TRACK_COLUMNS: &str = "t.id, t.path, t.title, t.artist_name, t.album_title, \
      t.format, t.duration_ms, t.file_size, t.track_number, t.year, t.available, \
-     a.cover_path";
-
+     a.cover_path, t.album_id, aa.name";
 
 fn track_from_row(row: &rusqlite::Row<'_>) -> Result<TrackItem, rusqlite::Error> {
     Ok(TrackItem {
@@ -356,7 +379,8 @@ fn track_from_row(row: &rusqlite::Row<'_>) -> Result<TrackItem, rusqlite::Error>
         year: row.get(9)?,
         available: row.get::<_, i64>(10)? != 0,
         cover_path: row.get(11)?,
-
+        album_id: row.get(12)?,
+        album_artist_name: row.get(13)?,
     })
 }
 
@@ -365,7 +389,7 @@ pub fn list_tracks(conn: &Connection, limit: i64) -> Result<Vec<TrackItem>, rusq
     let sql = format!(
         "SELECT {TRACK_COLUMNS} FROM tracks t
          LEFT JOIN albums a ON a.id = t.album_id
-
+         LEFT JOIN artists aa ON aa.id = a.artist_id
          ORDER BY t.artist_name COLLATE NOCASE, t.album_title COLLATE NOCASE,
                   t.disc_number, t.track_number, t.title COLLATE NOCASE
          LIMIT ?1"
@@ -418,7 +442,7 @@ pub fn search_tracks(conn: &Connection, query: &str, limit: i64) -> Result<Vec<T
         "SELECT {TRACK_COLUMNS} FROM tracks_fts f
          JOIN tracks t ON t.id = f.rowid
          LEFT JOIN albums a ON a.id = t.album_id
-
+         LEFT JOIN artists aa ON aa.id = a.artist_id
          WHERE tracks_fts MATCH ?1
          ORDER BY rank
          LIMIT ?2"
@@ -639,6 +663,43 @@ mod tests {
     }
 
     #[test]
+    fn mark_missing_tracks_flags_only_gone_files() {
+        let conn = mem_conn();
+        let tmp = std::env::temp_dir().join("mmplayer-missing-test-1.mp3");
+        std::fs::write(&tmp, b"fake").unwrap();
+        let live_path = tmp.to_str().unwrap().to_string();
+        for path in [live_path.clone(), "Z:/точно/нет/такого/файла.mp3".to_string()] {
+            conn.execute(
+                "INSERT INTO tracks (path, title, artist_id, album_id, format, duration_ms,
+                                     added_at, artist_name, album_title)
+                 VALUES (?1, 'Трек', NULL, NULL, 'mp3', 1,
+                         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'Артист', 'Альбом')",
+                [path],
+            )
+            .unwrap();
+        }
+        let marked = mark_missing_tracks(&conn).unwrap();
+        assert_eq!(marked, 1, "должен быть помечен только исчезнувший файл");
+        let dead: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM tracks WHERE available = 0 AND path = 'Z:/точно/нет/такого/файла.mp3'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(dead, 1);
+        let live: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM tracks WHERE available = 1 AND path = ?1",
+                [live_path],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(live, 1);
+        std::fs::remove_file(&tmp).ok();
+    }
+
+    #[test]
     fn fts_update_names_and_ids_stay_consistent() {
         let conn = mem_conn();
         let rt: i64 = conn
@@ -742,6 +803,7 @@ mod tests {
             path: path.to_string(),
             title: "Трек".into(),
             artist: Some("Артист".into()),
+            album_artist: None,
             album: Some("Альбом".into()),
             year: Some(2024),
             disc_number: Some(1),

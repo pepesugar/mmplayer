@@ -31,6 +31,10 @@ export interface TrackItem {
   title: string;
   artistName: string;
   albumTitle: string;
+  /** Album row id in the DB — stable album identity independent of track artists. */
+  albumId: number | null;
+  /** Album artist name (albums.artist_id); may differ from artistName (feat./compilations). */
+  albumArtistName: string | null;
   format: string;
   durationMs: number;
   fileSize: number;

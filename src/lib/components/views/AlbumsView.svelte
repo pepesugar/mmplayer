@@ -7,6 +7,7 @@
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
   import { formatDuration, pluralize } from "$lib/utils/format";
+  import { coverFallback } from "$lib/utils/coverFallback";
 
   const albums = $derived(libraryStore.filteredAlbums);
 
@@ -86,7 +87,7 @@
               style="border-color: var(--md-sys-color-outline-variant); visibility: {heroStore.isCoverHidden(rowHeroKey) ? 'hidden' : 'visible'};"
             >
               {#if album.coverUrl}
-                <img src={album.coverUrl} alt={album.title} class="h-full w-full object-cover" loading="lazy" />
+                <img src={album.coverUrl} alt={album.title} class="h-full w-full object-cover" loading="lazy" use:coverFallback={album.title} />
               {:else}
                 <div class="flex h-full w-full items-center justify-center">
                   <Icon name="album" size={22} />

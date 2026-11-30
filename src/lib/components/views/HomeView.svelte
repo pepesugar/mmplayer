@@ -5,6 +5,7 @@
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
   import { formatDuration, pluralize } from "$lib/utils/format";
+  import { coverFallback } from "$lib/utils/coverFallback";
 
   const hasSearch = $derived(libraryStore.searchQuery.trim().length > 0);
 
@@ -65,7 +66,7 @@
               >
                 <div class="h-10 w-10 shrink-0 overflow-hidden rounded-lg">
                   {#if track.albumCoverUrl}
-                    <img src={track.albumCoverUrl} alt={track.albumTitle} class="h-full w-full object-cover" />
+                    <img src={track.albumCoverUrl} alt={track.albumTitle} class="h-full w-full object-cover" use:coverFallback={track.albumTitle} />
                   {/if}
                 </div>
                 <div class="min-w-0 flex-1">

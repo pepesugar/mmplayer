@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "$lib/components/ui/Icon.svelte";
+  import { coverFallback } from "$lib/utils/coverFallback";
   import { heroStore, type ActiveHeroFlight } from "$lib/stores/hero.svelte";
   import {
     computeHeroDelta,
@@ -120,6 +121,7 @@
           src={flight.meta.coverUrl}
           alt={flight.meta.alt ?? ""}
           class="h-full w-full object-cover"
+          use:coverFallback={flight.meta.alt ?? "Обложка"}
         />
       {:else}
         <div

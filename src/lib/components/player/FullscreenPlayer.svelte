@@ -7,6 +7,7 @@
   import { playerStore } from "$lib/stores/player.svelte";
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
   import { findActiveLyricIndex, formatDuration } from "$lib/utils/format";
+  import { coverFallback } from "$lib/utils/coverFallback";
   import { m3EmphasizedEase } from "$lib/utils/motion";
 
   const HERO_KEY = "player:fullscreen";
@@ -131,6 +132,7 @@
                 src={track.albumCoverUrl}
                 alt={track.albumTitle}
                 class="h-full w-full object-cover"
+                use:coverFallback={track.albumTitle}
               />
             {:else}
               <div class="flex h-full w-full items-center justify-center opacity-50">

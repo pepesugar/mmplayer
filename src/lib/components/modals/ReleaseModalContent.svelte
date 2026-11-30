@@ -7,6 +7,7 @@
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
   import type { ReleaseKind } from "$lib/types";
   import { formatDuration, pluralize } from "$lib/utils/format";
+  import { coverFallback } from "$lib/utils/coverFallback";
 
   interface Props {
     releaseId: string;
@@ -40,7 +41,7 @@
         style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant); visibility: {coverHidden ? 'hidden' : 'visible'};"
       >
         {#if release.coverUrl}
-          <img src={release.coverUrl} alt={release.title} class="h-full w-full object-cover" />
+          <img src={release.coverUrl} alt={release.title} class="h-full w-full object-cover" use:coverFallback={release.title} />
         {:else}
           <div class="flex h-full w-full items-center justify-center opacity-60">
             <Icon name="album" size={64} />

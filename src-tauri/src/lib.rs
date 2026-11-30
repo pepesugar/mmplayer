@@ -29,6 +29,16 @@ pub fn run() {
                 .expect("не удалось создать каталог данных приложения");
             let db_path = data_dir.join("mmplayer.db");
             let conn = db::open_at(&db_path).expect("не удалось открыть/инициализировать БД");
+            // Sweep недоступных треков при старте: файлы, исчезнувшие между
+            // сессиями, помечаются available = 0 ещё до первого скана папок —
+            // иначе мёртвые строки блокировали бы карточки альбомов до скана.
+            let marked = db::mark_missing_tracks(&conn).unwrap_or_else(|e| {
+                eprintln!("mark_missing_tracks: {e}");
+                0
+            });
+            if marked > 0 {
+                eprintln!("mark_missing_tracks: помечено недоступных треков: {marked}");
+            }
             app.manage(AppState::new(conn));
 
             // Плеер — ОТДЕЛЬНЫЙ managed state (не внутри AppState: не смешивать

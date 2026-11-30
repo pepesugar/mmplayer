@@ -6,6 +6,7 @@
   import { playerStore } from "$lib/stores/player.svelte";
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
   import { formatDuration } from "$lib/utils/format";
+  import { coverFallback } from "$lib/utils/coverFallback";
 
   const HERO_KEY = "player:fullscreen";
   let coverBtnEl = $state<HTMLButtonElement | null>(null);
@@ -65,7 +66,7 @@
       aria-label="Открыть полноэкранный плеер"
     >
       {#if track?.albumCoverUrl}
-        <img src={track.albumCoverUrl} alt={track.albumTitle} class="h-full w-full object-cover" />
+        <img src={track.albumCoverUrl} alt={track.albumTitle} class="h-full w-full object-cover" use:coverFallback={track.albumTitle} />
       {:else}
         <Icon name="person" size={24} />
       {/if}
