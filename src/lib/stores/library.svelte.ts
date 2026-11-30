@@ -1,3 +1,4 @@
+import { convertFileSrc } from "@tauri-apps/api/core";
 import {
   addFolder as ipcAddFolder,
   isTauriRuntime,
@@ -42,6 +43,16 @@ function formatScanSummary(res: ScanResult): string {
   if (res.failed > 0) parts.push(`${res.failed} ош.`);
   if (parts.length === 0) return `Без изменений (${res.total})`;
   return `${parts.join(", ")} · всего ${res.total}`;
+}
+
+/**
+ * Default cover resolver: converts backend cover cache paths (guaranteed to live
+ * inside app_data_dir()/covers) into asset:// URLs via the Tauri asset protocol.
+ * Null in browser/test mode — the mapper then keeps its procedural SVG covers.
+ */
+function defaultCoverUrlResolver(): ((path: string) => string | null) | null {
+  if (!isTauriRuntime()) return null;
+  return (path: string) => convertFileSrc(path);
 }
 
 export class LibraryStore {
@@ -139,7 +150,8 @@ export class LibraryStore {
       const built = buildLibraryFromTrackItems(
         rawTracks,
         favTrackIds,
-        favAlbumIds
+        favAlbumIds,
+        defaultCoverUrlResolver()
       );
       this.tracks = built.tracks;
       this.albums = built.albums;

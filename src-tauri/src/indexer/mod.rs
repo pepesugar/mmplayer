@@ -23,6 +23,8 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
 
+mod covers;
+
 /// Расширения аудиофайлов, поддерживаемые декодером (symphonia).
 pub const SUPPORTED_EXTENSIONS: [&str; 4] = ["flac", "mp3", "opus", "ogg"];
 
@@ -179,7 +181,30 @@ fn under_root(root: &str, path: &str) -> bool {
         && matches!(p.get(root.len()..root.len() + 1), Some(s) if s == "/" || s == "\\")
 }
 
-/// Состояние уже проиндексированных файлов (path -> (mtime_ms, file_size, available)).
+fn maybe_update_album_cover(
+    conn: &Connection,
+    covers_dir: Option<&Path>,
+    album_id: Option<i64>,
+    audio_path: &Path,
+    mtime_ms: i64,
+) -> Result<(), String> {
+    let Some(album_id) = album_id else { return Ok(()); };
+    let Some(covers_dir) = covers_dir else { return Ok(()); };
+    let new_hash = covers::source_hash(audio_path, mtime_ms);
+    let state = db::get_album_cover_state(conn, album_id).map_err(|e| e.to_string())?;
+    if let Some((Some(cover_path), Some(old_hash))) = state {
+        if old_hash == new_hash && std::path::Path::new(&cover_path).exists() {
+            return Ok(());
+        }
+    }
+    match covers::extract_cover(audio_path, covers_dir).map_err(|e| e.to_string())? {
+        Some(cover_path) => db::set_album_cover(conn, album_id, Some(&cover_path), Some(&new_hash))
+            .map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+}
+
+/// Существующие записи: path -> (mtime_ms, file_size, available).
 /// Используется индексатором, чтобы не перепарсивать неизменённые доступные файлы
 /// и при этом восстанавливать файлы, вернувшиеся после пометки unavailable.
 fn existing_file_state(conn: &Connection) -> Result<HashMap<String, (i64, i64, bool)>, String> {
@@ -207,6 +232,7 @@ pub fn scan_folder(
     conn: &mut Connection,
     root: &Path,
     recursive: bool,
+    covers_dir: Option<&Path>,
     on_progress: &dyn Fn(usize, usize),
 ) -> Result<ScanResult, String> {
     let root_norm = normalized_root(root);
@@ -287,9 +313,28 @@ pub fn scan_folder(
         } else {
             updated += 1;
         }
+        maybe_update_album_cover(&tx, covers_dir, album_id, Path::new(&rec.path), rec.mtime_ms)?;
+
     }
 
-    // Файлы, исчезнувшие с диска: помечаем available = 0.
+    // Backfill covers for unchanged files whose album has no cover yet.
+    let mut stmt = tx
+        .prepare("SELECT album_id FROM tracks WHERE path = ?1")
+        .map_err(|e| e.to_string())?;
+    for path in &unchanged_paths {
+        let mtime = existing.get(path).map(|(m, _, _)| *m).unwrap_or(0);
+        let album_id: Option<i64> = stmt
+            .query_row([path], |r| r.get::<_, Option<i64>>(0))
+            .or_else(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                other => Err(other),
+            })
+            .map_err(|e| e.to_string())?;
+        maybe_update_album_cover(&tx, covers_dir, album_id, Path::new(path), mtime)?;
+    }
+    stmt.finalize().map_err(|e| e.to_string())?;
+
+
     let mut missing = 0usize;
     {
         let mut missing_paths: Vec<String> = Vec::new();
@@ -328,10 +373,6 @@ pub fn scan_folder(
         total,
     })
 }
-
-// ---------------------------------------------------------------------------
-// Тесты
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -468,7 +509,7 @@ mod tests {
         };
         db::upsert_track(&conn, &rec, None, None).unwrap();
 
-        let result = scan_folder(&mut conn, &dir, true, &|_, _| {}).unwrap();
+        let result = scan_folder(&mut conn, &dir, true, None, &|_, _| {}).unwrap();
         assert_eq!(result.total, 0);
         assert_eq!(result.missing, 1);
 
@@ -488,7 +529,7 @@ mod tests {
         db::init(&conn).unwrap();
 
         // Первое сканирование добавляет трек.
-        let first = scan_folder(&mut conn, &dir, true, &|_, _| {}).unwrap();
+        let first = scan_folder(&mut conn, &dir, true, None, &|_, _| {}).unwrap();
         assert_eq!(first.added, 1, "трек должен быть добавлен");
 
         let stored_size = db::list_tracks(&conn, 10).unwrap()[0].file_size;
@@ -502,7 +543,7 @@ mod tests {
 
         // Удаляем файл и помечаем unavailable.
         fs::remove_file(&path).unwrap();
-        let second = scan_folder(&mut conn, &dir, true, &|_, _| {}).unwrap();
+        let second = scan_folder(&mut conn, &dir, true, None, &|_, _| {}).unwrap();
         assert_eq!(second.missing, 1, "файл должен быть помечен missing");
         let missing = db::list_tracks(&conn, 10).unwrap();
         assert!(
@@ -521,7 +562,7 @@ mod tests {
 
         // Повторное сканирование должно распарсить файл и восстановить available = 1,
         // несмотря на совпадение mtime и размера.
-        let third = scan_folder(&mut conn, &dir, true, &|_, _| {}).unwrap();
+        let third = scan_folder(&mut conn, &dir, true, None, &|_, _| {}).unwrap();
         assert_eq!(
             third.updated, 1,
             "восстановленный файл должен быть обновлён"
@@ -570,7 +611,7 @@ mod tests {
 
         let progress = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let progress_clone = progress.clone();
-        let result = scan_folder(&mut conn, &dir, true, &move |p, t| {
+        let result = scan_folder(&mut conn, &dir, true, None, &move |p, t| {
             progress_clone.lock().unwrap().push((p, t));
         })
         .unwrap();
@@ -594,5 +635,139 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+
+    }
+    fn write_tagged_mp3(path: &Path, lyrics_text: Option<&str>, with_cover: bool) {
+        use lofty::config::WriteOptions;
+        use lofty::picture::{MimeType, Picture, PictureType};
+        use lofty::tag::{ItemKey, Tag, TagExt, TagType};
+        write_minimal_mp3(path);
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.set_title("Track".to_string());
+        tag.set_album("Album".to_string());
+        if let Some(text) = lyrics_text {
+            tag.insert_text(ItemKey::UnsyncLyrics, text.to_string());
+        }
+        if with_cover {
+            let picture = Picture::unchecked(vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0xFF, 0xD9])
+                .mime_type(MimeType::Jpeg)
+                .pic_type(PictureType::CoverFront)
+                .build();
+            tag.push_picture(picture);
+        }
+        tag.save_to_path(path, WriteOptions::new()).unwrap();
+    }
+
+    #[test]
+    fn scan_folder_extracts_folder_cover() {
+        let dir = temp_dir("cover");
+        let path = dir.join("track.mp3");
+        write_tagged_mp3(&path, None, false);
+        fs::write(dir.join("cover.jpg"), b"jpg-cover-data").unwrap();
+
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::init(&conn).unwrap();
+
+        let covers_dir = dir.join("covers");
+        let result = scan_folder(&mut conn, &dir, true, Some(&covers_dir), &|_, _| {}).unwrap();
+        assert_eq!(result.added, 1, "track must be added");
+
+        let cover_path: Option<String> = conn
+            .query_row("SELECT cover_path FROM albums LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        assert!(cover_path.is_some(), "album must have a cover path");
+        let cover_path = cover_path.unwrap();
+        assert!(std::path::Path::new(&cover_path).exists());
+        assert!(std::path::Path::new(&cover_path).starts_with(&covers_dir));
+        assert!(dir.join("cover.jpg").exists(), "original folder cover must remain");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_folder_extracts_embedded_cover() {
+        let dir = temp_dir("apic");
+        let path = dir.join("track.mp3");
+        write_tagged_mp3(&path, None, true);
+
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::init(&conn).unwrap();
+
+        let covers_dir = dir.join("covers");
+        let result = scan_folder(&mut conn, &dir, true, Some(&covers_dir), &|_, _| {}).unwrap();
+        assert_eq!(result.added, 1);
+
+        let cover_path: Option<String> = conn
+            .query_row("SELECT cover_path FROM albums LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        let cover_path = cover_path.expect("embedded cover must be extracted");
+        assert!(std::path::Path::new(&cover_path).exists());
+        assert!(std::path::Path::new(&cover_path).starts_with(&covers_dir));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_folder_backfills_cover_for_unchanged_files() {
+        let dir = temp_dir("backfill");
+        let path = dir.join("track.mp3");
+        write_tagged_mp3(&path, None, true);
+
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::init(&conn).unwrap();
+
+        let first = scan_folder(&mut conn, &dir, true, None, &|_, _| {}).unwrap();
+        assert_eq!(first.added, 1);
+
+        let cover_before: Option<String> = conn
+            .query_row("SELECT cover_path FROM albums LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        assert!(cover_before.is_none());
+
+        let covers_dir = dir.join("covers");
+        let second = scan_folder(&mut conn, &dir, true, Some(&covers_dir), &|_, _| {}).unwrap();
+        assert_eq!(second.unchanged, 1);
+
+        let cover_path: Option<String> = conn
+            .query_row("SELECT cover_path FROM albums LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        let cover_path = cover_path.expect("cover should be backfilled");
+        assert!(std::path::Path::new(&cover_path).exists());
+        assert!(std::path::Path::new(&cover_path).starts_with(&covers_dir));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_folder_does_not_overwrite_existing_cover_cache() {
+        let dir = temp_dir("no-overwrite");
+        let path = dir.join("track.mp3");
+        write_tagged_mp3(&path, None, true);
+
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::init(&conn).unwrap();
+
+        let covers_dir = dir.join("covers");
+        let first = scan_folder(&mut conn, &dir, true, Some(&covers_dir), &|_, _| {}).unwrap();
+        assert_eq!(first.added, 1);
+
+        let cover_path: Option<String> = conn
+            .query_row("SELECT cover_path FROM albums LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        let cover_path = cover_path.unwrap();
+        let meta1 = std::fs::metadata(&cover_path).unwrap();
+        let modified1 = meta1.modified().unwrap();
+
+        let second = scan_folder(&mut conn, &dir, true, Some(&covers_dir), &|_, _| {}).unwrap();
+        assert_eq!(second.unchanged, 1);
+
+        let meta2 = std::fs::metadata(&cover_path).unwrap();
+        let modified2 = meta2.modified().unwrap();
+        assert_eq!(modified1, modified2, "cache must not be overwritten");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
+
+
+
+
+
+
+

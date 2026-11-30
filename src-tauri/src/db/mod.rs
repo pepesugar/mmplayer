@@ -334,10 +334,13 @@ pub struct TrackItem {
     pub track_number: Option<i64>,
     pub year: Option<i64>,
     pub available: bool,
+    pub cover_path: Option<String>,
 }
 
 const TRACK_COLUMNS: &str = "t.id, t.path, t.title, t.artist_name, t.album_title, \
-     t.format, t.duration_ms, t.file_size, t.track_number, t.year, t.available";
+     t.format, t.duration_ms, t.file_size, t.track_number, t.year, t.available, \
+     a.cover_path";
+
 
 fn track_from_row(row: &rusqlite::Row<'_>) -> Result<TrackItem, rusqlite::Error> {
     Ok(TrackItem {
@@ -352,6 +355,8 @@ fn track_from_row(row: &rusqlite::Row<'_>) -> Result<TrackItem, rusqlite::Error>
         track_number: row.get(8)?,
         year: row.get(9)?,
         available: row.get::<_, i64>(10)? != 0,
+        cover_path: row.get(11)?,
+
     })
 }
 
@@ -359,6 +364,8 @@ fn track_from_row(row: &rusqlite::Row<'_>) -> Result<TrackItem, rusqlite::Error>
 pub fn list_tracks(conn: &Connection, limit: i64) -> Result<Vec<TrackItem>, rusqlite::Error> {
     let sql = format!(
         "SELECT {TRACK_COLUMNS} FROM tracks t
+         LEFT JOIN albums a ON a.id = t.album_id
+
          ORDER BY t.artist_name COLLATE NOCASE, t.album_title COLLATE NOCASE,
                   t.disc_number, t.track_number, t.title COLLATE NOCASE
          LIMIT ?1"
@@ -381,6 +388,8 @@ pub fn search_tracks(conn: &Connection, query: &str, limit: i64) -> Result<Vec<T
     let sql = format!(
         "SELECT {TRACK_COLUMNS} FROM tracks_fts f
          JOIN tracks t ON t.id = f.rowid
+         LEFT JOIN albums a ON a.id = t.album_id
+
          WHERE tracks_fts MATCH ?1
          ORDER BY rank
          LIMIT ?2"
@@ -480,6 +489,90 @@ impl From<rusqlite::Error> for DbError {
 // ---------------------------------------------------------------------------
 // Тесты
 // ---------------------------------------------------------------------------
+
+
+pub fn get_track_path(conn: &Connection, track_id: i64) -> Result<Option<String>, rusqlite::Error> {
+    let mut stmt = conn.prepare("SELECT path FROM tracks WHERE id = ?1")?;
+    let mut rows = stmt.query([track_id])?;
+    if let Some(row) = rows.next()? {
+        Ok(Some(row.get(0)?))
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn set_album_cover(
+    conn: &Connection,
+    album_id: i64,
+    cover_path: Option<&str>,
+    cover_source_hash: Option<&str>,
+) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "UPDATE albums SET cover_path = ?1, cover_source_hash = ?2 WHERE id = ?3",
+        rusqlite::params![cover_path, cover_source_hash, album_id],
+    )?;
+    Ok(())
+}
+
+pub fn get_album_cover_state(
+    conn: &Connection,
+    album_id: i64,
+) -> Result<Option<(Option<String>, Option<String>)>, rusqlite::Error> {
+    let mut stmt = conn.prepare("SELECT cover_path, cover_source_hash FROM albums WHERE id = ?1")?;
+    let mut rows = stmt.query([album_id])?;
+    if let Some(row) = rows.next()? {
+        Ok(Some((row.get(0)?, row.get(1)?)))
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn upsert_lyrics(
+    conn: &Connection,
+    track_id: i64,
+    source: &str,
+    is_synced: bool,
+    content: &str,
+    offset_ms: i64,
+) -> Result<(), rusqlite::Error> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+        .to_string();
+    conn.execute(
+        "INSERT INTO lyrics (track_id, source, is_synced, content, offset_ms, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(track_id) DO UPDATE SET
+             source = excluded.source,
+             is_synced = excluded.is_synced,
+             content = excluded.content,
+             offset_ms = excluded.offset_ms,
+             updated_at = excluded.updated_at",
+        rusqlite::params![track_id, source, is_synced as i64, content, offset_ms, now],
+    )?;
+    Ok(())
+}
+
+pub fn get_cached_lyrics(
+    conn: &Connection,
+    track_id: i64,
+) -> Result<Option<crate::lyrics::TrackLyrics>, rusqlite::Error> {
+    let mut stmt = conn.prepare("SELECT source, is_synced, content FROM lyrics WHERE track_id = ?1")?;
+    let mut rows = stmt.query([track_id])?;
+    if let Some(row) = rows.next()? {
+        let source: String = row.get(0)?;
+        let is_synced: bool = row.get::<_, i64>(1)? != 0;
+        let content: String = row.get(2)?;
+        let mut lyrics = crate::lyrics::parse_lrc(&content);
+        lyrics.source = source;
+        lyrics.is_synced = is_synced;
+        Ok(Some(lyrics))
+    } else {
+        Ok(None)
+    }
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -804,4 +897,28 @@ mod tests {
             .unwrap();
         assert_eq!(events, 0);
     }
+    #[test]
+    fn cover_path_present_in_list_tracks_and_search_tracks() {
+        let conn = mem_conn();
+        let rec = record("C:/music/cover.flac");
+        let artist_id = get_or_create_artist(&conn, rec.artist.as_deref().unwrap_or("")).unwrap();
+        let album_id = get_or_create_album(&conn, rec.album.as_deref().unwrap_or(""), artist_id, rec.year)
+            .unwrap()
+            .expect("альбом должен быть создан");
+        let (_track_id, _) = upsert_track(&conn, &rec, artist_id, Some(album_id)).unwrap();
+        let cover_path = "C:/covers/hash.jpg";
+        set_album_cover(&conn, album_id, Some(cover_path), Some("hash")).unwrap();
+
+        let listed = list_tracks(&conn, 10).unwrap();
+        assert_eq!(listed[0].cover_path, Some(cover_path.to_string()));
+
+        let found = search_tracks(&conn, "трек", 10).unwrap();
+        assert_eq!(found[0].cover_path, Some(cover_path.to_string()));
+    }
 }
+
+
+
+
+
+

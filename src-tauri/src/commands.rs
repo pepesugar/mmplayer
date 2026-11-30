@@ -13,6 +13,7 @@ use crate::audio::queue::QueueItem;
 use crate::audio::RepeatMode;
 use crate::db::{self, Folder, PlayEvent, TrackItem};
 use crate::indexer::{self, ScanResult};
+use crate::lyrics;
 use crate::state::AppState;
 use rusqlite::Connection;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -32,6 +33,15 @@ const EMITTER_EXIT_BUDGET: Duration = Duration::from_millis(500);
 
 /// Бюджет flush потока-писателя play_events при выходе (спека: ≤2 с в exit-пути).
 const WRITER_FLUSH_BUDGET: Duration = Duration::from_millis(2000);
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricsPayload {
+    pub track_id: i64,
+    pub source: String,
+    pub is_synced: bool,
+    pub offset_ms: i64,
+    pub lines: Vec<lyrics::LyricLine>,
+}
 
 fn with_conn<T>(
     state: &State<'_, AppState>,
@@ -77,8 +87,6 @@ pub async fn scan_folder(
     state: State<'_, AppState>,
     folder_id: i64,
 ) -> Result<ScanResult, String> {
-    // Клонируем путь БД и настройки папки, чтобы не держать мьютекс
-    // во время долгого сканирования.
     let db_path = {
         let guard = state
             .db
@@ -93,6 +101,14 @@ pub async fn scan_folder(
     let root = std::path::PathBuf::from(&folder.path);
     let recursive = folder.recursive;
 
+    let covers_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("не удалось получить каталог данных: {e}"))?
+        .join("covers");
+    std::fs::create_dir_all(&covers_dir)
+        .map_err(|e| format!("не удалось создать каталог обложек: {e}"))?;
+
     let result = tauri::async_runtime::spawn_blocking(move || -> Result<ScanResult, String> {
         let mut conn =
             db::open_at(std::path::Path::new(&db_path)).map_err(|e| e.to_string())?;
@@ -102,7 +118,7 @@ pub async fn scan_folder(
                 serde_json::json!({ "folderId": folder_id, "processed": processed, "total": total }),
             );
         };
-        let result = indexer::scan_folder(&mut conn, &root, recursive, &emitter);
+        let result = indexer::scan_folder(&mut conn, &root, recursive, Some(covers_dir.as_path()), &emitter);
         if let Ok(_) = result {
             if let Err(e) = db::set_folder_last_scan(&conn, folder_id) {
                 eprintln!("не удалось обновить last_scan_at: {e}");
@@ -142,6 +158,70 @@ pub fn library_stats(state: State<'_, AppState>) -> Result<u64, String> {
         })
         .map_err(|e| e.to_string())
     })
+}
+fn lyrics_to_payload(track_id: i64, lyrics: lyrics::TrackLyrics) -> LyricsPayload {
+    LyricsPayload {
+        track_id,
+        source: lyrics.source,
+        is_synced: lyrics.is_synced,
+        offset_ms: 0,
+        lines: lyrics.lines,
+    }
+}
+
+fn load_track_lyrics(
+    conn: &rusqlite::Connection,
+    track_id: i64,
+    path: &std::path::Path,
+) -> Result<Option<LyricsPayload>, String> {
+    match lyrics::load_lyrics(path) {
+        Ok(Some(lyrics)) => {
+            let payload = lyrics_to_payload(track_id, lyrics.clone());
+            let content = lyrics::format_lrc(&lyrics.lines);
+            db::upsert_lyrics(conn, track_id, &lyrics.source, lyrics.is_synced, &content, 0)
+                .map_err(|e| e.to_string())?;
+            Ok(Some(payload))
+        }
+        Ok(None) => Ok(None),
+        Err(_) => {
+            if let Some(cached) = db::get_cached_lyrics(conn, track_id).map_err(|e| e.to_string())? {
+                Ok(Some(lyrics_to_payload(track_id, cached)))
+            } else {
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// Загрузить тексты песен для трека: .lrc рядом с файлом, затем встроенные
+/// SYLT / Lyrics / UnsyncLyrics. Свежие лирики кэшируются в БД.
+#[tauri::command]
+pub async fn get_track_lyrics(
+    track_id: i64,
+    state: tauri::State<'_, crate::state::AppState>,
+) -> Result<Option<LyricsPayload>, String> {
+    let (db_path, path) = {
+        let guard = state
+            .db
+            .lock()
+            .map_err(|_| "БД заблокирована другим потоком".to_string())?;
+        let db_path = guard
+            .path()
+            .map(|p| p.to_string())
+            .ok_or_else(|| "путь БД недоступен".to_string())?;
+        let path = db::get_track_path(&guard, track_id).map_err(|e| e.to_string())?;
+        (db_path, path)
+    };
+    let Some(path) = path else { return Ok(None); };
+    let path_buf = std::path::PathBuf::from(path);
+
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let conn = db::open_at(std::path::Path::new(&db_path)).map_err(|e| e.to_string())?;
+        load_track_lyrics(&conn, track_id, &path_buf)
+    })
+    .await
+    .map_err(|e| format!("поток загрузки лириков упал: {e}"))??;
+    Ok(result)
 }
 
 // ---------------------------------------------------------------------------
@@ -616,5 +696,47 @@ mod tests {
             .unwrap();
         assert_eq!(events, 2);
         assert_eq!(completed_rows, 1, "только EOS даёт completed = 1");
+    }
+    #[test]
+    fn load_track_lyrics_falls_back_to_db_cache_when_source_missing() {
+        let conn = mem_conn();
+        let dir = std::env::temp_dir()
+            .join("mmplayer-cmd-lyrics")
+            .join(std::process::id().to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let audio = dir.join("track.mp3");
+
+        let frame_len = 417usize;
+        let frame_count = 10usize;
+        let mut data = vec![0u8; frame_len * frame_count];
+        for i in 0..frame_count {
+            let off = i * frame_len;
+            data[off] = 0xFF;
+            data[off + 1] = 0xFB;
+            data[off + 2] = 0x90;
+            data[off + 3] = 0x00;
+        }
+        std::fs::write(&audio, &data).unwrap();
+
+        conn.execute(
+            "INSERT INTO tracks (path, title, format, duration_ms, added_at, artist_name, album_title)
+             VALUES (?1, 'Трек', 'mp3', 1000, '2024-01-01T00:00:00.000Z', '', '')",
+            rusqlite::params![audio.to_string_lossy().to_string()],
+        ).unwrap();
+        let track_id = conn.last_insert_rowid();
+
+        db::upsert_lyrics(&conn, track_id, "plain", false, "cached line 1\ncached line 2", 0).unwrap();
+
+        std::fs::remove_file(&audio).unwrap();
+
+        let payload = load_track_lyrics(&conn, track_id, &audio).unwrap().unwrap();
+        assert_eq!(payload.track_id, track_id);
+        assert_eq!(payload.source, "plain");
+        assert!(!payload.is_synced);
+        assert_eq!(payload.lines.len(), 2);
+        assert_eq!(payload.lines[0].text, "cached line 1");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
