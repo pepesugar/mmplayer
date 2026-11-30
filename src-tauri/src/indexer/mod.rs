@@ -356,9 +356,12 @@ pub fn scan_folder(
     }
 
     // Запись в БД — одной транзакцией.
-    // Детерминированный фолбэк исполнителя альбома: первый исполнитель трека
-    // по (папка, название альбома) в отсортированном по пути порядке —
-    // для треков без тега Album Artist.
+    // Детерминированная регруппировка альбомов: исполнитель альбома выбирается
+    // большинством тегов TPE2 (Album Artist) треков группы (папка + название
+    // альбома) в отсортированном по пути порядке; при равенстве голосов —
+    // лексикографически меньший. Для треков без тега Album Artist — фолбэк:
+    // первый исполнитель трека группы.
+    let mut album_artist_votes: HashMap<(String, String), HashMap<String, usize>> = HashMap::new();
     let mut album_artist_fallback: HashMap<(String, String), String> = HashMap::new();
     let mut ordered: Vec<&TrackRecord> = records.iter().collect();
     ordered.sort_by(|a, b| a.path.cmp(&b.path));
@@ -370,9 +373,31 @@ pub fn scan_folder(
             .parent()
             .map(|d| d.to_string_lossy().to_lowercase())
             .unwrap_or_default();
+        let key = (dir, album.to_lowercase());
         album_artist_fallback
-            .entry((dir, album.to_lowercase()))
+            .entry(key.clone())
             .or_insert_with(|| artist.clone());
+        if let Some(tpe2) = rec.album_artist.as_deref() {
+            let tpe2 = tpe2.trim();
+            if !tpe2.is_empty() {
+                *album_artist_votes
+                    .entry(key)
+                    .or_default()
+                    .entry(tpe2.to_string())
+                    .or_insert(0) += 1;
+            }
+        }
+    }
+    // Мажоритарный TPE2 на группу: максимум голосов, при равенстве —
+    // лексикографически меньшее имя.
+    let mut album_artist_majority: HashMap<(String, String), String> = HashMap::new();
+    for (key, votes) in album_artist_votes {
+        if let Some((name, _)) = votes
+            .into_iter()
+            .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
+        {
+            album_artist_majority.insert(key, name);
+        }
     }
 
     let tx = conn
@@ -383,19 +408,28 @@ pub fn scan_folder(
     for rec in &records {
         let artist_id = db::get_or_create_artist(&tx, rec.artist.as_deref().unwrap_or(""))
             .map_err(|e| e.to_string())?;
-        // Исполнитель альбома: тег Album Artist -> фолбэк по папке -> исполнитель трека.
-        let album_artist_name = rec
-            .album_artist
-            .clone()
-            .or_else(|| {
-                let dir = std::path::Path::new(&rec.path)
-                    .parent()
-                    .map(|d| d.to_string_lossy().to_lowercase())
-                    .unwrap_or_default();
-                let album = rec.album.as_deref()?.to_lowercase();
-                album_artist_fallback.get(&(dir, album)).cloned()
-            })
-            .or_else(|| rec.artist.clone());
+        // Исполнитель альбома: мажоритарный TPE2 группы -> первый исполнитель
+        // трека по папке -> исполнитель трека.
+        let album_artist_name = {
+            let dir = std::path::Path::new(&rec.path)
+                .parent()
+                .map(|d| d.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            let majority = rec
+                .album
+                .as_deref()
+                .and_then(|album| {
+                    album_artist_majority
+                        .get(&(dir.clone(), album.to_lowercase()))
+                        .cloned()
+                });
+            majority
+                .or_else(|| {
+                    let album = rec.album.as_deref()?.to_lowercase();
+                    album_artist_fallback.get(&(dir, album)).cloned()
+                })
+                .or_else(|| rec.artist.clone())
+        };
         let album_artist_id =
             db::get_or_create_artist(&tx, album_artist_name.as_deref().unwrap_or(""))
                 .map_err(|e| e.to_string())?;
@@ -463,11 +497,12 @@ pub fn scan_folder(
     }
 
     // Очистка осиротевших справочников: после регруппировки по исполнителю
-    // альбома старые строки альбомов остаются без треков. Удаляем альбомы
-    // без треков и исполнителей без треков и альбомов.
+    // альбома старые строки альбомов остаются без треков. Удаляем альбомы,
+    // у которых не осталось ДОСТУПНЫХ треков (недоступные не удерживают
+    // карточку альбома), и исполнителей без треков и альбомов.
     tx.execute(
         "DELETE FROM albums WHERE NOT EXISTS (
-             SELECT 1 FROM tracks WHERE tracks.album_id = albums.id)",
+             SELECT 1 FROM tracks WHERE tracks.album_id = albums.id AND tracks.available = 1)",
         [],
     )
     .map_err(|e| e.to_string())?;
@@ -896,6 +931,108 @@ mod tests {
             .unwrap();
         assert_eq!(album_count, 1, "фолбэк по папке собирает один альбом");
         assert_eq!(artist_name, "Artist B", "первый исполнитель по отсортированному пути");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_folder_groups_by_majority_album_artist() {
+        let dir = temp_dir("albummajority");
+        let a = dir.join("01.mp3");
+        let b = dir.join("02.mp3");
+        let c = dir.join("03.mp3");
+        // Два голоса за TPE2 "AJR" против одного за дроблёную строку
+        // "AJR, Blue Man Group": альбом должен остаться ОДНИМ, исполнителем
+        // альбома — большинство (раньше каждая строка TPE2 дробила альбом).
+        write_grouped_mp3(&a, "Track One", Some("AJR"), Some("AJR"), Some("Neotheater"));
+        write_grouped_mp3(&b, "Track Two", Some("AJR"), Some("AJR"), Some("Neotheater"));
+        write_grouped_mp3(
+            &c,
+            "Track Three",
+            Some("AJR"),
+            Some("AJR, Blue Man Group"),
+            Some("Neotheater"),
+        );
+
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::init(&conn).unwrap();
+        let result = scan_folder(&mut conn, &dir, true, None, &|_, _| {}).unwrap();
+        assert_eq!(result.added, 3);
+
+        let album_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM albums", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(album_count, 1, "мажоритарный TPE2 склеивает альбом");
+
+        let artist_name: String = conn
+            .query_row(
+                "SELECT ar.name FROM albums al JOIN artists ar ON ar.id = al.artist_id LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(artist_name, "AJR", "альбом привязан к большинству TPE2");
+
+        let items = db::list_tracks(&conn, 10).unwrap();
+        assert_eq!(items.len(), 3);
+        assert!(
+            items.iter().all(|t| t.album_id == items[0].album_id),
+            "все три трека в одном альбоме"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_folder_removes_albums_with_only_unavailable_tracks() {
+        let dir = temp_dir("deadalbum");
+        let path = dir.join("01.mp3");
+        write_grouped_mp3(&path, "Track", Some("Real Artist"), None, Some("Live Album"));
+
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::init(&conn).unwrap();
+        // Фантом: недоступный трек мёртвого альбома (симуляция исчезнувшей
+        // папки из старой БД). Его строка удерживала карточку альбома.
+        let dead_artist_id = db::get_or_create_artist(&conn, "Dead Artist").unwrap().unwrap();
+        let dead_album_id = db::get_or_create_album(&conn, "Dead Album", Some(dead_artist_id), None)
+            .unwrap()
+            .unwrap();
+        conn.execute(
+            "INSERT INTO tracks (path, title, artist_id, album_id, format, duration_ms,
+                                 added_at, artist_name, album_title, available,
+                                 mtime_ms, file_size)
+             VALUES ('Z:/точно/нет/такого/файла.mp3', 'Phantom', ?1, ?2, 'mp3', 1,
+                     strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'Dead Artist', 'Dead Album', 0,
+                     0, 0)",
+            rusqlite::params![dead_artist_id, dead_album_id],
+        )
+        .unwrap();
+        let albums_before: i64 = conn
+            .query_row("SELECT COUNT(*) FROM albums", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(albums_before, 1, "мёртвый альбом присутствует до скана");
+        let dead_title: String = conn
+            .query_row("SELECT title FROM albums", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(dead_title, "Dead Album");
+
+        let result = scan_folder(&mut conn, &dir, true, None, &|_, _| {}).unwrap();
+        assert_eq!(result.added, 1);
+
+        let album_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM albums", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(album_count, 1, "альбом без доступных треков удалён");
+        let remaining: String = conn
+            .query_row("SELECT title FROM albums", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remaining, "Live Album");
+        let phantom: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM tracks WHERE available = 0 AND title = 'Phantom'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(phantom, 1, "строка недоступного трека сохраняется (отложенное удаление; album_title денорм очищается триггером после ON DELETE SET NULL)");
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -123,6 +123,24 @@ pub fn set_folder_last_scan(conn: &Connection, id: i64) -> Result<(), rusqlite::
     Ok(())
 }
 
+/// Пометить недоступными треки, чьи файлы исчезли с диска (запуск при старте
+/// приложения, до первого скана папок). Возвращает количество помеченных.
+pub fn mark_missing_tracks(conn: &Connection) -> Result<usize, rusqlite::Error> {
+    let mut stmt = conn.prepare("SELECT id, path FROM tracks WHERE available = 1")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut marked = 0;
+    for row in rows {
+        let (id, path) = row?;
+        if !std::path::Path::new(&path).exists() {
+            conn.execute("UPDATE tracks SET available = 0 WHERE id = ?1", [id])?;
+            marked += 1;
+        }
+    }
+    Ok(marked)
+}
+
 // ---------------------------------------------------------------------------
 // Справочники: исполнители / альбомы / жанры
 // ---------------------------------------------------------------------------
@@ -642,6 +660,43 @@ mod tests {
         let conn = mem_conn();
         let err = add_folder(&conn, "Z:/точно/нет/такой/папки", true).unwrap_err();
         assert!(matches!(err, DbError::InvalidFolder(_)));
+    }
+
+    #[test]
+    fn mark_missing_tracks_flags_only_gone_files() {
+        let conn = mem_conn();
+        let tmp = std::env::temp_dir().join("mmplayer-missing-test-1.mp3");
+        std::fs::write(&tmp, b"fake").unwrap();
+        let live_path = tmp.to_str().unwrap().to_string();
+        for path in [live_path.clone(), "Z:/точно/нет/такого/файла.mp3".to_string()] {
+            conn.execute(
+                "INSERT INTO tracks (path, title, artist_id, album_id, format, duration_ms,
+                                     added_at, artist_name, album_title)
+                 VALUES (?1, 'Трек', NULL, NULL, 'mp3', 1,
+                         strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'Артист', 'Альбом')",
+                [path],
+            )
+            .unwrap();
+        }
+        let marked = mark_missing_tracks(&conn).unwrap();
+        assert_eq!(marked, 1, "должен быть помечен только исчезнувший файл");
+        let dead: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM tracks WHERE available = 0 AND path = 'Z:/точно/нет/такого/файла.mp3'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(dead, 1);
+        let live: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM tracks WHERE available = 1 AND path = ?1",
+                [live_path],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(live, 1);
+        std::fs::remove_file(&tmp).ok();
     }
 
     #[test]
