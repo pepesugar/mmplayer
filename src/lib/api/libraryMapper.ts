@@ -84,13 +84,27 @@ export interface BuiltLibrary {
 }
 
 /**
+ * Converts a backend cover cache path into a displayable cover URL.
+ * The path is passed through as-is: the backend contract guarantees it always
+ * points inside app_data_dir()/covers.
+ */
+export type CoverUrlResolver = (path: string) => string | null;
+
+/**
  * Builds rich UI entities (Track, Album, Artist, Mix) from flat SQLite TrackItem rows
  * returned by the Rust indexer (`list_tracks`).
+ *
+ * When `coverUrlResolver` is provided, the first non-empty `TrackItem.coverPath`
+ * of an album (input order wins) is resolved into the album cover URL and shared
+ * by every track of the album. Artists and mixes always stay procedural; a
+ * missing cover path, an absent resolver, or a null result falls back to the
+ * procedural SVG stub.
  */
 export function buildLibraryFromTrackItems(
   items: TrackItem[],
   favoriteTrackIds: ReadonlySet<number> = new Set(),
-  favoriteAlbumIds: ReadonlySet<number> = new Set()
+  favoriteAlbumIds: ReadonlySet<number> = new Set(),
+  coverUrlResolver?: CoverUrlResolver | null
 ): BuiltLibrary {
   const availableItems = items.filter((t) => t.available);
 
@@ -109,6 +123,8 @@ export function buildLibraryFromTrackItems(
 
   const albumIdByKey = new Map<string, number>();
   const albumMap = new Map<number, Album>();
+  /** Album ids whose cover has already been decided from a track coverPath (first input wins). */
+  const albumCoverDecided = new Set<number>();
 
   let nextArtistId = 1;
   let nextAlbumId = 1;
@@ -171,6 +187,15 @@ export function buildLibraryFromTrackItems(
       albumEntry.addedAt = trackIso;
     }
 
+    const coverPath = item.coverPath;
+    if (!albumCoverDecided.has(albumId) && coverPath) {
+      albumCoverDecided.add(albumId);
+      const resolvedUrl = coverUrlResolver ? coverUrlResolver(coverPath) : null;
+      if (resolvedUrl !== null) {
+        albumEntry.coverUrl = resolvedUrl;
+      }
+    }
+
     return {
       id: item.id,
       path: item.path,
@@ -192,6 +217,15 @@ export function buildLibraryFromTrackItems(
       addedAt: trackIso,
     };
   });
+
+  // A track may be built before a later sibling delivers the winning coverPath
+  // of its album — re-sync every track cover with the final album cover.
+  for (const track of tracks) {
+    const album = albumMap.get(track.albumId);
+    if (album !== undefined) {
+      track.albumCoverUrl = album.coverUrl;
+    }
+  }
 
   const artists: Artist[] = Array.from(artistMap.values()).map((a) => ({
     id: a.id,

@@ -2,6 +2,19 @@
 
 Все значимые изменения проекта MMPlayer документируются в этом файле.
 
+## 2.2.0 — 2026-11-30
+
+### Добавлено
+- Чтение тегов, обложек и текстов песен для отображения в плеере.
+- Бэкенд: извлечение встроенных обложек через `lofty` с дисковым кэшем в `app_data_dir/covers`; fallback на файлы `cover.jpg` / `folder.jpg` / `front.jpg` / `albumart.jpg` (копируются в кэш, итоговый путь всегда внутри кэша); инвалидация кэша по хэшу источника (путь + `mtime`); backfill обложек для альбомов без `cover_path` при повторном скане без изменения файлов.
+- Модуль `lyrics`: парсер `.lrc` (несколько меток на строку, сортировка, тег `[offset]` нормализуется в таймкоды строк), встроенные `SYLT` (мс) и `USLT` через `lofty`, обычный текст как fallback; write-through кэш в таблицу `lyrics`.
+- Новая команда `get_track_lyrics`: при недоступном файле-источнике отдаёт текст из кэша БД.
+- `TrackItem.cover_path` через `LEFT JOIN albums` в `list_tracks` и `search_tracks`.
+- Фронтенд: реальные обложки через asset-протокол (`assetProtocol enable` + scope `$APPDATA/**/*`, Cargo-фича `protocol-asset`, резолвер `convertFileSrc`) с процедурной SVG-заглушкой как fallback; для альбома побеждает первая найденная обложка; `TrackLyrics.offsetMs` — информационное поле.
+
+### Изменено
+- Версия проекта 2.0.0 → 2.2.0 (package.json, package-lock.json, src-tauri/Cargo.toml, src-tauri/tauri.conf.json).
+
 ## 2.1.0 — 2026-11-29
 
 ### Добавлено
