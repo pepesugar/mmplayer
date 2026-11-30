@@ -40,6 +40,32 @@ pub struct ScanResult {
     pub total: usize,
 }
 
+/// Технические аудиосвойства, извлечённые напрямую из файла через `lofty`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbedAudioInfo {
+    pub bitrate_kbps: Option<u32>,
+    pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u8>,
+    pub channels: Option<u8>,
+}
+
+/// Прочитать технические аудиосвойства одного файла (битрейт, частота, разрядность, каналы).
+pub fn probe_audio_info(path: &Path) -> Option<ProbedAudioInfo> {
+    let probe = Probe::open(path).ok()?.guess_file_type().ok()?;
+    let file = probe.read().ok()?;
+    let props = file.properties();
+    let bitrate_kbps = props
+        .audio_bitrate()
+        .filter(|&v| v > 0)
+        .or_else(|| props.overall_bitrate().filter(|&v| v > 0));
+    Some(ProbedAudioInfo {
+        bitrate_kbps,
+        sample_rate: props.sample_rate().filter(|&v| v > 0),
+        bit_depth: props.bit_depth().filter(|&v| v > 0),
+        channels: props.channels().filter(|&v| v > 0),
+    })
+}
+
 /// Формат файла по расширению (нижний регистр, без точки).
 /// Возвращает `None` для неподдерживаемых расширений.
 pub fn extension_format(ext: &str) -> Option<&'static str> {

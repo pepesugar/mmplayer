@@ -65,6 +65,7 @@ pub fn run() {
             commands::search_tracks,
             commands::library_stats,
             commands::get_track_lyrics,
+            commands::get_track_audio_info,
 
             // Плеер (задача 3.4).
             commands::play_tracks,

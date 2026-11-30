@@ -60,13 +60,45 @@ describe("HeroTransitionStore", () => {
       height: 380,
     });
     expect(store.isCoverHidden("player:fullscreen")).toBe(true);
+    expect(store.isTargetHidden("player:fullscreen")).toBe(true);
     expect(store.isCoverHidden("release:album:1")).toBe(false);
 
     store.completeFlight(store.activeFlight!.id);
     expect(store.activeFlight).toBeNull();
-    expect(store.isCoverHidden("player:fullscreen")).toBe(false);
+    // Source cover stays hidden while destination is mounted & displaying it,
+    // whereas the destination cover itself is now visible.
+    expect(store.isTargetHidden("player:fullscreen")).toBe(false);
+    expect(store.isCoverHidden("player:fullscreen")).toBe(true);
 
     cleanup();
+    expect(store.isCoverHidden("player:fullscreen")).toBe(false);
+  });
+
+  it("hides source cover immediately on capture and restores it only after target unmounts", () => {
+    const store = new HeroTransitionStore();
+    const sourceEl = makeMockElement({ left: 16, top: 16, width: 160, height: 160 });
+    const targetEl = makeMockElement({ left: 200, top: 100, width: 256, height: 256 });
+
+    store.captureSource("release:album:42", sourceEl, {
+      coverUrl: "cover://42",
+      alt: "boy",
+    });
+    expect(store.isCoverHidden("release:album:42")).toBe(true);
+    expect(store.isTargetHidden("release:album:42")).toBe(true);
+
+    const cleanup = store.registerTarget("release:album:42", targetEl, {
+      coverUrl: "cover://42",
+      alt: "boy",
+    });
+    store.completeFlight(store.activeFlight!.id);
+
+    expect(store.isTargetHidden("release:album:42")).toBe(false);
+    expect(store.isCoverHidden("release:album:42")).toBe(true);
+
+    // Calling cleanup twice is idempotent and restores source visibility.
+    cleanup();
+    cleanup();
+    expect(store.isCoverHidden("release:album:42")).toBe(false);
   });
 
   it("ignores mismatched keys and zero-size elements safely", () => {

@@ -242,6 +242,13 @@ export function buildLibraryFromTrackItems(
       trackNumber: item.trackNumber ?? idx + 1,
       durationMs: item.durationMs,
       format: normalizeFormat(item.format),
+      sampleRate: item.sampleRate ?? null,
+      bitDepth: item.bitDepth ?? null,
+      channels: item.channels ?? null,
+      bitrateKbps:
+        item.fileSize > 0 && item.durationMs > 0
+          ? Math.round((item.fileSize * 8) / item.durationMs)
+          : null,
       playCount: 0,
       isFavorite: favoriteTrackIds.has(item.id),
       addedAt: trackIso,

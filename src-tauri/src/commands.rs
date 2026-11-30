@@ -43,6 +43,17 @@ pub struct LyricsPayload {
     pub lines: Vec<lyrics::LyricLine>,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackAudioInfo {
+    pub track_id: i64,
+    pub codec: String,
+    pub bitrate_kbps: Option<u32>,
+    pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u8>,
+    pub channels: Option<u8>,
+}
+
 fn with_conn<T>(
     state: &State<'_, AppState>,
     f: impl FnOnce(&Connection) -> Result<T, String>,
@@ -222,6 +233,58 @@ pub async fn get_track_lyrics(
     .await
     .map_err(|e| format!("поток загрузки лириков упал: {e}"))??;
     Ok(result)
+}
+
+/// Расчётный битрейт в кбит/с по размеру файла и длительности (фолбэк).
+fn estimate_bitrate_kbps(file_size: Option<i64>, duration_ms: i64) -> Option<u32> {
+    let size = file_size?;
+    if size <= 0 || duration_ms <= 0 {
+        return None;
+    }
+    let kbps = ((size as u128).saturating_mul(8) + (duration_ms as u128 / 2)) / (duration_ms as u128);
+    u32::try_from(kbps).ok().filter(|&v| v > 0)
+}
+
+fn load_track_audio_info(track_id: i64, row: &db::TrackAudioRow) -> TrackAudioInfo {
+    let probed = indexer::probe_audio_info(std::path::Path::new(&row.path));
+    let db_sample_rate = row.sample_rate.and_then(|v| u32::try_from(v).ok()).filter(|&v| v > 0);
+    let db_bit_depth = row.bit_depth.and_then(|v| u8::try_from(v).ok()).filter(|&v| v > 0);
+    let db_channels = row.channels.and_then(|v| u8::try_from(v).ok()).filter(|&v| v > 0);
+
+    let bitrate_kbps = probed
+        .as_ref()
+        .and_then(|p| p.bitrate_kbps)
+        .or_else(|| estimate_bitrate_kbps(row.file_size, row.duration_ms));
+    let sample_rate = probed.as_ref().and_then(|p| p.sample_rate).or(db_sample_rate);
+    let bit_depth = probed.as_ref().and_then(|p| p.bit_depth).or(db_bit_depth);
+    let channels = probed.as_ref().and_then(|p| p.channels).or(db_channels);
+
+    TrackAudioInfo {
+        track_id,
+        codec: row.format.trim().to_ascii_uppercase(),
+        bitrate_kbps,
+        sample_rate,
+        bit_depth,
+        channels,
+    }
+}
+
+/// Получить технические аудиометаданные трека (кодек, битрейт, частота, разрядность, каналы).
+#[tauri::command]
+pub async fn get_track_audio_info(
+    track_id: i64,
+    state: State<'_, AppState>,
+) -> Result<Option<TrackAudioInfo>, String> {
+    let row = with_conn(&state, |conn| {
+        db::get_track_audio_row(conn, track_id).map_err(|e| e.to_string())
+    })?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let info = tauri::async_runtime::spawn_blocking(move || load_track_audio_info(track_id, &row))
+        .await
+        .map_err(|e| format!("поток чтения аудиометаданных упал: {e}"))?;
+    Ok(Some(info))
 }
 
 // ---------------------------------------------------------------------------
@@ -890,5 +953,65 @@ mod tests {
         assert!(validate_queue_index(2, 3).is_ok());
         assert!(validate_queue_index(3, 3).is_err());
         assert!(validate_queue_index(0, 0).is_err());
+    }
+
+    #[test]
+    fn load_track_audio_info_reads_mp3_and_falls_back_to_db_when_missing() {
+        let dir = std::env::temp_dir()
+            .join("mmplayer-cmd-audio-info")
+            .join(std::process::id().to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let audio = dir.join("sample.mp3");
+
+        // 10 MPEG1 Layer III 128 kbps 44100 Hz stereo frames (417 bytes each)
+        let frame_len = 417usize;
+        let frame_count = 10usize;
+        let mut data = vec![0u8; frame_len * frame_count];
+        for i in 0..frame_count {
+            let off = i * frame_len;
+            data[off] = 0xFF;
+            data[off + 1] = 0xFB;
+            data[off + 2] = 0x90;
+            data[off + 3] = 0x00;
+        }
+        std::fs::write(&audio, &data).unwrap();
+
+        let row = db::TrackAudioRow {
+            path: audio.to_string_lossy().to_string(),
+            format: "mp3".into(),
+            sample_rate: Some(44_100),
+            bit_depth: None,
+            channels: Some(2),
+            duration_ms: 261,
+            file_size: Some(data.len() as i64),
+        };
+
+        let live = load_track_audio_info(7, &row);
+        assert_eq!(live.track_id, 7);
+        assert_eq!(live.codec, "MP3");
+        assert_eq!(live.sample_rate, Some(44_100));
+        assert_eq!(live.channels, Some(2));
+        assert!(live.bitrate_kbps.is_some());
+
+        // Missing file: falls back to DB properties and file_size/duration_ms estimate.
+        std::fs::remove_file(&audio).unwrap();
+        let missing_row = db::TrackAudioRow {
+            path: audio.to_string_lossy().to_string(),
+            format: "flac".into(),
+            sample_rate: Some(44_100),
+            bit_depth: Some(16),
+            channels: Some(2),
+            duration_ms: 100_000,
+            file_size: Some(10_000_000),
+        };
+        let fallback = load_track_audio_info(8, &missing_row);
+        assert_eq!(fallback.codec, "FLAC");
+        assert_eq!(fallback.bit_depth, Some(16));
+        assert_eq!(fallback.sample_rate, Some(44_100));
+        assert_eq!(fallback.channels, Some(2));
+        assert_eq!(fallback.bitrate_kbps, Some(800));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

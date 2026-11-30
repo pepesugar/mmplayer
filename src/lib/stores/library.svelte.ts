@@ -21,6 +21,7 @@ import {
 } from "$lib/api/mockData";
 import type {
   Album,
+  AlbumSortField,
   Artist,
   LibrarySection,
   LibraryViewMode,
@@ -34,6 +35,48 @@ import type {
   Track,
   TrackSortField,
 } from "$lib/types";
+
+const naturalCollator = new Intl.Collator("en", {
+  numeric: true,
+  sensitivity: "base",
+});
+
+/**
+ * Pure album sorter supporting:
+ * - "title": A-Z / А-Я / natural 1-... ordering
+ * - "artist": artist name, tie-broken by album title
+ * - "year": album recording/release year (albums without year always placed last)
+ */
+export function sortAlbums(
+  albums: readonly Album[],
+  field: AlbumSortField,
+  dir: SortDirection
+): Album[] {
+  const factor = dir === "asc" ? 1 : -1;
+  return [...albums].sort((a, b) => {
+    if (field === "title") {
+      return (
+        naturalCollator.compare(a.title, b.title) * factor ||
+        naturalCollator.compare(a.artistName, b.artistName)
+      );
+    }
+    if (field === "artist") {
+      return (
+        naturalCollator.compare(a.artistName, b.artistName) * factor ||
+        naturalCollator.compare(a.title, b.title)
+      );
+    }
+    // field === "year": albums without a recording year always go to the end
+    const aYear = a.year;
+    const bYear = b.year;
+    if (aYear === null && bYear === null) {
+      return naturalCollator.compare(a.title, b.title);
+    }
+    if (aYear === null) return 1;
+    if (bYear === null) return -1;
+    return (aYear - bYear) * factor || naturalCollator.compare(a.title, b.title);
+  });
+}
 
 function formatScanSummary(res: ScanResult): string {
   const parts: string[] = [];
@@ -79,6 +122,9 @@ export class LibraryStore {
 
   trackSortField = $state<TrackSortField>("default");
   trackSortDir = $state<SortDirection>("asc");
+
+  albumSortField = $state<AlbumSortField>("title");
+  albumSortDir = $state<SortDirection>("asc");
 
   private unlistenScan: (() => void) | null = null;
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -253,13 +299,15 @@ export class LibraryStore {
 
   private computeFilteredAlbums(): Album[] {
     const q = this.searchQuery.trim().toLowerCase();
-    if (!q) return this.albums;
-    return this.albums.filter(
-      (a) =>
-        a.title.toLowerCase().includes(q) ||
-        a.artistName.toLowerCase().includes(q) ||
-        String(a.year ?? "").includes(q)
-    );
+    const list = !q
+      ? this.albums
+      : this.albums.filter(
+          (a) =>
+            a.title.toLowerCase().includes(q) ||
+            a.artistName.toLowerCase().includes(q) ||
+            String(a.year ?? "").includes(q)
+        );
+    return sortAlbums(list, this.albumSortField, this.albumSortDir);
   }
 
   private computeFilteredArtists(): Artist[] {
@@ -282,6 +330,15 @@ export class LibraryStore {
     } else {
       this.trackSortField = field;
       this.trackSortDir = "asc";
+    }
+  }
+
+  toggleAlbumSort(field: AlbumSortField): void {
+    if (this.albumSortField === field) {
+      this.albumSortDir = this.albumSortDir === "asc" ? "desc" : "asc";
+    } else {
+      this.albumSortField = field;
+      this.albumSortDir = field === "year" ? "desc" : "asc";
     }
   }
 

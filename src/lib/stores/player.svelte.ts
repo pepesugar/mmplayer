@@ -32,6 +32,7 @@ import type {
   QueueSnapshot,
   RepeatMode,
   Track,
+  TrackAudioInfo,
   TrackLyrics,
 } from "$lib/types";
 import { clamp } from "$lib/utils/format";
@@ -66,6 +67,7 @@ export class PlayerStore {
   queueOpen = $state<boolean>(false);
   lyricsVisible = $state<boolean>(true);
   currentLyrics = $state<TrackLyrics | null>(null);
+  currentAudioInfo = $state<TrackAudioInfo | null>(null);
 
   private timerId: ReturnType<typeof setInterval> | null = null;
   private unlisteners: Array<() => void> = [];
@@ -612,13 +614,24 @@ export class PlayerStore {
     if (track) {
       themeStore.setSeedHex(track.albumAccentColor);
     }
+    if (this.currentAudioInfo?.trackId !== trackId) {
+      this.currentAudioInfo = null;
+    }
     void this.loadLyrics(trackId);
+    void this.loadAudioInfo(trackId);
   }
 
   private async loadLyrics(trackId: number): Promise<void> {
     const lyrics = await api.getTrackLyrics(trackId);
     if (this.currentTrackId === trackId) {
       this.currentLyrics = lyrics;
+    }
+  }
+
+  private async loadAudioInfo(trackId: number): Promise<void> {
+    const info = await api.getTrackAudioInfo(trackId);
+    if (this.currentTrackId === trackId) {
+      this.currentAudioInfo = info;
     }
   }
 

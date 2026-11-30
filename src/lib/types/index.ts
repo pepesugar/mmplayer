@@ -36,6 +36,9 @@ export interface TrackItem {
   /** Album artist name (albums.artist_id); may differ from artistName (feat./compilations). */
   albumArtistName: string | null;
   format: string;
+  sampleRate?: number | null;
+  bitDepth?: number | null;
+  channels?: number | null;
   durationMs: number;
   fileSize: number;
   trackNumber: number | null;
@@ -117,6 +120,10 @@ export interface Track {
   trackNumber: number;
   durationMs: number;
   format: AudioFormat;
+  sampleRate?: number | null;
+  bitDepth?: number | null;
+  channels?: number | null;
+  bitrateKbps?: number | null;
   playCount: number;
   isFavorite: boolean;
   addedAt: string;
@@ -205,6 +212,17 @@ export type ThemeMode = "system" | "light" | "dark";
 export type DynamicColorScope = "accent" | "full";
 export type LibraryViewMode = "grid" | "list";
 export type LibrarySection = "home" | "tracks" | "albums" | "artists";
+
+export interface TrackAudioInfo {
+  trackId: number;
+  codec: string;
+  bitrateKbps: number | null;
+  sampleRate: number | null;
+  bitDepth: number | null;
+  channels: number | null;
+}
+
+export type AlbumSortField = "title" | "artist" | "year";
 
 export type TrackSortField =
   | "default"

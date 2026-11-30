@@ -353,6 +353,9 @@ pub struct TrackItem {
     /// Исполнитель альбома (из albums.artist_id), может отличаться от artist_name.
     pub album_artist_name: Option<String>,
     pub format: String,
+    pub sample_rate: Option<i64>,
+    pub bit_depth: Option<i64>,
+    pub channels: Option<i64>,
     pub duration_ms: i64,
     pub file_size: i64,
     pub track_number: Option<i64>,
@@ -363,7 +366,7 @@ pub struct TrackItem {
 
 const TRACK_COLUMNS: &str = "t.id, t.path, t.title, t.artist_name, t.album_title, \
      t.format, t.duration_ms, t.file_size, t.track_number, t.year, t.available, \
-     a.cover_path, t.album_id, aa.name";
+     a.cover_path, t.album_id, aa.name, t.sample_rate, t.bit_depth, t.channels";
 
 fn track_from_row(row: &rusqlite::Row<'_>) -> Result<TrackItem, rusqlite::Error> {
     Ok(TrackItem {
@@ -381,7 +384,49 @@ fn track_from_row(row: &rusqlite::Row<'_>) -> Result<TrackItem, rusqlite::Error>
         cover_path: row.get(11)?,
         album_id: row.get(12)?,
         album_artist_name: row.get(13)?,
+        sample_rate: row.get(14)?,
+        bit_depth: row.get(15)?,
+        channels: row.get(16)?,
     })
+}
+
+/// Строка технических аудиосвойств трека из БД (для команды `get_track_audio_info`).
+#[derive(Debug, Clone)]
+pub struct TrackAudioRow {
+    pub path: String,
+    pub format: String,
+    pub sample_rate: Option<i64>,
+    pub bit_depth: Option<i64>,
+    pub channels: Option<i64>,
+    pub duration_ms: i64,
+    pub file_size: Option<i64>,
+}
+
+/// Получить технические аудиосвойства трека из БД по его id.
+pub fn get_track_audio_row(
+    conn: &Connection,
+    track_id: i64,
+) -> Result<Option<TrackAudioRow>, rusqlite::Error> {
+    match conn.query_row(
+        "SELECT path, format, sample_rate, bit_depth, channels, duration_ms, file_size
+         FROM tracks WHERE id = ?1",
+        [track_id],
+        |row| {
+            Ok(TrackAudioRow {
+                path: row.get(0)?,
+                format: row.get(1)?,
+                sample_rate: row.get(2)?,
+                bit_depth: row.get(3)?,
+                channels: row.get(4)?,
+                duration_ms: row.get(5)?,
+                file_size: row.get(6)?,
+            })
+        },
+    ) {
+        Ok(row) => Ok(Some(row)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// Все треки библиотеки (для страницы фонотеки). Максимум `limit` строк.
@@ -1028,6 +1073,28 @@ mod tests {
         let playable = list_playable_tracks(&conn).unwrap();
         let ids: Vec<i64> = playable.iter().map(|t| t.id).collect();
         assert_eq!(ids, vec![id2, id1]);
+    }
+
+    #[test]
+    fn audio_properties_present_in_list_tracks_and_audio_row() {
+        let conn = mem_conn();
+        let mut rec = record("C:/music/hires.flac");
+        rec.sample_rate = Some(96_000);
+        rec.bit_depth = Some(24);
+        rec.channels = Some(2);
+        let (id, _) = upsert_track(&conn, &rec, None, None).unwrap();
+
+        let listed = list_tracks(&conn, 10).unwrap();
+        assert_eq!(listed[0].sample_rate, Some(96_000));
+        assert_eq!(listed[0].bit_depth, Some(24));
+        assert_eq!(listed[0].channels, Some(2));
+
+        let row = get_track_audio_row(&conn, id).unwrap().unwrap();
+        assert_eq!(row.format, "flac");
+        assert_eq!(row.sample_rate, Some(96_000));
+        assert_eq!(row.bit_depth, Some(24));
+        assert_eq!(row.channels, Some(2));
+        assert!(get_track_audio_row(&conn, 999_999).unwrap().is_none());
     }
 }
 
