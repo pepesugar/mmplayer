@@ -39,11 +39,13 @@ pub fn run() {
             if marked > 0 {
                 eprintln!("mark_missing_tracks: помечено недоступных треков: {marked}");
             }
+            let saved_dsp_state = commands::load_persisted_dsp_state(&conn);
             app.manage(AppState::new(conn));
 
             // Плеер — ОТДЕЛЬНЫЙ managed state (не внутри AppState: не смешивать
             // Mutex<Connection> с аудио-состоянием; порядок локов: БД → плеер).
             let player = PlayerHandle::spawn();
+            player.set_dsp_state(saved_dsp_state);
             app.manage(player.clone());
 
             // Emitter-поток — единственный потребитель take_event (обязательство
@@ -101,6 +103,10 @@ pub fn run() {
             commands::remove_from_queue,
             commands::move_queue_item,
             commands::clear_queue,
+
+            // DSP и 10-полосный эквалайзер.
+            commands::get_dsp_state,
+            commands::set_dsp_state,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

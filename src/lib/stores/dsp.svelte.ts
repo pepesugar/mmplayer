@@ -4,6 +4,21 @@ import { clamp } from "$lib/utils/format";
 
 const DEFAULT_BANDS = () => EQ_FREQUENCIES.map(() => 0);
 
+function roundTenth(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+/**
+ * Formats an EQ band gain in dB for compact tabular readout:
+ * integers without trailing ".0", halves with one decimal ("+3.5", "-0.5", "0").
+ */
+export function formatBandDb(db: number): string {
+  const rounded = roundTenth(Number.isFinite(db) ? db : 0);
+  if (Object.is(rounded, -0) || rounded === 0) return "0";
+  const text = Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1);
+  return rounded > 0 ? `+${text}` : text;
+}
+
 export class DspStore {
   bypass = $state<boolean>(true);
   crossfadeSec = $state<number>(2.0);
@@ -17,6 +32,27 @@ export class DspStore {
     bands: [...this.bands],
   });
 
+  async init(): Promise<void> {
+    const saved = await api.loadDspState();
+    if (!saved) return;
+    this.hydrate(saved);
+  }
+
+  hydrate(state: DspState): void {
+    this.bypass = Boolean(state.bypass);
+    this.crossfadeSec = roundTenth(
+      clamp(Number.isFinite(state.crossfadeSec) ? state.crossfadeSec : 2.0, 0, 12)
+    );
+    this.preampDb = roundTenth(
+      clamp(Number.isFinite(state.preampDb) ? state.preampDb : 0.0, -12, 12)
+    );
+    this.bands = EQ_FREQUENCIES.map((_, idx) => {
+      const raw = state.bands?.[idx];
+      const finite = typeof raw === "number" && Number.isFinite(raw) ? raw : 0;
+      return roundTenth(clamp(finite, -12, 12));
+    });
+  }
+
   setBypass(bypass: boolean): void {
     this.bypass = bypass;
     void api.syncDspState(this.snapshot);
@@ -27,21 +63,25 @@ export class DspStore {
   }
 
   setCrossfade(sec: number): void {
-    this.crossfadeSec = Math.round(clamp(sec, 0, 12) * 10) / 10;
+    this.crossfadeSec = roundTenth(clamp(sec, 0, 12));
     void api.syncDspState(this.snapshot);
   }
 
   setPreamp(db: number): void {
-    this.preampDb = Math.round(clamp(db, -12, 12) * 10) / 10;
+    this.preampDb = roundTenth(clamp(db, -12, 12));
     if (this.preampDb !== 0 && this.bypass) {
       this.bypass = false;
     }
     void api.syncDspState(this.snapshot);
   }
 
+  stepPreamp(delta: number): void {
+    this.setPreamp(this.preampDb + delta);
+  }
+
   setBand(index: number, db: number): void {
     if (index < 0 || index >= this.bands.length) return;
-    const clamped = Math.round(clamp(db, -12, 12) * 10) / 10;
+    const clamped = roundTenth(clamp(db, -12, 12));
     const next = [...this.bands];
     next[index] = clamped;
     this.bands = next;
@@ -49,6 +89,10 @@ export class DspStore {
       this.bypass = false;
     }
     void api.syncDspState(this.snapshot);
+  }
+
+  resetBand(index: number): void {
+    this.setBand(index, 0);
   }
 
   reset(): void {

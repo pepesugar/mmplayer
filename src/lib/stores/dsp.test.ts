@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DspStore } from "./dsp.svelte";
+import { DspStore, formatBandDb } from "./dsp.svelte";
 
 describe("DspStore", () => {
   it("starts in Bypass mode with 10 flat bands", () => {
@@ -19,11 +19,43 @@ describe("DspStore", () => {
     store.setPreamp(-18);
     expect(store.preampDb).toBe(-12);
 
+    store.stepPreamp(0.5);
+    expect(store.preampDb).toBe(-11.5);
+    store.stepPreamp(-2);
+    expect(store.preampDb).toBe(-12);
+
     store.setCrossfade(15);
     expect(store.crossfadeSec).toBe(12);
+
+    store.resetBand(0);
+    expect(store.bands[0]).toBe(0);
 
     store.reset();
     expect(store.preampDb).toBe(0);
     expect(store.bands.every((b) => b === 0)).toBe(true);
+  });
+
+  it("hydrates persisted DSP state with clamping and 10-band normalization", () => {
+    const store = new DspStore();
+    store.hydrate({
+      bypass: false,
+      crossfadeSec: 4.5,
+      preampDb: -15,
+      bands: [2.5, 18, Number.NaN, -3.5],
+    });
+    expect(store.bypass).toBe(false);
+    expect(store.crossfadeSec).toBe(4.5);
+    expect(store.preampDb).toBe(-12);
+    expect(store.bands).toEqual([2.5, 12, 0, -3.5, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it("formats band dB values cleanly with half-step precision", () => {
+    expect(formatBandDb(0)).toBe("0");
+    expect(formatBandDb(-0)).toBe("0");
+    expect(formatBandDb(3)).toBe("+3");
+    expect(formatBandDb(-4)).toBe("-4");
+    expect(formatBandDb(1.5)).toBe("+1.5");
+    expect(formatBandDb(-0.5)).toBe("-0.5");
+    expect(formatBandDb(Number.NaN)).toBe("0");
   });
 });
