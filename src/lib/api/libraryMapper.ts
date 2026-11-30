@@ -37,6 +37,12 @@ function getMonogram(label: string): string {
   return `${words[0][0] ?? ""}${words[1][0] ?? ""}`.toUpperCase();
 }
 
+/// Публичный URL процедурной обложки-заглушки — для fallback-действия `coverFallback`
+/// при ошибках загрузки реальных обложек.
+export function proceduralCoverUrl(label: string, key?: string): string {
+  return makeProceduralCover(key ?? `fallback:${label.toLowerCase()}`, label).coverUrl;
+}
+
 function makeProceduralCover(
   key: string,
   label: string,
@@ -44,8 +50,7 @@ function makeProceduralCover(
 ): {
   coverUrl: string;
   accentColor: string;
-} {
-  const hash = stableHash(key);
+} {  const hash = stableHash(key);
   const colors = PALETTE[hash % PALETTE.length];
   const secondary = PALETTE[(hash + 3) % PALETTE.length];
   const variant = hash % 3;
@@ -149,7 +154,31 @@ export function buildLibraryFromTrackItems(
       });
     }
 
-    const albumKey = `${artistKey}::${albumTitle.toLowerCase()}`;
+    // Исполнитель альбома (из БД — albums.artist_id) может отличаться от
+    // исполнителя трека (feat./сборники): для него нужна собственная сущность.
+    const albumArtistName = item.albumArtistName?.trim() || artistName;
+    const albumArtistKey = albumArtistName.toLowerCase();
+    let albumArtistId = artistIdByKey.get(albumArtistKey);
+    if (albumArtistId === undefined) {
+      albumArtistId = nextArtistId++;
+      artistIdByKey.set(albumArtistKey, albumArtistId);
+      const art = makeProceduralCover(`artist:${albumArtistKey}`, albumArtistName);
+      artistMap.set(albumArtistId, {
+        id: albumArtistId,
+        name: albumArtistName,
+        coverUrl: art.coverUrl,
+        accentColor: art.accentColor,
+        albumIds: new Set(),
+        trackCount: 0,
+      });
+    }
+
+    // Группировка альбомов: DB albumId (стабильная идентичность альбома,
+    // независимо от исполнителей треков); без него — прежний ключ.
+    const albumKey =
+      item.albumId !== null && item.albumId !== undefined
+        ? `db:${item.albumId}`
+        : `${albumArtistKey}::${albumTitle.toLowerCase()}`;
     let albumId = albumIdByKey.get(albumKey);
     if (albumId === undefined) {
       albumId = nextAlbumId++;
@@ -160,8 +189,8 @@ export function buildLibraryFromTrackItems(
       albumMap.set(albumId, {
         id: albumId,
         title: albumTitle,
-        artistId,
-        artistName,
+        artistId: albumArtistId,
+        artistName: albumArtistName,
         year: item.year,
         coverUrl: art.coverUrl,
         accentColor: art.accentColor,
@@ -170,6 +199,7 @@ export function buildLibraryFromTrackItems(
         isFavorite: favoriteAlbumIds.has(albumId),
         addedAt: syntheticIso,
       });
+      artistMap.get(albumArtistId)!.albumIds.add(albumId);
     }
 
     const artistEntry = artistMap.get(artistId)!;

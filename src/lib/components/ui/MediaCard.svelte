@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "$lib/components/ui/Icon.svelte";
+  import { coverFallback } from "$lib/utils/coverFallback";
   import { heroStore } from "$lib/stores/hero.svelte";
 
   interface Props {
@@ -66,6 +67,7 @@
         alt={title}
         class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
         loading="lazy"
+        use:coverFallback={title}
       />
     {:else}
       <div

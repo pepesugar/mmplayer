@@ -209,6 +209,8 @@ pub struct TrackRecord {
     pub path: String,
     pub title: String,
     pub artist: Option<String>,
+    /// Исполнитель альбома из тегов (TPE2 / ALBUMARTIST).
+    pub album_artist: Option<String>,
     pub album: Option<String>,
     pub year: Option<i64>,
     pub disc_number: Option<i64>,
@@ -328,6 +330,10 @@ pub struct TrackItem {
     pub title: String,
     pub artist_name: String,
     pub album_title: String,
+    /// id альбома в БД (группировка альбомов, отличная от исполнителя трека).
+    pub album_id: Option<i64>,
+    /// Исполнитель альбома (из albums.artist_id), может отличаться от artist_name.
+    pub album_artist_name: Option<String>,
     pub format: String,
     pub duration_ms: i64,
     pub file_size: i64,
@@ -339,8 +345,7 @@ pub struct TrackItem {
 
 const TRACK_COLUMNS: &str = "t.id, t.path, t.title, t.artist_name, t.album_title, \
      t.format, t.duration_ms, t.file_size, t.track_number, t.year, t.available, \
-     a.cover_path";
-
+     a.cover_path, t.album_id, aa.name";
 
 fn track_from_row(row: &rusqlite::Row<'_>) -> Result<TrackItem, rusqlite::Error> {
     Ok(TrackItem {
@@ -356,7 +361,8 @@ fn track_from_row(row: &rusqlite::Row<'_>) -> Result<TrackItem, rusqlite::Error>
         year: row.get(9)?,
         available: row.get::<_, i64>(10)? != 0,
         cover_path: row.get(11)?,
-
+        album_id: row.get(12)?,
+        album_artist_name: row.get(13)?,
     })
 }
 
@@ -365,7 +371,7 @@ pub fn list_tracks(conn: &Connection, limit: i64) -> Result<Vec<TrackItem>, rusq
     let sql = format!(
         "SELECT {TRACK_COLUMNS} FROM tracks t
          LEFT JOIN albums a ON a.id = t.album_id
-
+         LEFT JOIN artists aa ON aa.id = a.artist_id
          ORDER BY t.artist_name COLLATE NOCASE, t.album_title COLLATE NOCASE,
                   t.disc_number, t.track_number, t.title COLLATE NOCASE
          LIMIT ?1"
@@ -418,7 +424,7 @@ pub fn search_tracks(conn: &Connection, query: &str, limit: i64) -> Result<Vec<T
         "SELECT {TRACK_COLUMNS} FROM tracks_fts f
          JOIN tracks t ON t.id = f.rowid
          LEFT JOIN albums a ON a.id = t.album_id
-
+         LEFT JOIN artists aa ON aa.id = a.artist_id
          WHERE tracks_fts MATCH ?1
          ORDER BY rank
          LIMIT ?2"
@@ -742,6 +748,7 @@ mod tests {
             path: path.to_string(),
             title: "Трек".into(),
             artist: Some("Артист".into()),
+            album_artist: None,
             album: Some("Альбом".into()),
             year: Some(2024),
             disc_number: Some(1),
