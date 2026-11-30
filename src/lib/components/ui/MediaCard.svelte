@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "$lib/components/ui/Icon.svelte";
+  import { heroStore } from "$lib/stores/hero.svelte";
 
   interface Props {
     title: string;
@@ -8,6 +9,7 @@
     circular?: boolean;
     placeholderIcon?: string;
     showShuffle?: boolean;
+    heroKey?: string;
     onOpen: () => void;
     onPlay: () => void;
     onShuffle?: () => void;
@@ -21,24 +23,42 @@
     circular = false,
     placeholderIcon = "album",
     showShuffle = false,
+    heroKey,
     onOpen,
     onPlay,
     onShuffle,
     onSubtitleClick,
   }: Props = $props();
+
+  let coverEl = $state<HTMLDivElement | null>(null);
+  const coverHidden = $derived(heroStore.isCoverHidden(heroKey));
+
+  function handleOpen() {
+    if (heroKey && coverEl) {
+      heroStore.captureSource(heroKey, coverEl, {
+        coverUrl,
+        placeholderIcon,
+        circular,
+        alt: title,
+      });
+    }
+    onOpen();
+  }
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="m3-card group flex cursor-pointer flex-col gap-2.5 rounded-2xl border p-3 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg"
-  onclick={onOpen}
+  onclick={handleOpen}
 >
   <div
+    bind:this={coverEl}
+    data-hero-source={heroKey}
     class="relative aspect-square w-full overflow-hidden border"
     class:rounded-full={circular}
     class:rounded-xl={!circular}
-    style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
+    style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant); visibility: {coverHidden ? 'hidden' : 'visible'};"
   >
     {#if coverUrl}
       <img

@@ -2,6 +2,7 @@
   import Icon from "$lib/components/ui/Icon.svelte";
   import MediaCard from "$lib/components/ui/MediaCard.svelte";
   import ViewModeMenu from "$lib/components/ui/ViewModeMenu.svelte";
+  import { heroStore } from "$lib/stores/hero.svelte";
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
@@ -12,6 +13,17 @@
   function playAlbum(albumId: number) {
     const tracks = libraryStore.getAlbumTracks(albumId);
     if (tracks.length > 0) playerStore.playTracks(tracks, 0, { shuffle: false });
+  }
+
+  function openAlbumFromRow(album: (typeof albums)[number]) {
+    const key = `release:album:${album.id}`;
+    heroStore.captureSourceByKey(key, {
+      coverUrl: album.coverUrl,
+      placeholderIcon: "album",
+      circular: false,
+      alt: album.title,
+    });
+    modalStore.openRelease(String(album.id), "album");
   }
 </script>
 
@@ -49,6 +61,7 @@
             title={album.title}
             subtitle={album.artistName}
             coverUrl={album.coverUrl}
+            heroKey={`release:album:${album.id}`}
             onOpen={() => modalStore.openRelease(String(album.id), "album")}
             onPlay={() => playAlbum(album.id)}
             onSubtitleClick={() => modalStore.openArtist(album.artistId, "tracks")}
@@ -60,13 +73,18 @@
     <div class="flex-1 overflow-y-auto px-6 py-3">
       <div class="space-y-1">
         {#each albums as album (album.id)}
+          {@const rowHeroKey = `release:album:${album.id}`}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             class="group flex cursor-pointer items-center gap-3.5 rounded-xl px-3 py-2 transition-colors hover:bg-[var(--md-sys-color-surface-container-high)]"
-            onclick={() => modalStore.openRelease(String(album.id), "album")}
+            onclick={() => openAlbumFromRow(album)}
           >
-            <div class="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border" style="border-color: var(--md-sys-color-outline-variant);">
+            <div
+              data-hero-source={rowHeroKey}
+              class="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border"
+              style="border-color: var(--md-sys-color-outline-variant); visibility: {heroStore.isCoverHidden(rowHeroKey) ? 'hidden' : 'visible'};"
+            >
               {#if album.coverUrl}
                 <img src={album.coverUrl} alt={album.title} class="h-full w-full object-cover" loading="lazy" />
               {:else}

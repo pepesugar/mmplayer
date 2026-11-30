@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+import { HeroTransitionStore } from "./hero.svelte";
+
+function makeMockElement(rect: {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}): HTMLElement {
+  return {
+    getBoundingClientRect: () => ({
+      ...rect,
+      right: rect.left + rect.width,
+      bottom: rect.top + rect.height,
+      x: rect.left,
+      y: rect.top,
+      toJSON: () => rect,
+    }),
+  } as unknown as HTMLElement;
+}
+
+describe("HeroTransitionStore", () => {
+  it("captures a source cover and launches an expand flight when matching target mounts", () => {
+    const store = new HeroTransitionStore();
+    const sourceEl = makeMockElement({ left: 24, top: 640, width: 48, height: 48 });
+    const targetEl = makeMockElement({ left: 160, top: 120, width: 380, height: 380 });
+
+    store.captureSource("player:fullscreen", sourceEl, {
+      coverUrl: "cover://1",
+      placeholderIcon: "album",
+      circular: false,
+      alt: "Album",
+    });
+    expect(store.hasPending("player:fullscreen")).toBe(true);
+    expect(store.isExpandActive()).toBe(true);
+    expect(store.isTargetHidden("player:fullscreen")).toBe(true);
+    expect(store.activeFlight).toBeNull();
+
+    const cleanup = store.registerTarget("player:fullscreen", targetEl, {
+      coverUrl: "cover://1",
+      placeholderIcon: "album",
+      circular: false,
+      alt: "Album",
+    });
+
+    expect(store.hasPending("player:fullscreen")).toBe(false);
+    expect(store.isExpandActive()).toBe(true);
+    expect(store.activeFlight).not.toBeNull();
+    expect(store.activeFlight?.direction).toBe("expand");
+    expect(store.activeFlight?.fromRect).toEqual({
+      left: 24,
+      top: 640,
+      width: 48,
+      height: 48,
+    });
+    expect(store.activeFlight?.toRect).toEqual({
+      left: 160,
+      top: 120,
+      width: 380,
+      height: 380,
+    });
+    expect(store.isCoverHidden("player:fullscreen")).toBe(true);
+    expect(store.isCoverHidden("release:album:1")).toBe(false);
+
+    store.completeFlight(store.activeFlight!.id);
+    expect(store.activeFlight).toBeNull();
+    expect(store.isCoverHidden("player:fullscreen")).toBe(false);
+
+    cleanup();
+  });
+
+  it("ignores mismatched keys and zero-size elements safely", () => {
+    const store = new HeroTransitionStore();
+    const zeroEl = makeMockElement({ left: 0, top: 0, width: 0, height: 0 });
+    store.captureSource("release:album:1", zeroEl, { coverUrl: null });
+    expect(store.hasPending()).toBe(false);
+
+    const sourceEl = makeMockElement({ left: 10, top: 10, width: 120, height: 120 });
+    const otherTargetEl = makeMockElement({ left: 200, top: 80, width: 256, height: 256 });
+    store.captureSource("release:album:1", sourceEl, { coverUrl: "cover://a" });
+
+    const cleanup = store.registerTarget("release:album:2", otherTargetEl, {
+      coverUrl: "cover://b",
+    });
+    expect(store.activeFlight).toBeNull();
+
+    store.reset();
+    expect(store.hasPending()).toBe(false);
+    cleanup();
+  });
+});
