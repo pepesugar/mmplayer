@@ -428,7 +428,10 @@ export class PlayerStore {
   private onTrackActivated(trackId: number): void {
     const track = libraryStore.getTrackById(trackId);
     if (track) {
-      themeStore.setSeedHex(track.albumAccentColor);
+      void themeStore.setSeedFromCover(
+        track.albumCoverUrl,
+        track.albumAccentColor
+      );
     }
     void this.loadLyrics(trackId);
   }

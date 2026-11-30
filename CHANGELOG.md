@@ -2,6 +2,15 @@
 
 Все значимые изменения проекта MMPlayer документируются в этом файле.
 
+## 3.1.0 — 2026-11-30
+
+### Добавлено
+- **Акцентный цвет темы из обложки альбома:**
+  - Новый модуль `src/lib/theme/coverAccent.ts`: определение реальной обложки (`isRealAlbumCoverUrl`), даунскейлинг изображения на offscreen `<canvas>` до 64×64 (`computeSampleSize`), извлечение оптимального M3-цвета через `QuantizerCelebi` + `Score` из `@material/material-color-utilities` (`extractAccentFromImageBytes`) и кэширование результатов с дедупликацией параллельных запросов (`extractAccentFromCoverUrl`, `getCachedCoverAccent`).
+  - `src/lib/stores/theme.svelte.ts`: добавлен `ThemeStore.setSeedFromCover(coverUrl, fallbackHex)` с защитой от гонок при быстром переключении треков (`seedRequestSeq`) и сохранением сгенерированного цвета альбома при отсутствии обложки, ошибке загрузки или монохромном изображении.
+  - `src/lib/stores/player.svelte.ts` и `src/routes/+layout.svelte`: переключение темы при активации трека и обновлении `playerStore.currentTrack` переведено на `themeStore.setSeedFromCover`. Плейлисты не изменялись.
+  - Покрыто юнит-тестами в `src/lib/theme/coverAccent.test.ts` (11 тестов) и `src/lib/stores/theme.test.ts` (6 тестов).
+
 ## 3.0.0 — 2026-11-30
 
 ### Исправлено

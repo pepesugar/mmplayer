@@ -1,5 +1,10 @@
 import { api } from "$lib/api/client";
 import {
+  extractAccentFromCoverUrl,
+  getCachedCoverAccent,
+  isRealAlbumCoverUrl,
+} from "$lib/theme/coverAccent";
+import {
   DEFAULT_SEED_HEX,
   applyM3Tokens,
   generateM3Tokens,
@@ -7,7 +12,11 @@ import {
 } from "$lib/theme/m3";
 import type { DynamicColorScope, ThemeMode } from "$lib/types";
 
-class ThemeStore {
+export type CoverAccentExtractor = (
+  coverUrl: string | null | undefined
+) => Promise<string | null>;
+
+export class ThemeStore {
   mode = $state<ThemeMode>(api.loadThemeMode());
   dynamicScope = $state<DynamicColorScope>(api.loadDynamicColorScope());
   seedHex = $state<string>(DEFAULT_SEED_HEX);
@@ -26,6 +35,8 @@ class ThemeStore {
   );
 
   private mediaCleanup: (() => void) | null = null;
+  private seedRequestSeq = 0;
+  private activeCoverUrl: string | null = null;
 
   init(): () => void {
     this.apply();
@@ -58,14 +69,70 @@ class ThemeStore {
   }
 
   setSeedHex(hex: string | null | undefined): void {
-    const next = hex && hex.startsWith("#") ? hex : DEFAULT_SEED_HEX;
-    if (this.seedHex === next) return;
-    this.seedHex = next;
-    this.apply();
+    this.seedRequestSeq += 1;
+    this.activeCoverUrl = null;
+    this.applySeedHex(hex);
+  }
+
+  /**
+   * Updates the M3 theme seed color from a real album cover image.
+   * When the album has no real cover (null or procedural SVG stub), or when
+   * extraction fails / yields no chromatic color, keeps `fallbackHex`
+   * (the generated album accent color).
+   */
+  async setSeedFromCover(
+    coverUrl: string | null | undefined,
+    fallbackHex: string | null | undefined,
+    extractor: CoverAccentExtractor = extractAccentFromCoverUrl
+  ): Promise<string> {
+    const seq = ++this.seedRequestSeq;
+    const fallback =
+      fallbackHex && fallbackHex.startsWith("#")
+        ? fallbackHex
+        : DEFAULT_SEED_HEX;
+
+    if (!isRealAlbumCoverUrl(coverUrl)) {
+      this.activeCoverUrl = null;
+      this.applySeedHex(fallback);
+      return fallback;
+    }
+
+    if (extractor === extractAccentFromCoverUrl) {
+      const cached = getCachedCoverAccent(coverUrl);
+      if (cached !== undefined) {
+        this.activeCoverUrl = coverUrl;
+        const resolved = cached ?? fallback;
+        this.applySeedHex(resolved);
+        return resolved;
+      }
+    }
+
+    const isSameCover = this.activeCoverUrl === coverUrl;
+    this.activeCoverUrl = coverUrl;
+    if (!isSameCover) {
+      this.applySeedHex(fallback);
+    }
+
+    const extracted = await extractor(coverUrl);
+    if (seq !== this.seedRequestSeq) {
+      return this.seedHex;
+    }
+
+    const finalHex =
+      extracted && extracted.startsWith("#") ? extracted : fallback;
+    this.applySeedHex(finalHex);
+    return finalHex;
   }
 
   apply(): void {
     applyM3Tokens(this.tokens, this.isDark);
+  }
+
+  private applySeedHex(hex: string | null | undefined): void {
+    const next = hex && hex.startsWith("#") ? hex : DEFAULT_SEED_HEX;
+    if (this.seedHex === next) return;
+    this.seedHex = next;
+    this.apply();
   }
 }
 
