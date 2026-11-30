@@ -132,7 +132,7 @@
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div
-              class="group flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 transition-colors"
+              class="group flex cursor-pointer items-center gap-4 rounded-xl px-3 py-2.5 transition-colors"
               style="background-color: {isActive
                 ? 'var(--md-sys-color-primary-container)'
                 : 'transparent'}; color: {isActive
@@ -141,7 +141,7 @@
               class:hover:bg-[var(--md-sys-color-surface-container-high)]={!isActive}
               onclick={() => playerStore.playTracks(release.tracks, idx, { shuffle: false })}
             >
-              <div class="flex w-7 shrink-0 items-center justify-center">
+              <div class="flex w-8 shrink-0 items-center justify-center">
                 {#if isActive && playerStore.isPlaying}
                   <Icon name="graphic_eq" size={18} />
                 {:else}

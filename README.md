@@ -88,7 +88,7 @@ mmplayer/
 │   │   ├── stores/             # Реактивные сторы (Svelte 5 runes): library, player, theme, modal, dsp, hero
 │   │   ├── theme/              # Генератор M3 HCT-палитры (@material/material-color-utilities)
 │   │   ├── types/              # Строгие TypeScript-модели фонотеки, плеера и DSP
-│   │   └── utils/              # Форматирование длительности, склонения, синхронизация текста, M3-анимации (motion)
+│   │   └── utils/              # Форматирование длительности, склонения, синхронизация текста, M3-анимации (motion), хелперы виртуализации (virtualTracks)
 │   └── routes/                 # Корневой layout и главная страница SPA
 ├── static/
 │   └── fonts/                  # Локальный шрифт material-symbols-rounded.woff2
