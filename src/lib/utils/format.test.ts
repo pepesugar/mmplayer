@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   clamp,
   findActiveLyricIndex,
+  formatAudioMetadata,
+  formatChannelMode,
   formatDuration,
+  formatSampleRate,
   pluralize,
 } from "./format";
 
@@ -60,5 +63,61 @@ describe("clamp", () => {
     expect(clamp(5, 0, 10)).toBe(5);
     expect(clamp(-3, 0, 10)).toBe(0);
     expect(clamp(15, 0, 10)).toBe(10);
+  });
+});
+
+describe("audio metadata formatting", () => {
+  it("formats sample rates cleanly", () => {
+    expect(formatSampleRate(44100)).toBe("44.1kHz");
+    expect(formatSampleRate(48000)).toBe("48kHz");
+    expect(formatSampleRate(96000)).toBe("96kHz");
+    expect(formatSampleRate(null)).toBeNull();
+    expect(formatSampleRate(0)).toBeNull();
+  });
+
+  it("formats channel counts to channel mode labels", () => {
+    expect(formatChannelMode(1)).toBe("Mono");
+    expect(formatChannelMode(2)).toBe("Stereo");
+    expect(formatChannelMode(6)).toBe("5.1");
+    expect(formatChannelMode(8)).toBe("7.1");
+    expect(formatChannelMode(4)).toBe("4ch");
+    expect(formatChannelMode(null)).toBeNull();
+  });
+
+  it("formats lossless FLAC metadata with bit depth, sample rate, bitrate, and channels", () => {
+    expect(
+      formatAudioMetadata({
+        codec: "FLAC",
+        bitDepth: 16,
+        sampleRate: 44100,
+        bitrateKbps: 950,
+        channels: 2,
+      })
+    ).toBe("FLAC 16bit/44.1kHz · 950 kbps · Stereo");
+  });
+
+  it("formats lossy MP3 metadata with bitrate, sample rate, and channels", () => {
+    expect(
+      formatAudioMetadata({
+        format: "mp3",
+        bitDepth: null,
+        sampleRate: 44100,
+        bitrateKbps: 320,
+        channels: 2,
+      })
+    ).toBe("MP3 · 320 kbps · 44.1kHz · Stereo");
+  });
+
+  it("omits missing fields cleanly", () => {
+    expect(
+      formatAudioMetadata({
+        format: "flac",
+        bitDepth: 16,
+        sampleRate: 44100,
+        bitrateKbps: null,
+        channels: 2,
+      })
+    ).toBe("FLAC 16bit/44.1kHz · Stereo");
+    expect(formatAudioMetadata({ format: "opus" })).toBe("OPUS");
   });
 });

@@ -1,5 +1,5 @@
 import { heroStore } from "$lib/stores/hero.svelte";
-import type { ArtistTab, ModalEntry, ReleaseKind, SettingsTab } from "$lib/types";
+import type { ArtistTab, FavoritesTab, ModalEntry, ReleaseKind, SettingsTab } from "$lib/types";
 
 export class ModalStore {
   stack = $state<ModalEntry[]>([]);
@@ -24,8 +24,14 @@ export class ModalStore {
     this.stack = [...this.stack, entry];
   }
 
-  openRelease(releaseId: string, kind: ReleaseKind): void {
-    this.push({ type: "release", releaseId, kind });
+  openRelease(releaseId: string, kind: ReleaseKind, tab?: FavoritesTab): void {
+    this.push(tab ? { type: "release", releaseId, kind, tab } : { type: "release", releaseId, kind });
+  }
+
+  setReleaseTab(tab: FavoritesTab): void {
+    const top = this.current;
+    if (!top || top.type !== "release") return;
+    this.stack = [...this.stack.slice(0, -1), { ...top, tab }];
   }
 
   openArtist(artistId: number, tab: ArtistTab = "tracks"): void {

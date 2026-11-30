@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { LibraryStore } from "./library.svelte";
+import type { Album } from "$lib/types";
+import { LibraryStore, sortAlbums } from "./library.svelte";
 
 describe("LibraryStore", () => {
   it("limits recent albums to 7 sorted by addedAt descending", () => {
@@ -51,5 +52,118 @@ describe("LibraryStore", () => {
     expect(created).not.toBeNull();
     expect(created?.trackIds).toContain(target.id);
     expect(store.addTrackToPlaylist(created!.id, target.id)).toBe(false);
+  });
+
+  it("sorts albums by title (1-..., A-Z, А-Я), artist, and recording year", () => {
+    const makeAlbum = (
+      id: number,
+      title: string,
+      artistName: string,
+      year: number | null
+    ): Album => ({
+      id,
+      title,
+      artistId: id,
+      artistName,
+      year,
+      coverUrl: null,
+      accentColor: "#888888",
+      trackCount: 1,
+      totalDurationMs: 180_000,
+      isFavorite: false,
+      addedAt: `2026-01-0${id}T00:00:00.000Z`,
+    });
+
+    const sample: Album[] = [
+      makeAlbum(1, "Звезда", "Кино", 1989),
+      makeAlbum(2, "boy", "2hollis", 2024),
+      makeAlbum(3, "10th Symphony", "Various", null),
+      makeAlbum(4, "2nd Floor", "Alpha", 2010),
+      makeAlbum(5, "Ария", "Кино", 1988),
+      makeAlbum(6, "Abbey Road", "The Beatles", 1969),
+    ];
+
+    // Title ascending: natural numeric (2 before 10), then A-Z, then А-Я
+    const byTitleAsc = sortAlbums(sample, "title", "asc").map((a) => a.title);
+    expect(byTitleAsc).toEqual([
+      "2nd Floor",
+      "10th Symphony",
+      "Abbey Road",
+      "boy",
+      "Ария",
+      "Звезда",
+    ]);
+
+    // Artist ascending (tie-broken by title)
+    const byArtistAsc = sortAlbums(sample, "artist", "asc").map(
+      (a) => `${a.artistName} — ${a.title}`
+    );
+    expect(byArtistAsc).toEqual([
+      "2hollis — boy",
+      "Alpha — 2nd Floor",
+      "The Beatles — Abbey Road",
+      "Various — 10th Symphony",
+      "Кино — Ария",
+      "Кино — Звезда",
+    ]);
+
+    // Recording year descending (newest first; null year always last)
+    const byYearDesc = sortAlbums(sample, "year", "desc").map((a) => a.year);
+    expect(byYearDesc).toEqual([2024, 2010, 1989, 1988, 1969, null]);
+
+    // Recording year ascending (oldest first; null year STILL last)
+    const byYearAsc = sortAlbums(sample, "year", "asc").map((a) => a.year);
+    expect(byYearAsc).toEqual([1969, 1988, 1989, 2010, 2024, null]);
+
+    // Store toggleAlbumSort defaults to desc for year and flips on repeat click
+    const store = new LibraryStore();
+    expect(store.albumSortField).toBe("title");
+    expect(store.albumSortDir).toBe("asc");
+
+    store.toggleAlbumSort("year");
+    expect(store.albumSortField).toBe("year");
+    expect(store.albumSortDir).toBe("desc");
+
+    store.toggleAlbumSort("year");
+    expect(store.albumSortDir).toBe("asc");
+
+    store.toggleAlbumSort("artist");
+    expect(store.albumSortField).toBe("artist");
+    expect(store.albumSortDir).toBe("asc");
+  });
+
+  it("syncs favorite tracks and albums with the pre-seeded Favorites playlist", () => {
+    const store = new LibraryStore();
+    expect(store.playlists[0]?.isFavorites).toBe(true);
+    expect(store.favoritesPlaylist?.id).toBe("favorites");
+
+    // Pick a track that is not currently favorite
+    const nonFavTrack = store.tracks.find((t) => !t.isFavorite)!;
+    store.toggleTrackFavorite(nonFavTrack.id);
+    expect(store.getTrackById(nonFavTrack.id)?.isFavorite).toBe(true);
+    expect(store.favoritesPlaylist?.trackIds[0]).toBe(nonFavTrack.id);
+
+    // Unliking removes it from the Favorites playlist
+    store.toggleTrackFavorite(nonFavTrack.id);
+    expect(store.getTrackById(nonFavTrack.id)?.isFavorite).toBe(false);
+    expect(store.favoritesPlaylist?.trackIds).not.toContain(nonFavTrack.id);
+
+    // Adding via playlist menu to "favorites" also marks track as favorite
+    expect(store.addTrackToPlaylist("favorites", nonFavTrack.id)).toBe(true);
+    expect(store.getTrackById(nonFavTrack.id)?.isFavorite).toBe(true);
+    expect(store.addTrackToPlaylist("favorites", nonFavTrack.id)).toBe(false);
+
+    // Creating a new playlist keeps Favorites first
+    store.createPlaylist("После избранного");
+    expect(store.playlists[0]?.isFavorites).toBe(true);
+    expect(store.playlists[1]?.name).toBe("После избранного");
+
+    // Toggling album favorite updates favoriteAlbums (newest first)
+    const nonFavAlbum = store.albums.find((a) => !a.isFavorite)!;
+    store.toggleReleaseFavorite(String(nonFavAlbum.id), "album");
+    expect(store.favoriteAlbums[0]?.id).toBe(nonFavAlbum.id);
+
+    store.toggleReleaseFavorite(String(nonFavAlbum.id), "album");
+    expect(store.favoriteAlbums.some((a) => a.id === nonFavAlbum.id)).toBe(false);
   });
 });

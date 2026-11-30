@@ -6,7 +6,11 @@
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
-  import { findActiveLyricIndex, formatDuration } from "$lib/utils/format";
+  import {
+    findActiveLyricIndex,
+    formatAudioMetadata,
+    formatDuration,
+  } from "$lib/utils/format";
   import { coverFallback } from "$lib/utils/coverFallback";
   import { m3EmphasizedEase } from "$lib/utils/motion";
 
@@ -15,6 +19,20 @@
   const track = $derived(playerStore.currentTrack);
   const coverHidden = $derived(heroStore.isTargetHidden(HERO_KEY));
   const lyrics = $derived(playerStore.currentLyrics);
+  const audioMetadataText = $derived.by(() => {
+    if (!track) return "";
+    const info =
+      playerStore.currentAudioInfo?.trackId === track.id
+        ? playerStore.currentAudioInfo
+        : null;
+    return formatAudioMetadata({
+      codec: info?.codec ?? track.format,
+      bitDepth: info?.bitDepth ?? track.bitDepth,
+      sampleRate: info?.sampleRate ?? track.sampleRate,
+      bitrateKbps: info?.bitrateKbps ?? track.bitrateKbps,
+      channels: info?.channels ?? track.channels,
+    });
+  });
 
   function bindHeroTarget(node: HTMLElement) {
     const cleanup = heroStore.registerTarget(HERO_KEY, node, {
@@ -117,9 +135,9 @@
     <!-- Main Full-Viewport Workspace -->
     <div class="min-h-0 flex-1 overflow-hidden px-16">
       <div class="relative flex h-full w-full items-center">
-        <!-- Left Column: Viewport-scaled Album Cover (glides smoothly between left & center) -->
+        <!-- Left Column: Viewport-scaled Album Cover + Audio Metadata (glides smoothly between left & center) -->
         <div
-          class="flex h-full w-1/2 shrink-0 items-center justify-center transition-transform duration-350"
+          class="flex h-full w-1/2 shrink-0 flex-col items-center justify-center gap-4 transition-transform duration-350"
           style="transform: translateX({playerStore.lyricsVisible ? '0%' : '50%'}); transition-timing-function: cubic-bezier(0.2, 0, 0, 1);"
         >
           <div
@@ -140,6 +158,15 @@
               </div>
             {/if}
           </div>
+
+          {#if audioMetadataText}
+            <p
+              class="tabular-nums text-center text-sm font-medium tracking-wide"
+              style="color: var(--md-sys-color-on-surface-variant); opacity: 0.88;"
+            >
+              {audioMetadataText}
+            </p>
+          {/if}
         </div>
 
         <!-- Right Column: Large Left-Aligned Lyrics with Edge Mask (absolute so fade-out never wraps below cover) -->
@@ -347,8 +374,23 @@
         </div>
       </div>
 
-      <!-- Right Zone: Volume + Audio Panel / EQ -->
+      <!-- Right Zone: Queue + Volume + Audio Panel / EQ -->
       <div class="flex items-center justify-end gap-2.5">
+        <button
+          type="button"
+          class="flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+          style="background-color: {playerStore.queueOpen
+            ? 'var(--md-sys-color-secondary-container)'
+            : 'transparent'}; color: {playerStore.queueOpen
+            ? 'var(--md-sys-color-on-secondary-container)'
+            : 'var(--md-sys-color-on-surface-variant)'};"
+          onclick={() => playerStore.toggleQueue()}
+          title="Очередь воспроизведения"
+          aria-label="Открыть очередь воспроизведения"
+        >
+          <Icon name="queue_music" size={22} />
+        </button>
+
         <button
           type="button"
           class="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-white/10"

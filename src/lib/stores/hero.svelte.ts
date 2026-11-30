@@ -116,6 +116,7 @@ function isRectVisibleInBounds(rect: RectLike, bounds: RectLike): boolean {
 export class HeroTransitionStore {
   activeFlight = $state<ActiveHeroFlight | null>(null);
   private pendingSource = $state<PendingHeroSource | null>(null);
+  private mountedTargetCounts = $state<Record<string, number>>({});
   private targetEntries = new Map<
     string,
     { element: HTMLElement; meta: HeroCoverMeta }
@@ -179,6 +180,7 @@ export class HeroTransitionStore {
     meta: HeroCoverMeta
   ): () => void {
     this.targetEntries.set(key, { element, meta });
+    this.mountedTargetCounts[key] = (this.mountedTargetCounts[key] ?? 0) + 1;
 
     const pending = this.pendingSource;
     if (
@@ -213,10 +215,19 @@ export class HeroTransitionStore {
       }
     }
 
+    let cleaned = false;
     return () => {
+      if (cleaned) return;
+      cleaned = true;
       const current = this.targetEntries.get(key);
       if (current && current.element === element) {
         this.targetEntries.delete(key);
+      }
+      const nextCount = (this.mountedTargetCounts[key] ?? 0) - 1;
+      if (nextCount <= 0) {
+        delete this.mountedTargetCounts[key];
+      } else {
+        this.mountedTargetCounts[key] = nextCount;
       }
     };
   }
@@ -301,11 +312,17 @@ export class HeroTransitionStore {
   }
 
   /**
-   * Returns true if a source cover should be visually hidden during its flight.
+   * Returns true if a source cover should be visually hidden because it is
+   * currently in use by a pending transition, an active flight, or a mounted
+   * destination (modal / fullscreen player).
    */
   isCoverHidden(key: string | undefined): boolean {
-    if (!key || !this.activeFlight) return false;
-    return this.activeFlight.key === key;
+    if (!key) return false;
+    return (
+      this.activeFlight?.key === key ||
+      this.hasPending(key) ||
+      (this.mountedTargetCounts[key] ?? 0) > 0
+    );
   }
 
   /**
@@ -314,7 +331,7 @@ export class HeroTransitionStore {
    */
   isTargetHidden(key: string | undefined): boolean {
     if (!key) return false;
-    return this.isCoverHidden(key) || this.hasPending(key);
+    return this.activeFlight?.key === key || this.hasPending(key);
   }
 }
 

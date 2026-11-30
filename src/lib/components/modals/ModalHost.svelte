@@ -88,7 +88,11 @@
         {#key entryKey}
           <div class="h-full w-full" in:fade={{ duration: 170 }}>
             {#if entry.type === "release"}
-              <ReleaseModalContent releaseId={entry.releaseId} kind={entry.kind} />
+              <ReleaseModalContent
+                releaseId={entry.releaseId}
+                kind={entry.kind}
+                activeTab={entry.tab ?? "tracks"}
+              />
             {:else if entry.type === "artist"}
               <ArtistModalContent artistId={entry.artistId} activeTab={entry.tab} />
             {:else if entry.type === "settings"}

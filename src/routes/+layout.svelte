@@ -39,6 +39,8 @@
         playlistMenuStore.close();
       } else if (playerStore.audioPanelOpen) {
         playerStore.closeAudioPanel();
+      } else if (playerStore.queueOpen) {
+        playerStore.closeQueue();
       } else if (modalStore.isOpen) {
         modalStore.close();
       } else if (playerStore.fullscreenOpen) {

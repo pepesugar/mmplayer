@@ -6,6 +6,8 @@ import type {
   PlaybackProgressPayload,
   PlayerSnapshot,
   PlayerStatePayload,
+  PlaylistItem,
+  QueueSnapshot,
   RepeatMode,
   ScanProgress,
   ScanResult,
@@ -49,6 +51,50 @@ export async function searchTracks(query: string): Promise<TrackItem[]> {
 
 export async function libraryStats(): Promise<LibraryStats> {
   return invoke<LibraryStats>("library_stats");
+}
+
+// ---------------------------------------------------------------------------
+// Плейлисты и «Избранное» (треки + альбомы)
+// ---------------------------------------------------------------------------
+
+export async function listPlaylists(): Promise<PlaylistItem[]> {
+  return invoke<PlaylistItem[]>("list_playlists");
+}
+
+export async function toggleFavoriteTrack(trackId: number): Promise<boolean> {
+  return invoke<boolean>("toggle_favorite_track", { trackId });
+}
+
+export async function listFavoriteAlbums(): Promise<number[]> {
+  return invoke<number[]>("list_favorite_albums");
+}
+
+export async function toggleFavoriteAlbum(albumId: number): Promise<boolean> {
+  return invoke<boolean>("toggle_favorite_album", { albumId });
+}
+
+export async function createPlaylist(
+  name: string,
+  initialTrackId?: number
+): Promise<PlaylistItem> {
+  return invoke<PlaylistItem>("create_playlist", {
+    name,
+    initialTrackId: initialTrackId ?? null,
+  });
+}
+
+export async function addTrackToPlaylist(
+  playlistId: number,
+  trackId: number
+): Promise<boolean> {
+  return invoke<boolean>("add_track_to_playlist", { playlistId, trackId });
+}
+
+export async function removeTrackFromPlaylist(
+  playlistId: number,
+  trackId: number
+): Promise<boolean> {
+  return invoke<boolean>("remove_track_from_playlist", { playlistId, trackId });
 }
 
 export async function onScanProgress(
@@ -126,9 +172,44 @@ export async function playerState(): Promise<PlayerSnapshot> {
   return invoke<PlayerSnapshot>("player_state");
 }
 
+export async function getQueue(): Promise<QueueSnapshot> {
+  return invoke<QueueSnapshot>("get_queue");
+}
+
+export async function enqueueNext(trackIds: number[]): Promise<void> {
+  return invoke<void>("enqueue_next", { trackIds });
+}
+
+export async function playQueueIndex(index: number): Promise<void> {
+  return invoke<void>("play_queue_index", { index });
+}
+
+export async function removeFromQueue(index: number): Promise<void> {
+  return invoke<void>("remove_from_queue", { index });
+}
+
+export async function moveQueueItem(
+  fromIndex: number,
+  toIndex: number
+): Promise<void> {
+  return invoke<void>("move_queue_item", { fromIndex, toIndex });
+}
+
+export async function clearQueue(): Promise<void> {
+  return invoke<void>("clear_queue");
+}
+
 // ---------------------------------------------------------------------------
 // Плеер (фаза 3): подписки на события
 // ---------------------------------------------------------------------------
+
+export async function onQueueChanged(
+  handler: (q: QueueSnapshot) => void
+): Promise<() => void> {
+  return listen<QueueSnapshot>("queue-changed", (event) => {
+    handler(event.payload);
+  });
+}
 
 export async function onPlaybackProgress(
   handler: (p: PlaybackProgressPayload) => void

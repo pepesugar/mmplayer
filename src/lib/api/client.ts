@@ -1,6 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "$lib/api";
-import type { DynamicColorScope, DspState, ThemeMode, TrackLyrics } from "$lib/types";
+import type {
+  DynamicColorScope,
+  DspState,
+  ThemeMode,
+  TrackAudioInfo,
+  TrackLyrics,
+} from "$lib/types";
 import { INITIAL_LYRICS } from "./mockData";
 
 /**
@@ -81,6 +87,14 @@ export const api = {
       "get_track_lyrics",
       { trackId },
       () => (isTauriRuntime() ? null : (INITIAL_LYRICS[trackId] ?? null))
+    );
+  },
+
+  async getTrackAudioInfo(trackId: number): Promise<TrackAudioInfo | null> {
+    return safeInvoke<TrackAudioInfo | null>(
+      "get_track_audio_info",
+      { trackId },
+      () => null
     );
   },
 

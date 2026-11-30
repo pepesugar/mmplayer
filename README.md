@@ -77,11 +77,11 @@ mmplayer/
 ├── src/                        # Frontend (TypeScript + Svelte 5)
 │   ├── app.css                 # M3-токены, Tailwind CSS и Material Symbols Rounded
 │   ├── lib/
-│   │   ├── api.ts              # Типизированные Tauri IPC-команды и подписки на события (21 команда + 6 событий)
+│   │   ├── api.ts              # Типизированные Tauri IPC-команды и подписки на события (28 команд + 6 событий)
 │   │   ├── api/                # Адаптер настроек/диалога, маппер SQLite→UI (libraryMapper) и fallback mockData
 │   │   ├── components/
 │   │   │   ├── layout/         # Header, Sidebar (свёрнутый/развёрнутый), MiniPlayer
-│   │   │   ├── modals/         # Единый ModalHost (Релиз, Артист, Настройки) со стеком
+│   │   │   ├── modals/         # Единый ModalHost (Релиз / Избранное с вкладками Треки·Альбомы, Артист, Настройки) со стеком
 │   │   │   ├── player/         # FullscreenPlayer и AudioPanel (Crossfade + 10-band EQ)
 │   │   │   ├── ui/             # Icon (морфинг play/pause), MediaCard, HeroCoverOverlay, ViewModeMenu, AddToPlaylistMenu
 │   │   │   └── views/          # HomeView, TracksView (виртуализация), AlbumsView, ArtistsView
@@ -146,8 +146,9 @@ mmplayer/
   * `audio/ring.rs` — собственный lock-free SPSC ring buffer (`unsafe`, валидирован reviewer'ом как SAFE); обмен PCM между декодером/DSP и выводом без блокировок аудиопотока.
   * `audio/decoder.rs` — декодер `symphonia` (`FLAC`, `MP3`, `OGG Vorbis`, `Opus`) в `f32` PCM.
   * `audio/resampler.rs` — ресемплинг на `rubato`; при совпадении частоты сэмплирования файла и устройства — прямой bypass без обработки.
-  * `audio/queue.rs` — очередь воспроизведения: repeat off/all/one, энтропийный shuffle (`with_seed` для тестов), полное перемешивание (`set_queue_shuffled`), `enqueue_next` («Воспроизвести следующим»), `jump_to_index`, `remove_at`, `move_item`, `clear`, порог переключения `previous` 3 секунды и сериализуемый `QueueSnapshot` с ревизией.
-  * `audio/player.rs` — ядро плеера: decode-поток, снапшот состояния и очереди (`QueueSnapshot`), позиция, seek, ленивый вывод.
+  * `audio/queue.rs` — очередь воспроизведения: repeat off/all/one, энтропийный shuffle (`with_seed` для тестов), полное перемешивание (`set_queue_shuffled`), `enqueue_next` («Воспроизвести следующим»), `jump_to_index`, `remove_at`, `move_item`, `clear`, `peek_next`, порог переключения `previous` 3 секунды и сериализуемый `QueueSnapshot` с ревизией.
+  * `audio/preloader.rs` — фоновая предзагрузка следующего трека очереди в выделенном потоке `mmplayer-preload` (открытие декодера, создание ресемплера, преддекодирование стартового PCM-буфера `CAPACITY` сэмплов с инвалидацией по `generation`).
+  * `audio/player.rs` — ядро плеера: decode-поток, снапшот состояния и очереди (`QueueSnapshot`), позиция, seek, ленивый вывод, бесшовный EOS-переход и ускоренный ручной `Next` за счёт предзагрузки.
   * `dsp` — bypass-тракт (звук идёт без украшательств); точка подключения будущего эквалайзера/DSP-цепочки.
 
 * **Tauri-команды (`snake_case`, всего 30: 9 библиотечных + 13 плеера + 8 очереди):**
@@ -203,3 +204,9 @@ mmplayer/
 
 * **Динамический цвет из реальной обложки:** модуль `src/lib/theme/coverAccent.ts` уменьшает обложку альбома на offscreen `<canvas>` (до 64×64) и извлекает оптимальный акцентный цвет M3 через `QuantizerCelebi` + `Score` (`@material/material-color-utilities`) с кэшированием по URL и дедупликацией параллельных запросов.
 * **Фолбэк на сгенерированный цвет:** при отсутствии реальной обложки (процедурная SVG-заглушка), ошибке загрузки или полностью монохромной обложке тема сохраняет сгенерированный цвет альбома. Плейлисты не затрагиваются.
+
+## Интерфейс очереди воспроизведения (3.2.1)
+
+* **`src/lib/components/player/QueuePanel.svelte`:** всплывающее окно очереди в стиле Material Design 3 поверх рабочей области (оставляя доступным `MiniPlayer`), скользящее окно отображения (до 3 треков истории + текущий + до 20 следующих с разделителями «История / Сейчас играет / Далее»), быстрый запуск, удаление (`×`), очистка очереди и перетаскивание треков (Drag-and-Drop через Pointer Events с линией вставки, ghost-превью, автоскроллом и мгновенным сбросом при отпускании кнопки мыши).
+* **`src/lib/utils/queueDnd.ts` (+ `queueDnd.test.ts`):** чистая логика скользящего окна очереди (`computeQueueWindow`), расчёта позиции вставки по границам строк, целевого индекса переноса, автоскролла и форматирования сводки.
+* **Интеграция:** IPC-обёртки очереди и событие `queue-changed` в `src/lib/api.ts` и `src/lib/stores/player.svelte.ts`, кнопки открытия очереди (`queue_music`) в `MiniPlayer.svelte` и `FullscreenPlayer.svelte`, закрытие по `Esc` в `src/routes/+layout.svelte`.

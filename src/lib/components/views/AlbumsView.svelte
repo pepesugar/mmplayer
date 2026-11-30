@@ -8,8 +8,19 @@
   import { playerStore } from "$lib/stores/player.svelte";
   import { formatDuration, pluralize } from "$lib/utils/format";
   import { coverFallback } from "$lib/utils/coverFallback";
+  import type { AlbumSortField } from "$lib/types";
 
   const albums = $derived(libraryStore.filteredAlbums);
+
+  const albumSortOptions: ReadonlyArray<{
+    field: AlbumSortField;
+    label: string;
+    title: string;
+  }> = [
+    { field: "title", label: "A–Z", title: "По названию (A–Z, А–Я, 1–…)" },
+    { field: "artist", label: "Артист", title: "По исполнителю" },
+    { field: "year", label: "Дата", title: "По дате записи альбома" },
+  ];
 
   function playAlbum(albumId: number) {
     const tracks = libraryStore.getAlbumTracks(albumId);
@@ -43,10 +54,43 @@
       </span>
     </div>
 
-    <ViewModeMenu
-      value={libraryStore.albumsViewMode}
-      onChange={(mode) => (libraryStore.albumsViewMode = mode)}
-    />
+    <div class="flex items-center gap-2.5">
+      <div
+        class="inline-flex items-center rounded-full border p-0.5"
+        style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
+        role="group"
+        aria-label="Сортировка альбомов"
+      >
+        {#each albumSortOptions as opt (opt.field)}
+          {@const active = libraryStore.albumSortField === opt.field}
+          <button
+            type="button"
+            class="flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-all duration-150"
+            style="background-color: {active
+              ? 'var(--md-sys-color-secondary-container)'
+              : 'transparent'}; color: {active
+              ? 'var(--md-sys-color-on-secondary-container)'
+              : 'var(--md-sys-color-on-surface-variant)'};"
+            aria-pressed={active}
+            title={opt.title}
+            onclick={() => libraryStore.toggleAlbumSort(opt.field)}
+          >
+            <span>{opt.label}</span>
+            {#if active}
+              <Icon
+                name={libraryStore.albumSortDir === "asc" ? "arrow_upward" : "arrow_downward"}
+                size={14}
+              />
+            {/if}
+          </button>
+        {/each}
+      </div>
+
+      <ViewModeMenu
+        value={libraryStore.albumsViewMode}
+        onChange={(mode) => (libraryStore.albumsViewMode = mode)}
+      />
+    </div>
   </div>
 
   {#if albums.length === 0}

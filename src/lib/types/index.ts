@@ -36,6 +36,9 @@ export interface TrackItem {
   /** Album artist name (albums.artist_id); may differ from artistName (feat./compilations). */
   albumArtistName: string | null;
   format: string;
+  sampleRate?: number | null;
+  bitDepth?: number | null;
+  channels?: number | null;
   durationMs: number;
   fileSize: number;
   trackNumber: number | null;
@@ -87,6 +90,23 @@ export interface TrackErrorPayload {
   message: string;
 }
 
+export interface QueueSnapshot {
+  trackIds: number[];
+  currentIndex: number | null;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  revision: number;
+}
+
+export interface PlaylistItem {
+  id: number;
+  name: string;
+  isFavorites: boolean;
+  trackIds: number[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 // ---------------------------------------------------------------------------
 // Frontend UI domain models
 // ---------------------------------------------------------------------------
@@ -109,6 +129,10 @@ export interface Track {
   trackNumber: number;
   durationMs: number;
   format: AudioFormat;
+  sampleRate?: number | null;
+  bitDepth?: number | null;
+  channels?: number | null;
+  bitrateKbps?: number | null;
   playCount: number;
   isFavorite: boolean;
   addedAt: string;
@@ -116,6 +140,8 @@ export interface Track {
 
 export interface Album {
   id: number;
+  /** SQLite albums.id for persistent operations (e.g. favorite_albums); null/undefined in mock mode. */
+  dbAlbumId?: number | null;
   title: string;
   artistId: number;
   artistName: string;
@@ -154,12 +180,16 @@ export interface Mix {
 
 export interface Playlist {
   id: string;
+  /** SQLite playlists.id when backed by Rust DB. */
+  dbId?: number;
   name: string;
   subtitle: string;
   coverUrl: string | null;
   accentColor: string;
   trackIds: number[];
   isFavorite: boolean;
+  /** True for the pre-seeded system "Избранное" playlist. */
+  isFavorites?: boolean;
   createdAt: string;
 }
 
@@ -173,6 +203,7 @@ export interface ReleaseView {
   coverUrl: string | null;
   accentColor: string;
   isFavorite: boolean;
+  isFavorites?: boolean;
   tracks: Track[];
 }
 
@@ -197,6 +228,17 @@ export type ThemeMode = "system" | "light" | "dark";
 export type DynamicColorScope = "accent" | "full";
 export type LibraryViewMode = "grid" | "list";
 export type LibrarySection = "home" | "tracks" | "albums" | "artists";
+
+export interface TrackAudioInfo {
+  trackId: number;
+  codec: string;
+  bitrateKbps: number | null;
+  sampleRate: number | null;
+  bitDepth: number | null;
+  channels: number | null;
+}
+
+export type AlbumSortField = "title" | "artist" | "year";
 
 export type TrackSortField =
   | "default"
@@ -242,9 +284,10 @@ export interface DspState {
 
 export type SettingsTab = "themes" | "storage";
 export type ArtistTab = "tracks" | "albums";
+export type FavoritesTab = "tracks" | "albums";
 
 export type ModalEntry =
-  | { type: "release"; releaseId: string; kind: ReleaseKind }
+  | { type: "release"; releaseId: string; kind: ReleaseKind; tab?: FavoritesTab }
   | { type: "artist"; artistId: number; tab: ArtistTab }
   | { type: "settings"; tab: SettingsTab };
 
