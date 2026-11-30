@@ -396,6 +396,30 @@ impl PlayerQueue {
         self.item_at(p)
     }
 
+    /// Следующий трек в очереди без изменения состояния (`pos`, `epoch`, `revision`).
+    ///
+    /// Семантика полностью совпадает с [`Self::advance_on_eos`] / [`Self::next`]:
+    /// используется для фоновой предзагрузки следующего трека.
+    pub fn peek_next(&self) -> Option<&QueueItem> {
+        if self.items.is_empty() {
+            return None;
+        }
+        if self.repeat == RepeatMode::One {
+            return self.current();
+        }
+        let p = match self.pos {
+            Some(p) => p,
+            None => return self.item_at(0),
+        };
+        if p + 1 < self.order.len() {
+            return self.item_at(p + 1);
+        }
+        match self.repeat {
+            RepeatMode::All => self.item_at(0),
+            _ => None,
+        }
+    }
+
     /// Ручной переход к следующему треку.
     ///
     /// * repeat=One — рестарт текущего трека (bump epoch);
@@ -1214,5 +1238,56 @@ mod tests {
         assert_eq!(q.current(), None);
         assert_eq!(q.epoch(), epoch_before + 1);
         assert!(q.revision() > rev_before);
+    }
+
+    // -- peek_next -----------------------------------------------------------
+
+    #[test]
+    fn peek_next_matches_advance_in_all_repeat_modes_without_mutation() {
+        // RepeatMode::Off
+        let mut q = queue(3, 0);
+        let epoch_before = q.epoch();
+        let rev_before = q.revision();
+        assert_eq!(q.peek_next().map(|i| i.track_id), Some(1));
+        assert_eq!(q.position(), Some(0));
+        assert_eq!(q.epoch(), epoch_before);
+        assert_eq!(q.revision(), rev_before);
+
+        q.next(); // pos = 1
+        assert_eq!(q.peek_next().map(|i| i.track_id), Some(2));
+        q.next(); // pos = 2 (последний)
+        assert_eq!(q.peek_next(), None);
+
+        // RepeatMode::All на последнем треке заворачивает на начало
+        q.set_repeat(RepeatMode::All);
+        assert_eq!(q.peek_next().map(|i| i.track_id), Some(0));
+
+        // RepeatMode::One всегда указывает на текущий трек
+        q.set_repeat(RepeatMode::One);
+        assert_eq!(q.peek_next().map(|i| i.track_id), Some(2));
+    }
+
+    #[test]
+    fn peek_next_handles_empty_unstarted_and_queue_mutations() {
+        let mut q = PlayerQueue::with_seed(Lcg::DEFAULT_TEST_SEED);
+        assert_eq!(q.peek_next(), None);
+
+        // Очередь заполнена без активного трека (pos == None) -> первый трек.
+        q.enqueue(items(3));
+        assert_eq!(q.peek_next().map(|i| i.track_id), Some(0));
+
+        // Старт с 0, затем enqueue_next меняет следующий трек.
+        q.set_queue(items(3), 0);
+        assert_eq!(q.peek_next().map(|i| i.track_id), Some(1));
+        q.enqueue_next(vec![item(99)]);
+        assert_eq!(q.peek_next().map(|i| i.track_id), Some(99));
+
+        // Удаление следующего трека возвращает прежний.
+        assert_eq!(q.remove_at(1), RemoveOutcome::Removed);
+        assert_eq!(q.peek_next().map(|i| i.track_id), Some(1));
+
+        // Перемещение трека на позицию сразу после текущего.
+        assert!(q.move_item(2, 1));
+        assert_eq!(q.peek_next().map(|i| i.track_id), Some(2));
     }
 }

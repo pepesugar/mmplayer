@@ -49,6 +49,7 @@ use serde::{Deserialize, Serialize};
 use symphonia::core::units::{TimeBase, Timestamp};
 
 use super::decoder::{DecodeStep, Decoder};
+use super::preloader::{PreloadedTrack, Preloader};
 use super::queue::{PlayerQueue, QueueItem, QueueSnapshot, RemoveOutcome};
 use super::resampler::Resampler;
 use super::ring::{SpscRing, CAPACITY};
@@ -378,6 +379,12 @@ struct Shared {
     shutdown_ack: AtomicBool,
     /// Канал событий для слоя Tauri (задача 3.4).
     events: mpsc::Sender<PlayerEvent>,
+    /// Число срабатываний кэша предзагрузки (только для тестов).
+    #[cfg(test)]
+    preload_hits: AtomicU64,
+    /// Идентификатор готового предзагруженного трека, -1 если кэш пуст (только для тестов).
+    #[cfg(test)]
+    preload_ready_track_id: AtomicI64,
 }
 
 impl Shared {
@@ -398,6 +405,10 @@ impl Shared {
             callback_enabled: AtomicBool::new(false),
             shutdown_ack: AtomicBool::new(false),
             events,
+            #[cfg(test)]
+            preload_hits: AtomicU64::new(0),
+            #[cfg(test)]
+            preload_ready_track_id: AtomicI64::new(-1),
         }
     }
 }
@@ -409,6 +420,7 @@ impl Shared {
 /// Владелец декодера/ресемплера/очереди. Живёт в выделенном потоке.
 struct PlayerWorker {
     queue: PlayerQueue,
+    preloader: Preloader,
     decoder: Option<Decoder>,
     resampler: Option<Resampler>,
     /// Кадры, ещё не отданные ресемплеру (ждут полной группы `input_frames_next`).
@@ -439,6 +451,7 @@ impl PlayerWorker {
     ) -> Self {
         Self {
             queue: PlayerQueue::new(),
+            preloader: Preloader::spawn(),
             decoder: None,
             resampler: None,
             pending_input: Vec::new(),
@@ -482,7 +495,8 @@ impl PlayerWorker {
             self.service_playback();
         }
 
-        // Финальная пауза потока — подстраховка (Shutdown уже ставит на паузу).
+        // Финальная пауза потока и остановка предзагрузчика — подстраховка.
+        self.preloader.shutdown();
         if let Some(stream) = &self.stream {
             let _ = stream.pause();
         }
@@ -548,11 +562,13 @@ impl PlayerWorker {
             PlayerCommand::SetShuffle(shuffle) => {
                 self.queue.set_shuffle(shuffle);
                 self.sync_queue_state();
+                self.sync_preload();
                 false
             }
             PlayerCommand::SetRepeat(mode) => {
                 self.queue.set_repeat(mode);
                 self.sync_queue_state();
+                self.sync_preload();
                 false
             }
             PlayerCommand::Next => {
@@ -564,6 +580,7 @@ impl PlayerWorker {
                 false
             }
             PlayerCommand::Shutdown => {
+                self.preloader.shutdown();
                 if let Some(stream) = &self.stream {
                     let _ = stream.pause();
                 }
@@ -604,6 +621,7 @@ impl PlayerWorker {
         }
         self.queue.enqueue(items);
         self.sync_queue_state();
+        self.sync_preload();
     }
 
     /// Вставляет треки сразу после активного трека («Воспроизвести следующим»).
@@ -613,6 +631,7 @@ impl PlayerWorker {
         }
         self.queue.enqueue_next(items);
         self.sync_queue_state();
+        self.sync_preload();
     }
 
     /// Переключается на трек по позиции в текущем порядке очереди.
@@ -648,6 +667,7 @@ impl PlayerWorker {
             RemoveOutcome::OutOfBounds => {}
             RemoveOutcome::Removed => {
                 self.sync_queue_state();
+                self.sync_preload();
             }
             RemoveOutcome::CurrentRemoved(next_item) => {
                 if let Some(track_id) = prev_track_id {
@@ -673,6 +693,7 @@ impl PlayerWorker {
     fn handle_move_item(&mut self, from_index: usize, to_index: usize) {
         if self.queue.move_item(from_index, to_index) {
             self.sync_queue_state();
+            self.sync_preload();
         }
     }
 
@@ -706,6 +727,7 @@ impl PlayerWorker {
         if self.state == PlaybackState::Stopped && self.decoder.is_none() {
             return;
         }
+        self.invalidate_preload();
         self.quiesce_consumer();
         self.shared.ring.clear();
         self.pending_input.clear();
@@ -860,6 +882,12 @@ impl PlayerWorker {
         let mut opened: Option<(Decoder, QueueItem)> = None;
 
         while let Some(item) = cursor {
+            if let Some(preloaded) = self.preloader.take_ready(&item, self.device_rate) {
+                #[cfg(test)]
+                self.shared.preload_hits.fetch_add(1, Ordering::Relaxed);
+                self.activate_preloaded(preloaded, true);
+                return;
+            }
             match Decoder::open(&item.path) {
                 Ok(decoder) => {
                     opened = Some((decoder, item));
@@ -892,6 +920,55 @@ impl PlayerWorker {
                 self.finish_queue(played_ms);
             }
         }
+    }
+
+    /// Активирует предзагруженный трек: выставляет готовый декодер/ресемплер,
+    /// немедленно заливает преддекодированный буфер в ring и запускает
+    /// предзагрузку следующего трека. При `resume_stream == false` используется
+    /// для бесшовного EOS-перехода без паузы cpal-потока и без `ring.clear()`.
+    fn activate_preloaded(&mut self, preloaded: PreloadedTrack, resume_stream: bool) {
+        let duration_ms = if preloaded.item.duration_ms > 0 {
+            preloaded.item.duration_ms
+        } else {
+            preloaded.decoder.duration_ms()
+        };
+        let delay_frames = preloaded
+            .resampler
+            .as_ref()
+            .map(|resampler| resampler.output_delay() as u64)
+            .unwrap_or(0);
+
+        self.decoder = Some(preloaded.decoder);
+        self.resampler = preloaded.resampler;
+        self.pending_input = preloaded.pending_input;
+        self.pending_output = preloaded.initial_output;
+        self.shared.output_delay_frames.store(delay_frames, Ordering::Release);
+        self.shared.seek_base_ms.store(0, Ordering::Release);
+        self.shared.played_frames.store(0, Ordering::Release);
+        self.handled_eos_epoch = None;
+        self.duration_ms = duration_ms;
+        self.current_track_id = Some(preloaded.item.track_id);
+        self.set_state(PlaybackState::Playing);
+
+        let queue_len = self.queue.len();
+        let queue_pos = self.queue.position();
+        self.write_snapshot(|snapshot| {
+            snapshot.track_id = Some(preloaded.item.track_id);
+            snapshot.duration_ms = duration_ms;
+            snapshot.position_ms = 0;
+            snapshot.queue_len = queue_len;
+            snapshot.queue_pos = queue_pos;
+        });
+
+        // Заливаем преддекодированный буфер в ring ДО установки eos и старта
+        // потребителя: колбэк сразу получает валидный PCM без underrun.
+        self.flush_pending_output();
+        self.shared.eos.store(preloaded.eof_reached, Ordering::Release);
+
+        if resume_stream {
+            self.resume_consumer(true);
+        }
+        self.sync_preload();
     }
 
     /// Активирует открытый декодер: ресемплер, сброс счётчиков, snapshot.
@@ -930,6 +1007,7 @@ impl PlayerWorker {
         });
 
         self.resume_consumer(true);
+        self.sync_preload();
     }
 
     /// Естественный конец трека: событие, авто-переход по очереди.
@@ -946,7 +1024,19 @@ impl PlayerWorker {
         let next_item = self.queue.advance_on_eos();
         self.sync_queue_state();
         match next_item {
-            Some(item) => self.begin_track(item),
+            Some(item) => {
+                // Бесшовный EOS-переход: ring уже пуст, поток играет,
+                // предзагруженный трек активируется без паузы и без ring.clear().
+                if self.shared.ring.is_empty() && self.state == PlaybackState::Playing {
+                    if let Some(preloaded) = self.preloader.take_ready(&item, self.device_rate) {
+                        #[cfg(test)]
+                        self.shared.preload_hits.fetch_add(1, Ordering::Relaxed);
+                        self.activate_preloaded(preloaded, false);
+                        return;
+                    }
+                }
+                self.begin_track(item);
+            }
             None => self.finish_queue(played_ms),
         }
     }
@@ -976,6 +1066,7 @@ impl PlayerWorker {
 
     /// Очередь исчерпана: стоп, декодер закрыт, snapshot приведён к Stopped.
     fn finish_queue(&mut self, played_ms: i64) {
+        self.invalidate_preload();
         self.decoder = None;
         self.resampler = None;
         self.quiesce_consumer();
@@ -1009,6 +1100,7 @@ impl PlayerWorker {
         if self.decoder.is_none() {
             return;
         }
+        self.poll_preload();
         if self.shared.eos.load(Ordering::Acquire) {
             // На паузе потребитель стоит — EOS-переход откладывается до Resume.
             if self.state == PlaybackState::Paused {
@@ -1221,6 +1313,40 @@ impl PlayerWorker {
     fn current_track_context(&self) -> (i64, i64) {
         (self.current_track_id.unwrap_or(0), self.current_position_ms())
     }
+
+    /// Синхронизирует фоновую предзагрузку с текущим следующим треком очереди.
+    fn sync_preload(&mut self) {
+        if self.decoder.is_none() || self.device_rate == 0 {
+            self.invalidate_preload();
+            return;
+        }
+        let next_item = self.queue.peek_next().cloned();
+        self.preloader.request(next_item.as_ref(), self.device_rate);
+        self.publish_preload_state_for_tests();
+    }
+
+    /// Неблокирующе забирает результат фоновой предзагрузки.
+    fn poll_preload(&mut self) {
+        self.preloader.poll();
+        self.publish_preload_state_for_tests();
+    }
+
+    /// Инвалидирует кэш предзагрузки.
+    fn invalidate_preload(&mut self) {
+        self.preloader.invalidate();
+        self.publish_preload_state_for_tests();
+    }
+
+    #[cfg(test)]
+    fn publish_preload_state_for_tests(&self) {
+        let ready_id = self.preloader.ready_track_id().unwrap_or(-1);
+        self.shared
+            .preload_ready_track_id
+            .store(ready_id, Ordering::Release);
+    }
+
+    #[cfg(not(test))]
+    fn publish_preload_state_for_tests(&self) {}
 
     /// Синхронизирует `epoch`, `queue_snap` и поля очереди в `PlayerSnapshot`.
     fn sync_queue_state(&mut self) {
@@ -1619,6 +1745,19 @@ impl PlayerHandle {
     #[cfg(test)]
     pub(crate) fn epoch_for_tests(&self) -> u64 {
         self.inner.shared.epoch.load(Ordering::Acquire)
+    }
+
+    /// Число переходов, использовавших предзагруженный трек (только для тестов).
+    #[cfg(test)]
+    pub(crate) fn preload_hits_for_tests(&self) -> u64 {
+        self.inner.shared.preload_hits.load(Ordering::Acquire)
+    }
+
+    /// Идентификатор готового предзагруженного трека, или `None` (только для тестов).
+    #[cfg(test)]
+    pub(crate) fn preloaded_track_id_for_tests(&self) -> Option<i64> {
+        let id = self.inner.shared.preload_ready_track_id.load(Ordering::Acquire);
+        if id >= 0 { Some(id) } else { None }
     }
 }
 
@@ -2370,5 +2509,149 @@ mod tests {
         assert_eq!(normalize_volume(2.0), 1.0);
         assert_eq!(normalize_volume(f32::NAN), 0.0);
         assert_eq!(normalize_volume(f32::INFINITY), 0.0);
+    }
+
+    // -- предзагрузка следующего трека ----------------------------------------
+
+    #[test]
+    fn preload_accelerates_manual_next_and_chains_third_track() {
+        let path1 = write_wav_fixture("mmplayer_preload_next_1.wav");
+        let path2 = write_wav_fixture("mmplayer_preload_next_2.wav");
+        let path3 = write_wav_fixture("mmplayer_preload_next_3.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        handle.play(
+            vec![
+                good_item(1, path1),
+                good_item(2, path2),
+                good_item(3, path3),
+            ],
+            0,
+        );
+        wait_for_state(&handle, PlaybackState::Playing);
+        wait_until(|| handle.preloaded_track_id_for_tests() == Some(2));
+
+        handle.next_track();
+        wait_until(|| handle.snapshot().track_id == Some(2));
+        assert_eq!(handle.preload_hits_for_tests(), 1);
+        assert!(!handle.inner.shared.ring.is_empty(), "предбуфер должен сразу наполнить ring");
+
+        // После перехода на трек 2 автоматически предзагружается трек 3.
+        wait_until(|| handle.preloaded_track_id_for_tests() == Some(3));
+
+        handle.shutdown();
+    }
+
+    #[test]
+    fn preload_handles_gapless_eos_transition() {
+        let path1 = write_wav_fixture("mmplayer_preload_eos_1.wav");
+        let path2 = write_wav_fixture("mmplayer_preload_eos_2.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        handle.play(vec![good_item(10, path1), good_item(20, path2)], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+        wait_until(|| handle.preloaded_track_id_for_tests() == Some(20));
+
+        // Осушаем ring до естественного EOS трека 10.
+        let mut sink = [0.0f32; 4096];
+        let deadline = Instant::now() + WAIT_TIMEOUT;
+        while handle.snapshot().track_id == Some(10) {
+            assert!(Instant::now() < deadline, "автопереход на трек 20 не произошёл");
+            let popped = handle.inner.shared.ring.pop_slice(&mut sink);
+            if popped == 0 {
+                thread::sleep(WAIT_STEP);
+            }
+        }
+
+        assert_eq!(handle.snapshot().track_id, Some(20));
+        assert_eq!(handle.preload_hits_for_tests(), 1);
+        let first_event = wait_for_event(&handle);
+        assert!(
+            matches!(first_event, PlayerEvent::TrackEnded { track_id: 10, completed: true, .. }),
+            "ожидался TrackEnded(10, completed=true), получено: {first_event:?}"
+        );
+
+        // Доигрываем предзагруженный трек 20 до конца и проверяем корректный EOS → Stopped.
+        let deadline2 = Instant::now() + WAIT_TIMEOUT;
+        while handle.snapshot().state != PlaybackState::Stopped {
+            assert!(Instant::now() < deadline2, "трек 20 не доиграл до Stopped");
+            let popped = handle.inner.shared.ring.pop_slice(&mut sink);
+            if popped == 0 {
+                thread::sleep(WAIT_STEP);
+            }
+        }
+        let second_event = wait_for_event(&handle);
+        assert!(
+            matches!(second_event, PlayerEvent::TrackEnded { track_id: 20, completed: true, .. }),
+            "ожидался TrackEnded(20, completed=true), получено: {second_event:?}"
+        );
+
+        handle.shutdown();
+    }
+
+    #[test]
+    fn preload_invalidates_on_enqueue_next_remove_and_repeat_change() {
+        let path1 = write_wav_fixture("mmplayer_preload_inv_1.wav");
+        let path2 = write_wav_fixture("mmplayer_preload_inv_2.wav");
+        let path99 = write_wav_fixture("mmplayer_preload_inv_99.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        handle.play(vec![good_item(1, path1), good_item(2, path2)], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+        wait_until(|| handle.preloaded_track_id_for_tests() == Some(2));
+
+        // Вставка «Воспроизвести следующим» переключает цель предзагрузки на 99.
+        handle.enqueue_next(vec![good_item(99, path99)]);
+        wait_until(|| handle.preloaded_track_id_for_tests() == Some(99));
+
+        // Удаление вставленного трека возвращает цель предзагрузки к 2.
+        handle.remove_at(1);
+        wait_until(|| handle.preloaded_track_id_for_tests() == Some(2));
+
+        // RepeatMode::One предзагружает повтор текущего трека (1).
+        handle.set_repeat(RepeatMode::One);
+        wait_until(|| handle.preloaded_track_id_for_tests() == Some(1));
+
+        // Stop инвалидирует предзагрузку.
+        handle.stop();
+        wait_for_state(&handle, PlaybackState::Stopped);
+        assert_eq!(handle.preloaded_track_id_for_tests(), None);
+
+        handle.shutdown();
+    }
+
+    #[test]
+    fn preload_broken_next_track_does_not_interrupt_current_and_skips_on_next() {
+        let path1 = write_wav_fixture("mmplayer_preload_broken_1.wav");
+        let path3 = write_wav_fixture("mmplayer_preload_broken_3.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        handle.play(
+            vec![
+                good_item(1, path1),
+                missing_item(2, "preload_broken"),
+                good_item(3, path3),
+            ],
+            0,
+        );
+        wait_for_state(&handle, PlaybackState::Playing);
+
+        // Даём предзагрузчику время споткнуться о битый трек 2 — текущий трек не прерывается
+        // и никаких ошибок заранее не эмитится.
+        thread::sleep(Duration::from_millis(60));
+        assert_eq!(handle.snapshot().state, PlaybackState::Playing);
+        assert_eq!(handle.snapshot().track_id, Some(1));
+        assert_eq!(handle.take_event(), None);
+
+        // При реальном переходе битый трек 2 выдаёт TrackError и пропускается до 3.
+        handle.next_track();
+        wait_until(|| handle.snapshot().track_id == Some(3));
+        let err_event = wait_for_event(&handle);
+        assert!(
+            matches!(err_event, PlayerEvent::TrackError { track_id: 2, .. }),
+            "ожидался TrackError для битого трека 2, получено: {err_event:?}"
+        );
+
+        handle.shutdown();
     }
 }

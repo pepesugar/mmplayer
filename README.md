@@ -146,8 +146,9 @@ mmplayer/
   * `audio/ring.rs` — собственный lock-free SPSC ring buffer (`unsafe`, валидирован reviewer'ом как SAFE); обмен PCM между декодером/DSP и выводом без блокировок аудиопотока.
   * `audio/decoder.rs` — декодер `symphonia` (`FLAC`, `MP3`, `OGG Vorbis`, `Opus`) в `f32` PCM.
   * `audio/resampler.rs` — ресемплинг на `rubato`; при совпадении частоты сэмплирования файла и устройства — прямой bypass без обработки.
-  * `audio/queue.rs` — очередь воспроизведения: repeat off/all/one, энтропийный shuffle (`with_seed` для тестов), полное перемешивание (`set_queue_shuffled`), `enqueue_next` («Воспроизвести следующим»), `jump_to_index`, `remove_at`, `move_item`, `clear`, порог переключения `previous` 3 секунды и сериализуемый `QueueSnapshot` с ревизией.
-  * `audio/player.rs` — ядро плеера: decode-поток, снапшот состояния и очереди (`QueueSnapshot`), позиция, seek, ленивый вывод.
+  * `audio/queue.rs` — очередь воспроизведения: repeat off/all/one, энтропийный shuffle (`with_seed` для тестов), полное перемешивание (`set_queue_shuffled`), `enqueue_next` («Воспроизвести следующим»), `jump_to_index`, `remove_at`, `move_item`, `clear`, `peek_next`, порог переключения `previous` 3 секунды и сериализуемый `QueueSnapshot` с ревизией.
+  * `audio/preloader.rs` — фоновая предзагрузка следующего трека очереди в выделенном потоке `mmplayer-preload` (открытие декодера, создание ресемплера, преддекодирование стартового PCM-буфера `CAPACITY` сэмплов с инвалидацией по `generation`).
+  * `audio/player.rs` — ядро плеера: decode-поток, снапшот состояния и очереди (`QueueSnapshot`), позиция, seek, ленивый вывод, бесшовный EOS-переход и ускоренный ручной `Next` за счёт предзагрузки.
   * `dsp` — bypass-тракт (звук идёт без украшательств); точка подключения будущего эквалайзера/DSP-цепочки.
 
 * **Tauri-команды (`snake_case`, всего 30: 9 библиотечных + 13 плеера + 8 очереди):**
