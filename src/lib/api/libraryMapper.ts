@@ -1,8 +1,10 @@
+import { isRealAlbumCoverUrl } from "$lib/theme/coverAccent";
 import type {
   Album,
   Artist,
   AudioFormat,
   Mix,
+  MixItem,
   Track,
   TrackItem,
 } from "$lib/types";
@@ -293,12 +295,86 @@ export function buildLibraryFromTrackItems(
   return { tracks, albums, artists, mixes };
 }
 
+/**
+ * Collects up to `maxCovers` unique real track cover URLs (ignoring missing
+ * covers and procedural SVG stubs) in playlist/mix track order.
+ */
+export function collectCollageCovers(
+  trackIds: readonly number[],
+  trackById: ReadonlyMap<number, Track>,
+  maxCovers = 4
+): string[] {
+  if (maxCovers <= 0 || trackIds.length === 0) return [];
+  const covers: string[] = [];
+  const seen = new Set<string>();
+  for (const id of trackIds) {
+    const track = trackById.get(id);
+    if (!track || !isRealAlbumCoverUrl(track.albumCoverUrl)) continue;
+    if (seen.has(track.albumCoverUrl)) continue;
+    seen.add(track.albumCoverUrl);
+    covers.push(track.albumCoverUrl);
+    if (covers.length >= maxCovers) break;
+  }
+  return covers;
+}
+
+function makeMixFallbackArt(item: Pick<MixItem, "id" | "kind" | "title" | "genre">): {
+  coverUrl: string;
+  accentColor: string;
+} {
+  if (item.kind === "daily") {
+    return makeProceduralCover("mix:daily", "ДЕНЬ", "МИКС ДНЯ");
+  }
+  if (item.kind === "weekly") {
+    return makeProceduralCover("mix:weekly", "NEW", "ОТКРЫТИЯ");
+  }
+  const label = item.genre?.trim() || item.title;
+  return makeProceduralCover(`mix:${item.id}`, label);
+}
+
+/**
+ * Maps backend `MixItem[]` (from Rust `get_mixes`) into UI `Mix[]`,
+ * building collage covers from the first 4 unique real album covers in each mix.
+ */
+export function mapMixItemsToMixes(
+  items: readonly MixItem[],
+  tracks: readonly Track[]
+): Mix[] {
+  const trackById = new Map<number, Track>(tracks.map((t) => [t.id, t]));
+  return items.map((item) => {
+    const coverUrls = collectCollageCovers(item.trackIds, trackById, 4);
+    const fallback = makeMixFallbackArt(item);
+    const firstCoveredTrack = item.trackIds
+      .map((id) => trackById.get(id))
+      .find((t) => t && isRealAlbumCoverUrl(t.albumCoverUrl));
+
+    return {
+      id: item.id,
+      kind: item.kind,
+      title: item.title,
+      subtitle: item.subtitle,
+      genre: item.genre,
+      coverUrl: coverUrls[0] ?? fallback.coverUrl,
+      coverUrls,
+      accentColor: firstCoveredTrack?.albumAccentColor ?? fallback.accentColor,
+      trackIds: item.trackIds,
+      isFavorite: false,
+    };
+  });
+}
+
 function buildDynamicMixes(tracks: Track[], artists: Artist[]): Mix[] {
   if (tracks.length === 0) return [];
 
+  const trackById = new Map<number, Track>(tracks.map((t) => [t.id, t]));
   const allIds = tracks.map((t) => t.id);
-  const dailyCover = makeProceduralCover("mix:daily", "ДЕНЬ", "МИКС ДНЯ");
-  const weeklyCover = makeProceduralCover("mix:weekly", "NEW", "ОТКРЫТИЯ");
+  const dailyFallback = makeProceduralCover("mix:daily", "ДЕНЬ", "МИКС ДНЯ");
+  const weeklyFallback = makeProceduralCover("mix:weekly", "NEW", "ОТКРЫТИЯ");
+
+  const dailyTrackIds = allIds.slice(0, 30);
+  const weeklyTrackIds = [...allIds].reverse().slice(0, 30);
+  const dailyCovers = collectCollageCovers(dailyTrackIds, trackById, 4);
+  const weeklyCovers = collectCollageCovers(weeklyTrackIds, trackById, 4);
 
   const mixes: Mix[] = [
     {
@@ -307,25 +383,27 @@ function buildDynamicMixes(tracks: Track[], artists: Artist[]): Mix[] {
       title: "Микс дня",
       subtitle: "Подборка из вашей фонотеки",
       genre: null,
-      coverUrl: dailyCover.coverUrl,
-      accentColor: dailyCover.accentColor,
-      trackIds: allIds.slice(0, 30),
+      coverUrl: dailyCovers[0] ?? dailyFallback.coverUrl,
+      coverUrls: dailyCovers,
+      accentColor: dailyFallback.accentColor,
+      trackIds: dailyTrackIds,
       isFavorite: false,
     },
     {
       id: "mix-weekly",
       kind: "weekly",
       title: "Открытия недели",
-      subtitle: "Свежие и редкие треки",
+      subtitle: "Непрослушанные и забытые треки",
       genre: null,
-      coverUrl: weeklyCover.coverUrl,
-      accentColor: weeklyCover.accentColor,
-      trackIds: [...allIds].reverse().slice(0, 30),
+      coverUrl: weeklyCovers[0] ?? weeklyFallback.coverUrl,
+      coverUrls: weeklyCovers,
+      accentColor: weeklyFallback.accentColor,
+      trackIds: weeklyTrackIds,
       isFavorite: false,
     },
   ];
 
-  // Up to 3 mixes by top artists/formats so the 5-card grid populates dynamically
+  // Fallback mixes in non-Tauri / unit-test mode
   const topArtists = [...artists]
     .sort((a, b) => b.trackCount - a.trackCount)
     .slice(0, 3);
@@ -335,13 +413,15 @@ function buildDynamicMixes(tracks: Track[], artists: Artist[]): Mix[] {
       .filter((t) => t.artistId === artist.id)
       .map((t) => t.id)
       .slice(0, 30);
+    const artistCovers = collectCollageCovers(artistTrackIds, trackById, 4);
     mixes.push({
       id: `mix-artist-${artist.id}`,
       kind: "genre",
       title: `Микс: ${artist.name}`,
-      subtitle: "Подборка по фонотеке",
+      subtitle: "Микс по исполнителю",
       genre: artist.name,
-      coverUrl: artist.avatarUrl,
+      coverUrl: artistCovers[0] ?? artist.avatarUrl,
+      coverUrls: artistCovers,
       accentColor: artist.accentColor,
       trackIds: artistTrackIds,
       isFavorite: false,

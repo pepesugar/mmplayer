@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type {
   Folder,
   LibraryStats,
+  MixItem,
   PlaybackProgressPayload,
   PlayerSnapshot,
   PlayerStatePayload,
@@ -59,6 +60,10 @@ export async function libraryStats(): Promise<LibraryStats> {
 
 export async function listPlaylists(): Promise<PlaylistItem[]> {
   return invoke<PlaylistItem[]>("list_playlists");
+}
+
+export async function getMixes(): Promise<MixItem[]> {
+  return invoke<MixItem[]>("get_mixes");
 }
 
 export async function toggleFavoriteTrack(trackId: number): Promise<boolean> {

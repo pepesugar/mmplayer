@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CoverArt from "$lib/components/ui/CoverArt.svelte";
   import Icon from "$lib/components/ui/Icon.svelte";
   import MediaCard from "$lib/components/ui/MediaCard.svelte";
   import { heroStore } from "$lib/stores/hero.svelte";
@@ -8,7 +9,6 @@
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
   import type { FavoritesTab, ReleaseKind } from "$lib/types";
   import { formatDuration, pluralize } from "$lib/utils/format";
-  import { coverFallback } from "$lib/utils/coverFallback";
 
   interface Props {
     releaseId: string;
@@ -34,6 +34,7 @@
   function bindHeroTarget(node: HTMLElement) {
     const cleanup = heroStore.registerTarget(heroKey, node, {
       coverUrl: release?.coverUrl ?? null,
+      coverUrls: release?.coverUrls,
       placeholderIcon: "album",
       circular: false,
       alt: release?.title ?? "",
@@ -51,13 +52,14 @@
         class="aspect-square w-64 overflow-hidden rounded-3xl border shadow-lg"
         style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant); visibility: {coverHidden ? 'hidden' : 'visible'};"
       >
-        {#if release.coverUrl}
-          <img src={release.coverUrl} alt={release.title} class="h-full w-full object-cover" use:coverFallback={release.title} />
-        {:else}
-          <div class="flex h-full w-full items-center justify-center opacity-60">
-            <Icon name="album" size={64} />
-          </div>
-        {/if}
+        <CoverArt
+          coverUrl={release.coverUrl}
+          coverUrls={release.coverUrls}
+          alt={release.title}
+          placeholderIcon="album"
+          placeholderSize={64}
+          loading="eager"
+        />
       </div>
 
       <div class="mt-4 flex w-full max-w-[270px] items-center justify-center gap-2">

@@ -107,6 +107,15 @@ export interface PlaylistItem {
   updatedAt: string;
 }
 
+export interface MixItem {
+  id: string;
+  kind: MixKind;
+  title: string;
+  subtitle: string;
+  genre: string | null;
+  trackIds: number[];
+}
+
 // ---------------------------------------------------------------------------
 // Frontend UI domain models
 // ---------------------------------------------------------------------------
@@ -173,6 +182,8 @@ export interface Mix {
   subtitle: string;
   genre: string | null;
   coverUrl: string | null;
+  /** Up to 4 unique real track cover URLs for 2×2 collage rendering. */
+  coverUrls?: string[];
   accentColor: string;
   trackIds: number[];
   isFavorite: boolean;
@@ -201,6 +212,8 @@ export interface ReleaseView {
   artistId: number | null;
   year: number | null;
   coverUrl: string | null;
+  /** Up to 4 unique real track cover URLs for collage covers (mixes). */
+  coverUrls?: string[];
   accentColor: string;
   isFavorite: boolean;
   isFavorites?: boolean;

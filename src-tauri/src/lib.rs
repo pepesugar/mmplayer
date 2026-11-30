@@ -67,8 +67,9 @@ pub fn run() {
             commands::get_track_lyrics,
             commands::get_track_audio_info,
 
-            // Плейлисты и «Избранное».
+            // Плейлисты, миксы и «Избранное».
             commands::list_playlists,
+            commands::get_mixes,
             commands::toggle_favorite_track,
             commands::list_favorite_albums,
             commands::toggle_favorite_album,

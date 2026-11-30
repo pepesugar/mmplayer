@@ -71,7 +71,7 @@ mmplayer/
 │   │   ├── dsp/                # Эквалайзер (Biquad-фильтры), эффекты, режим Bypass
 │   │   ├── indexer/            # Сканер файлов (Rayon + Lofty) и watcher (Notify)
 │   │   ├── lyrics/             # Парсер .lrc и встроенных тегов текстов
-│   │   ├── db/                 # SQLite схема, миграции, запросы, генератор миксов
+│   │   ├── db/                 # SQLite схема, миграции, запросы, генератор миксов (mixes.rs)
 │   │   └── commands/           # Tauri IPC команды для фронтенда
 │   └── Cargo.toml
 ├── src/                        # Frontend (TypeScript + Svelte 5)
@@ -83,7 +83,7 @@ mmplayer/
 │   │   │   ├── layout/         # Header, Sidebar (свёрнутый/развёрнутый), MiniPlayer
 │   │   │   ├── modals/         # Единый ModalHost (Релиз / Избранное с вкладками Треки·Альбомы, Артист, Настройки) со стеком
 │   │   │   ├── player/         # FullscreenPlayer и AudioPanel (Crossfade + 10-band EQ)
-│   │   │   ├── ui/             # Icon (морфинг play/pause), MediaCard, HeroCoverOverlay, ViewModeMenu, AddToPlaylistMenu
+│   │   │   ├── ui/             # Icon (морфинг play/pause), CoverArt (коллаж 2×2), MediaCard, HeroCoverOverlay, ViewModeMenu, AddToPlaylistMenu
 │   │   │   └── views/          # HomeView, TracksView (виртуализация), AlbumsView, ArtistsView
 │   │   ├── stores/             # Реактивные сторы (Svelte 5 runes): library, player, theme, modal, dsp, hero
 │   │   ├── theme/              # Генератор M3 HCT-палитры (@material/material-color-utilities) и извлечение акцента из обложек (coverAccent)

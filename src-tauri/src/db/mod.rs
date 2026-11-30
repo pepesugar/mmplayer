@@ -7,6 +7,8 @@
 //!   `artist_name` / `album_title` передаются в самом INSERT — см. docs/schema.md);
 //! * выборку и полнотекстовый поиск треков для страницы фонотеки.
 
+pub mod mixes;
+
 pub mod schema {
     /// Полный инициализирующий SQL-скрипт (идемпотентный).
     pub const SQL: &str = include_str!("schema.sql");

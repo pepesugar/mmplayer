@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import type { TrackItem } from "$lib/types";
-import { buildLibraryFromTrackItems } from "./libraryMapper";
+import type { MixItem, TrackItem } from "$lib/types";
+import {
+  buildLibraryFromTrackItems,
+  collectCollageCovers,
+  mapMixItemsToMixes,
+} from "./libraryMapper";
 
 function makeItem(
   id: number,
@@ -230,7 +234,7 @@ describe("buildLibraryFromTrackItems cover resolution", () => {
     expect(built.albums[0].coverUrl).toBe("asset://spy-cover");
   });
 
-  it("keeps artists and mixes procedural even when tracks carry cover paths", () => {
+  it("keeps artists procedural while populating mix collage covers from resolved track covers", () => {
     const items: TrackItem[] = [
       makeItem(1, "Miles Davis", "Kind of Blue", "C:\\Covers\\kob.png"),
       makeItem(2, "Miles Davis", "Kind of Blue", "C:\\Covers\\kob.png"),
@@ -247,9 +251,85 @@ describe("buildLibraryFromTrackItems cover resolution", () => {
     expect(built.artists[0].avatarUrl).toBeTruthy();
     expect(built.artists[0].avatarUrl).toContain("data:image/svg+xml");
     for (const mix of built.mixes) {
-      expect(mix.coverUrl).toContain("data:image/svg+xml");
+      expect(mix.coverUrls).toEqual([`asset://C:\\Covers\\kob.png`]);
+      expect(mix.coverUrl).toBe(`asset://C:\\Covers\\kob.png`);
     }
     // Sanity: the album itself did get the resolved cover.
     expect(built.albums[0].coverUrl).toBe(`asset://C:\\Covers\\kob.png`);
+  });
+});
+
+describe("mix collage covers (collectCollageCovers & mapMixItemsToMixes)", () => {
+  it("collects up to 4 unique real cover URLs in track order and skips SVG stubs", () => {
+    const items: TrackItem[] = [
+      makeItem(1, "A1", "Alb1", null, 1),
+      makeItem(2, "A2", "Alb2", "C:\\Covers\\c2.png", 2),
+      makeItem(3, "A2", "Alb2", "C:\\Covers\\c2.png", 2),
+      makeItem(4, "A3", "Alb3", "C:\\Covers\\c3.png", 3),
+      makeItem(5, "A4", "Alb4", "C:\\Covers\\c4.png", 4),
+      makeItem(6, "A5", "Alb5", "C:\\Covers\\c5.png", 5),
+      makeItem(7, "A6", "Alb6", "C:\\Covers\\c6.png", 6),
+    ];
+
+    const built = buildLibraryFromTrackItems(
+      items,
+      new Set(),
+      new Set(),
+      (path) => `asset://${path}`
+    );
+    const trackById = new Map(built.tracks.map((t) => [t.id, t]));
+
+    const collage = collectCollageCovers([1, 2, 3, 4, 5, 6, 7], trackById, 4);
+    expect(collage).toEqual([
+      "asset://C:\\Covers\\c2.png",
+      "asset://C:\\Covers\\c3.png",
+      "asset://C:\\Covers\\c4.png",
+      "asset://C:\\Covers\\c5.png",
+    ]);
+  });
+
+  it("maps backend MixItem[] with collage covers and falls back to procedural SVG when no covers exist", () => {
+    const items: TrackItem[] = [
+      makeItem(1, "NoCoverArtist", "NoCoverAlbum", null, 10),
+      makeItem(2, "CoverA", "AlbumA", "C:\\Covers\\a.png", 11),
+      makeItem(3, "CoverB", "AlbumB", "C:\\Covers\\b.png", 12),
+    ];
+    const built = buildLibraryFromTrackItems(
+      items,
+      new Set(),
+      new Set(),
+      (path) => `asset://${path}`
+    );
+
+    const backendMixes: MixItem[] = [
+      {
+        id: "mix-daily",
+        kind: "daily",
+        title: "Микс дня",
+        subtitle: "Частые и похожие треки",
+        genre: null,
+        trackIds: [1, 2, 3],
+      },
+      {
+        id: "mix-genre-1",
+        kind: "genre",
+        title: "Микс: Ambient",
+        subtitle: "Микс по жанру",
+        genre: "Ambient",
+        trackIds: [1],
+      },
+    ];
+
+    const mapped = mapMixItemsToMixes(backendMixes, built.tracks);
+    expect(mapped).toHaveLength(2);
+
+    expect(mapped[0].coverUrls).toEqual([
+      "asset://C:\\Covers\\a.png",
+      "asset://C:\\Covers\\b.png",
+    ]);
+    expect(mapped[0].coverUrl).toBe("asset://C:\\Covers\\a.png");
+
+    expect(mapped[1].coverUrls).toEqual([]);
+    expect(mapped[1].coverUrl).toContain("data:image/svg+xml");
   });
 });

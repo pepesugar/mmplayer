@@ -185,6 +185,7 @@
               title={mix.title}
               subtitle={mix.subtitle}
               coverUrl={mix.coverUrl}
+              coverUrls={mix.coverUrls}
               heroKey={`release:mix:${mix.id}`}
               onOpen={() => modalStore.openRelease(mix.id, "mix")}
               onPlay={() => playMix(mix.id)}
