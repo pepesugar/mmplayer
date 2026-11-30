@@ -21,3 +21,22 @@ describe("PlayerStore.enqueueTrack", () => {
     }
   });
 });
+
+describe("PlayerStore shuffle playback", () => {
+  it("picks a random first track instead of always starting at index 0", () => {
+    const store = new PlayerStore();
+    try {
+      const firstIds = new Set<number>();
+      for (let i = 0; i < 15; i += 1) {
+        store.playTracks(INITIAL_TRACKS, 0, { shuffle: true });
+        if (store.activeTrackId !== null) {
+          firstIds.add(store.activeTrackId);
+        }
+      }
+      expect(store.shuffle).toBe(true);
+      expect(firstIds.size).toBeGreaterThan(1);
+    } finally {
+      store.destroy();
+    }
+  });
+});

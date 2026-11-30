@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::audio::player::{PlaybackState, PlayerEvent, PlayerHandle, PlayerSnapshot};
-use crate::audio::queue::QueueItem;
+use crate::audio::queue::{QueueItem, QueueSnapshot};
 use crate::audio::RepeatMode;
 use crate::db::{self, Folder, PlayEvent, TrackItem};
 use crate::indexer::{self, ScanResult};
@@ -254,6 +254,30 @@ fn resolve_queue_items(conn: &Connection, track_ids: &[i64]) -> Result<Vec<Queue
     Ok(items)
 }
 
+/// Резолв всех доступных треков фонотеки для перемешивания библиотеки.
+fn resolve_library_queue_items(conn: &Connection) -> Result<Vec<QueueItem>, String> {
+    let rows = db::list_playable_tracks(conn)
+        .map_err(|e| format!("не удалось загрузить треки фонотеки: {e}"))?;
+    Ok(rows
+        .into_iter()
+        .map(|row| QueueItem {
+            track_id: row.id,
+            path: PathBuf::from(row.path),
+            duration_ms: row.duration_ms,
+        })
+        .collect())
+}
+
+/// Валидация индекса элемента относительно текущей длины очереди.
+fn validate_queue_index(index: usize, queue_len: usize) -> Result<(), String> {
+    if index >= queue_len {
+        return Err(format!(
+            "Индекс очереди {index} вне диапазона (размер очереди: {queue_len})"
+        ));
+    }
+    Ok(())
+}
+
 /// Общая реализация `play_tracks`/`play_track`: резолв через БД, затем
 /// команда в плеер. Порядок захвата ресурсов: БД (и освобождение) → плеер —
 /// инверсии локов с `Mutex<Connection>` нет.
@@ -381,6 +405,107 @@ pub async fn player_state(player: State<'_, PlayerHandle>) -> Result<PlayerSnaps
 }
 
 // ---------------------------------------------------------------------------
+// Управление очередью воспроизведения и перемешка библиотеки
+// ---------------------------------------------------------------------------
+
+/// Снимок текущей очереди воспроизведения (порядок trackIds с учётом shuffle).
+#[tauri::command]
+pub async fn get_queue(player: State<'_, PlayerHandle>) -> Result<QueueSnapshot, String> {
+    Ok(player.queue_snapshot())
+}
+
+/// Перемешать указанный список треков (альбом, артист, микс) и начать
+/// воспроизведение со случайного первого трека.
+#[tauri::command]
+pub async fn play_tracks_shuffled(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    track_ids: Vec<i64>,
+) -> Result<(), String> {
+    let items = with_conn(&state, |conn| resolve_queue_items(conn, &track_ids))?;
+    if items.is_empty() {
+        return Err("Ни один из указанных треков не найден в библиотеке".to_string());
+    }
+    app.state::<PlayerHandle>().play_shuffled(items);
+    Ok(())
+}
+
+/// Перемешать всю доступную фонотеку и начать воспроизведение с первого
+/// перемешанного трека. Загружает все `available = 1` треки напрямую из SQLite.
+#[tauri::command]
+pub async fn play_library_shuffled(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let items = with_conn(&state, resolve_library_queue_items)?;
+    if items.is_empty() {
+        return Err("В фонотеке нет доступных треков для воспроизведения".to_string());
+    }
+    app.state::<PlayerHandle>().play_shuffled(items);
+    Ok(())
+}
+
+/// Вставить треки сразу после активного трека («Воспроизвести следующим»).
+#[tauri::command]
+pub async fn enqueue_next(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    track_ids: Vec<i64>,
+) -> Result<(), String> {
+    let items = with_conn(&state, |conn| resolve_queue_items(conn, &track_ids))?;
+    if items.is_empty() {
+        return Err("Ни один из указанных треков не найден в библиотеке".to_string());
+    }
+    app.state::<PlayerHandle>().enqueue_next(items);
+    Ok(())
+}
+
+/// Переключиться на трек по индексу в текущем порядке очереди.
+#[tauri::command]
+pub async fn play_queue_index(
+    player: State<'_, PlayerHandle>,
+    index: usize,
+) -> Result<(), String> {
+    let queue_len = player.queue_snapshot().track_ids.len();
+    validate_queue_index(index, queue_len)?;
+    player.play_at(index);
+    Ok(())
+}
+
+/// Удалить трек из очереди по индексу в текущем порядке.
+#[tauri::command]
+pub async fn remove_from_queue(
+    player: State<'_, PlayerHandle>,
+    index: usize,
+) -> Result<(), String> {
+    let queue_len = player.queue_snapshot().track_ids.len();
+    validate_queue_index(index, queue_len)?;
+    player.remove_at(index);
+    Ok(())
+}
+
+/// Переместить трек в очереди с позиции `fromIndex` на `toIndex`.
+#[tauri::command]
+pub async fn move_queue_item(
+    player: State<'_, PlayerHandle>,
+    from_index: usize,
+    to_index: usize,
+) -> Result<(), String> {
+    let queue_len = player.queue_snapshot().track_ids.len();
+    validate_queue_index(from_index, queue_len)?;
+    validate_queue_index(to_index, queue_len)?;
+    player.move_item(from_index, to_index);
+    Ok(())
+}
+
+/// Полностью очистить очередь воспроизведения и остановить плеер.
+#[tauri::command]
+pub async fn clear_queue(player: State<'_, PlayerHandle>) -> Result<(), String> {
+    player.clear_queue();
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // Фоновые потоки событий воспроизведения (задача 3.4)
 // ---------------------------------------------------------------------------
 
@@ -457,6 +582,7 @@ fn emitter_loop(
     let initial = player.snapshot();
     let mut last_track_id = initial.track_id;
     let mut last_state = initial.state;
+    let mut last_queue_revision = player.queue_snapshot().revision;
 
     while !stop.load(Ordering::Acquire) {
         // Дренаж событий плеера (неблокирующий, канал один на всех).
@@ -493,6 +619,11 @@ fn emitter_loop(
         if snapshot.state != last_state {
             last_state = snapshot.state;
             let _ = app.emit("player-state", serde_json::json!({ "state": snapshot.state }));
+        }
+        let queue_snapshot = player.queue_snapshot();
+        if queue_snapshot.revision != last_queue_revision {
+            last_queue_revision = queue_snapshot.revision;
+            let _ = app.emit("queue-changed", &queue_snapshot);
         }
         if snapshot.state == PlaybackState::Playing {
             let _ = app.emit(
@@ -738,5 +869,26 @@ mod tests {
         assert_eq!(payload.lines[0].text, "cached line 1");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_library_queue_items_skips_unavailable_tracks() {
+        let conn = mem_conn();
+        let t1 = insert_playable_track(&conn, 180_000);
+        let t2 = insert_playable_track(&conn, 240_000);
+        conn.execute("UPDATE tracks SET available = 0 WHERE id = ?1", [t2]).unwrap();
+
+        let items = resolve_library_queue_items(&conn).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].track_id, t1);
+        assert_eq!(items[0].duration_ms, 180_000);
+    }
+
+    #[test]
+    fn validate_queue_index_checks_bounds() {
+        assert!(validate_queue_index(0, 3).is_ok());
+        assert!(validate_queue_index(2, 3).is_ok());
+        assert!(validate_queue_index(3, 3).is_err());
+        assert!(validate_queue_index(0, 0).is_err());
     }
 }

@@ -49,7 +49,7 @@ use serde::{Deserialize, Serialize};
 use symphonia::core::units::{TimeBase, Timestamp};
 
 use super::decoder::{DecodeStep, Decoder};
-use super::queue::{PlayerQueue, QueueItem};
+use super::queue::{PlayerQueue, QueueItem, QueueSnapshot, RemoveOutcome};
 use super::resampler::Resampler;
 use super::ring::{SpscRing, CAPACITY};
 use super::RepeatMode;
@@ -90,10 +90,6 @@ const SHUTDOWN_ACK_TIMEOUT: Duration = Duration::from_millis(2000);
 
 /// Шаг опроса ack-атомика при shutdown.
 const SHUTDOWN_ACK_POLL: Duration = Duration::from_millis(5);
-
-/// Порог рестарта текущего трека в `prev` — зеркало приватной константы
-/// `PlayerQueue::RESTART_THRESHOLD_MS` (queue.rs — единый источник правды).
-const PREV_RESTART_THRESHOLD_MS: i64 = 3000;
 
 /// Порог частичного прослушивания при ручном переключении (Next/Prev):
 /// отыграно не меньше — в канал событий уходит `TrackEnded{completed:false}`
@@ -163,8 +159,20 @@ impl PlayerSnapshot {
 pub enum PlayerCommand {
     /// Заменить очередь и начать воспроизведение с `start_index`.
     Play { items: Vec<QueueItem>, start_index: usize },
+    /// Заменить очередь, включить shuffle и перемешать все треки (включая первый).
+    PlayShuffled { items: Vec<QueueItem> },
     /// Добавить треки в конец очереди без прерывания воспроизведения.
     Enqueue { items: Vec<QueueItem> },
+    /// Вставить треки сразу после текущего («Воспроизвести следующим»).
+    EnqueueNext { items: Vec<QueueItem> },
+    /// Перейти к треку по позиции в текущем порядке очереди.
+    PlayAt { index: usize },
+    /// Удалить трек из очереди по позиции в текущем порядке.
+    RemoveAt { index: usize },
+    /// Переместить трек в очереди (drag-and-drop).
+    MoveItem { from_index: usize, to_index: usize },
+    /// Полностью очистить очередь и остановить воспроизведение.
+    ClearQueue,
     /// Пауза.
     Pause,
     /// Продолжить воспроизведение.
@@ -338,6 +346,8 @@ fn actual_ts_to_ms(actual_ts: u64, fallback_ms: i64, time_base: Option<TimeBase>
 struct Shared {
     /// Снимок состояния (serde-контракт для `player_state`).
     snap: RwLock<PlayerSnapshot>,
+    /// Снимок очереди воспроизведения (serde-контракт для `get_queue` и `queue-changed`).
+    queue_snap: RwLock<QueueSnapshot>,
     /// SPSC ring buffer: decode-поток — продюсер, колбэк — потребитель.
     ring: SpscRing,
     /// DSP-тракт (сейчас Bypass) — вызывается из колбэка.
@@ -374,6 +384,7 @@ impl Shared {
     fn new(events: mpsc::Sender<PlayerEvent>) -> Self {
         Self {
             snap: RwLock::new(PlayerSnapshot::initial()),
+            queue_snap: RwLock::new(QueueSnapshot::initial()),
             ring: SpscRing::new(),
             dsp: DspPipeline::new(),
             volume: AtomicU32::new(1.0f32.to_bits()),
@@ -392,91 +403,12 @@ impl Shared {
 }
 
 // ---------------------------------------------------------------------------
-// Зеркало позиции очереди
-// ---------------------------------------------------------------------------
-
-/// Зеркало `queue_len`/`queue_pos` для `PlayerSnapshot`.
-///
-/// `PlayerQueue` (3.2) не раскрывает внутренние `items`/`order`/`pos`, а менять
-/// queue.rs вне её задачи нельзя — поэтому decode-поток ведёт собственное
-/// отражение, синхронизируемое в тех же точках, где вызываются методы очереди
-/// (семантика переходов зафиксирована тестами queue.rs и зеркала).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct QueueMirror {
-    len: usize,
-    pos: Option<usize>,
-    repeat: RepeatMode,
-}
-
-impl QueueMirror {
-    fn new() -> Self {
-        Self {
-            len: 0,
-            pos: None,
-            repeat: RepeatMode::Off,
-        }
-    }
-
-    /// Зеркало `PlayerQueue::set_queue` (клампинг `start_index` — как в очереди).
-    fn set_queue(&mut self, len: usize, start_index: usize) {
-        self.len = len;
-        self.pos = if len == 0 { None } else { Some(start_index.min(len - 1)) };
-    }
-
-    /// Зеркало перехода `next`/`advance_on_eos`: `returned == false` очередь
-    /// обрабатывает без смены позиции.
-    fn on_advance(&mut self, returned: bool) {
-        if !returned {
-            return;
-        }
-        if self.repeat == RepeatMode::One {
-            return; // рестарт текущего трека — позиция не меняется
-        }
-        match self.pos {
-            None => self.pos = Some(0), // старт с первого элемента порядка
-            Some(pos) => {
-                if pos + 1 < self.len {
-                    self.pos = Some(pos + 1);
-                } else {
-                    // Дошли до конца порядка, но Some вернулся — только repeat=All.
-                    self.pos = Some(0);
-                }
-            }
-        }
-    }
-
-    /// Зеркало `PlayerQueue::prev(position_ms)`.
-    fn on_prev(&mut self, position_ms: i64, returned: bool) {
-        if !returned {
-            return;
-        }
-        if position_ms > PREV_RESTART_THRESHOLD_MS {
-            return; // рестарт текущего трека — позиция не меняется
-        }
-        match self.pos {
-            Some(0) => match self.repeat {
-                // repeat=One — рестарт текущего трека, позиция сохраняется.
-                RepeatMode::One => {}
-                // Some вернулся на первом элементе — wrap на последний
-                // (repeat=All; Off недостижим, wrap оставлен defensive).
-                RepeatMode::All | RepeatMode::Off => self.pos = Some(self.len - 1),
-            },
-            Some(pos) => self.pos = Some(pos - 1),
-            None => {
-                // Недостижимо: prev без активного трека возвращает None.
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Decode-поток
 // ---------------------------------------------------------------------------
 
 /// Владелец декодера/ресемплера/очереди. Живёт в выделенном потоке.
 struct PlayerWorker {
     queue: PlayerQueue,
-    mirror: QueueMirror,
     decoder: Option<Decoder>,
     resampler: Option<Resampler>,
     /// Кадры, ещё не отданные ресемплеру (ждут полной группы `input_frames_next`).
@@ -507,7 +439,6 @@ impl PlayerWorker {
     ) -> Self {
         Self {
             queue: PlayerQueue::new(),
-            mirror: QueueMirror::new(),
             decoder: None,
             resampler: None,
             pending_input: Vec::new(),
@@ -566,8 +497,32 @@ impl PlayerWorker {
                 self.handle_play(items, start_index);
                 false
             }
+            PlayerCommand::PlayShuffled { items } => {
+                self.handle_play_shuffled(items);
+                false
+            }
             PlayerCommand::Enqueue { items } => {
                 self.handle_enqueue(items);
+                false
+            }
+            PlayerCommand::EnqueueNext { items } => {
+                self.handle_enqueue_next(items);
+                false
+            }
+            PlayerCommand::PlayAt { index } => {
+                self.handle_play_at(index);
+                false
+            }
+            PlayerCommand::RemoveAt { index } => {
+                self.handle_remove_at(index);
+                false
+            }
+            PlayerCommand::MoveItem { from_index, to_index } => {
+                self.handle_move_item(from_index, to_index);
+                false
+            }
+            PlayerCommand::ClearQueue => {
+                self.handle_clear_queue();
                 false
             }
             PlayerCommand::Pause => {
@@ -592,13 +547,12 @@ impl PlayerWorker {
             }
             PlayerCommand::SetShuffle(shuffle) => {
                 self.queue.set_shuffle(shuffle);
-                self.write_snapshot(|snapshot| snapshot.shuffle = shuffle);
+                self.sync_queue_state();
                 false
             }
             PlayerCommand::SetRepeat(mode) => {
                 self.queue.set_repeat(mode);
-                self.mirror.repeat = mode;
-                self.write_snapshot(|snapshot| snapshot.repeat = mode);
+                self.sync_queue_state();
                 false
             }
             PlayerCommand::Next => {
@@ -621,9 +575,7 @@ impl PlayerWorker {
     }
 
     fn handle_play(&mut self, items: Vec<QueueItem>, start_index: usize) {
-        let queue_len = items.len();
         self.queue.set_queue(items, start_index);
-        self.mirror.set_queue(queue_len, start_index);
         self.sync_queue_state();
         // Новая очередь инвалидирует события прошлой сессии прослушивания.
         self.publish_event_watermark();
@@ -633,18 +585,103 @@ impl PlayerWorker {
         }
     }
 
-    /// Добавляет треки в конец очереди (команда `enqueue` из 3.4). Активное
+    fn handle_play_shuffled(&mut self, items: Vec<QueueItem>) {
+        self.queue.set_queue_shuffled(items);
+        self.sync_queue_state();
+        self.publish_event_watermark();
+        match self.queue.current().cloned() {
+            Some(item) => self.begin_track(item),
+            None => self.finish_queue(0),
+        }
+    }
+
+    /// Добавляет треки в конец очереди (команда `enqueue`). Активное
     /// воспроизведение не прерывается; `PlayerQueue::enqueue` не трогает
-    /// позицию и epoch — синхронизируется только `queue_len` в снимке.
+    /// позицию и epoch.
     fn handle_enqueue(&mut self, items: Vec<QueueItem>) {
-        let added = items.len();
-        if added == 0 {
+        if items.is_empty() {
             return;
         }
         self.queue.enqueue(items);
-        self.mirror.len += added;
-        let queue_len = self.mirror.len;
-        self.write_snapshot(move |snapshot| snapshot.queue_len = queue_len);
+        self.sync_queue_state();
+    }
+
+    /// Вставляет треки сразу после активного трека («Воспроизвести следующим»).
+    fn handle_enqueue_next(&mut self, items: Vec<QueueItem>) {
+        if items.is_empty() {
+            return;
+        }
+        self.queue.enqueue_next(items);
+        self.sync_queue_state();
+    }
+
+    /// Переключается на трек по позиции в текущем порядке очереди.
+    fn handle_play_at(&mut self, index: usize) {
+        let played_ms = self.current_position_ms();
+        let target = self.queue.jump_to_index(index);
+        let Some(item) = target else {
+            return;
+        };
+        if self.current_track_id.is_some() {
+            // Шлём partial-событие только если реально уходим с игравшего трека.
+            if played_ms >= PARTIAL_SWITCH_THRESHOLD_MS {
+                let prev_epoch = self.queue.epoch().wrapping_sub(1);
+                let track_id = self.current_track_id.unwrap_or(0);
+                self.send_event(PlayerEvent::TrackEnded {
+                    epoch: prev_epoch,
+                    track_id,
+                    played_ms,
+                    completed: false,
+                });
+            }
+        }
+        self.sync_queue_state();
+        self.begin_track(item);
+    }
+
+    /// Удаляет трек по позиции в текущем порядке очереди.
+    fn handle_remove_at(&mut self, index: usize) {
+        let played_ms = self.current_position_ms();
+        let prev_epoch = self.queue.epoch();
+        let prev_track_id = self.current_track_id;
+        match self.queue.remove_at(index) {
+            RemoveOutcome::OutOfBounds => {}
+            RemoveOutcome::Removed => {
+                self.sync_queue_state();
+            }
+            RemoveOutcome::CurrentRemoved(next_item) => {
+                if let Some(track_id) = prev_track_id {
+                    if played_ms >= PARTIAL_SWITCH_THRESHOLD_MS {
+                        self.send_event(PlayerEvent::TrackEnded {
+                            epoch: prev_epoch,
+                            track_id,
+                            played_ms,
+                            completed: false,
+                        });
+                    }
+                }
+                self.sync_queue_state();
+                match next_item {
+                    Some(item) => self.begin_track(item),
+                    None => self.finish_queue(0),
+                }
+            }
+        }
+    }
+
+    /// Перемещает трек в очереди без прерывания текущего воспроизведения.
+    fn handle_move_item(&mut self, from_index: usize, to_index: usize) {
+        if self.queue.move_item(from_index, to_index) {
+            self.sync_queue_state();
+        }
+    }
+
+    /// Полностью очищает очередь и останавливает воспроизведение.
+    fn handle_clear_queue(&mut self) {
+        self.queue.clear();
+        self.sync_queue_state();
+        self.publish_event_watermark();
+        self.finish_queue(0);
     }
 
     fn handle_pause(&mut self) {
@@ -772,7 +809,6 @@ impl PlayerWorker {
         let played_ms = self.current_position_ms();
         self.send_partial_on_switch(played_ms);
         let next_item = self.queue.next();
-        self.mirror.on_advance(next_item.is_some());
         self.sync_queue_state();
         match next_item {
             Some(item) => self.begin_track(item),
@@ -786,7 +822,6 @@ impl PlayerWorker {
         // partial-событие шлётся до queue.prev независимо от его исхода.
         self.send_partial_on_switch(current_ms);
         let prev_item = self.queue.prev(current_ms);
-        self.mirror.on_prev(current_ms, prev_item.is_some());
         self.sync_queue_state();
         if let Some(item) = prev_item {
             self.begin_track(item);
@@ -819,7 +854,7 @@ impl PlayerWorker {
 
         // Цепочка авто-skip: битые файлы пропускаются до первого открывшегося.
         // Кап по числу неудач защищает от вечного цикла skip'ов при repeat=One/All.
-        let failure_cap = self.mirror.len.max(1);
+        let failure_cap = self.queue.len().max(1);
         let mut failures = 0usize;
         let mut cursor = Some(first_item);
         let mut opened: Option<(Decoder, QueueItem)> = None;
@@ -839,7 +874,6 @@ impl PlayerWorker {
                     });
                     failures += 1;
                     let next_item = self.queue.advance_on_eos();
-                    self.mirror.on_advance(next_item.is_some());
                     self.sync_queue_state();
                     cursor = next_item;
                     if failures >= failure_cap {
@@ -885,8 +919,8 @@ impl PlayerWorker {
         self.current_track_id = Some(item.track_id);
         self.set_state(PlaybackState::Playing);
 
-        let queue_len = self.mirror.len;
-        let queue_pos = self.mirror.pos;
+        let queue_len = self.queue.len();
+        let queue_pos = self.queue.position();
         self.write_snapshot(|snapshot| {
             snapshot.track_id = Some(item.track_id);
             snapshot.duration_ms = duration_ms;
@@ -910,7 +944,6 @@ impl PlayerWorker {
             completed: true,
         });
         let next_item = self.queue.advance_on_eos();
-        self.mirror.on_advance(next_item.is_some());
         self.sync_queue_state();
         match next_item {
             Some(item) => self.begin_track(item),
@@ -934,7 +967,6 @@ impl PlayerWorker {
             completed: false,
         });
         let next_item = self.queue.advance_on_eos();
-        self.mirror.on_advance(next_item.is_some());
         self.sync_queue_state();
         match next_item {
             Some(item) => self.begin_track(item),
@@ -958,8 +990,8 @@ impl PlayerWorker {
         self.current_track_id = None;
         self.set_state(PlaybackState::Stopped);
 
-        let queue_len = self.mirror.len;
-        let queue_pos = self.mirror.pos;
+        let queue_len = self.queue.len();
+        let queue_pos = self.queue.position();
         self.write_snapshot(|snapshot| {
             snapshot.track_id = None;
             snapshot.position_ms = played_ms;
@@ -1190,10 +1222,28 @@ impl PlayerWorker {
         (self.current_track_id.unwrap_or(0), self.current_position_ms())
     }
 
-    /// Публикует epoch очереди в атомик (штамп для событий cpal
-    /// error_callback и тестового доступа).
+    /// Синхронизирует `epoch`, `queue_snap` и поля очереди в `PlayerSnapshot`.
     fn sync_queue_state(&mut self) {
         self.shared.epoch.store(self.queue.epoch(), Ordering::Release);
+        let queue_snapshot = self.queue.snapshot();
+        let queue_len = queue_snapshot.track_ids.len();
+        let queue_pos = queue_snapshot.current_index;
+        let shuffle = queue_snapshot.shuffle;
+        let repeat = queue_snapshot.repeat;
+        {
+            let mut slot = self
+                .shared
+                .queue_snap
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *slot = queue_snapshot;
+        }
+        self.write_snapshot(|snapshot| {
+            snapshot.queue_len = queue_len;
+            snapshot.queue_pos = queue_pos;
+            snapshot.shuffle = shuffle;
+            snapshot.repeat = repeat;
+        });
     }
 
     /// Поднимает watermark инвалидации событий до текущего epoch очереди.
@@ -1407,9 +1457,39 @@ impl PlayerHandle {
         let _ = self.inner.cmd.send(PlayerCommand::Play { items, start_index });
     }
 
+    /// Заменяет очередь, включает shuffle, перемешивает все треки и запускает с 0.
+    pub fn play_shuffled(&self, items: Vec<QueueItem>) {
+        let _ = self.inner.cmd.send(PlayerCommand::PlayShuffled { items });
+    }
+
     /// Добавляет треки в конец очереди (воспроизведение не прерывается).
     pub fn enqueue(&self, items: Vec<QueueItem>) {
         let _ = self.inner.cmd.send(PlayerCommand::Enqueue { items });
+    }
+
+    /// Вставляет треки сразу после активного трека («Воспроизвести следующим»).
+    pub fn enqueue_next(&self, items: Vec<QueueItem>) {
+        let _ = self.inner.cmd.send(PlayerCommand::EnqueueNext { items });
+    }
+
+    /// Переключается на трек по позиции в текущем порядке очереди.
+    pub fn play_at(&self, index: usize) {
+        let _ = self.inner.cmd.send(PlayerCommand::PlayAt { index });
+    }
+
+    /// Удаляет трек из очереди по позиции в текущем порядке.
+    pub fn remove_at(&self, index: usize) {
+        let _ = self.inner.cmd.send(PlayerCommand::RemoveAt { index });
+    }
+
+    /// Перемещает трек в очереди (drag-and-drop).
+    pub fn move_item(&self, from_index: usize, to_index: usize) {
+        let _ = self.inner.cmd.send(PlayerCommand::MoveItem { from_index, to_index });
+    }
+
+    /// Полностью очищает очередь и останавливает воспроизведение.
+    pub fn clear_queue(&self) {
+        let _ = self.inner.cmd.send(PlayerCommand::ClearQueue);
     }
 
     pub fn pause(&self) {
@@ -1458,6 +1538,16 @@ impl PlayerHandle {
         self.inner
             .shared
             .snap
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Снимок очереди воспроизведения (клон под lock, аудиопоток не блокируется).
+    pub fn queue_snapshot(&self) -> QueueSnapshot {
+        self.inner
+            .shared
+            .queue_snap
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
@@ -1746,100 +1836,89 @@ mod tests {
         assert_eq!(ramp_gain_toward(0.5, 0.5, 0.1), 0.5);
     }
 
-    // -- зеркало очереди ----------------------------------------------------------
+    // -- команды управления очередью ---------------------------------------------
 
     #[test]
-    fn mirror_follows_queue_semantics() {
-        let mut queue = PlayerQueue::new();
-        let mut mirror = QueueMirror::new();
+    fn queue_commands_update_snapshot_and_playback() {
+        let wav = write_wav_fixture("mmplayer_player_queue_cmds.wav");
+        let handle = PlayerHandle::spawn_headless();
 
-        let items: Vec<QueueItem> = (0..3)
-            .map(|id| QueueItem {
-                track_id: id,
-                path: PathBuf::from(format!("track_{id}.flac")),
-                duration_ms: 1000,
-            })
-            .collect();
+        let initial = vec![
+            good_item(1, wav.clone()),
+            good_item(2, wav.clone()),
+            good_item(3, wav.clone()),
+        ];
+        handle.play(initial, 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+        wait_until(|| handle.queue_snapshot().track_ids == vec![1, 2, 3]);
+        assert_eq!(handle.queue_snapshot().current_index, Some(0));
 
-        queue.set_queue(items, 0);
-        mirror.set_queue(3, 0);
-        assert_eq!(mirror.pos, Some(0));
-        assert_eq!(mirror.len, 3);
+        // enqueue_next: вставляет сразу после текущего (индекс 1).
+        handle.enqueue_next(vec![good_item(10, wav.clone())]);
+        wait_until(|| handle.queue_snapshot().track_ids == vec![1, 10, 2, 3]);
+        assert_eq!(handle.queue_snapshot().current_index, Some(0));
+        assert_eq!(handle.snapshot().track_id, Some(1));
 
-        assert!(queue.next().is_some());
-        mirror.on_advance(true);
-        assert_eq!(mirror.pos, Some(1));
+        // move_item: перенос последнего трека (3) на позицию 0 сдвигает current_index на 1.
+        handle.move_item(3, 0);
+        wait_until(|| handle.queue_snapshot().track_ids == vec![3, 1, 10, 2]);
+        assert_eq!(handle.queue_snapshot().current_index, Some(1));
+        assert_eq!(handle.snapshot().track_id, Some(1));
 
-        assert!(queue.next().is_some());
-        mirror.on_advance(true);
-        assert_eq!(mirror.pos, Some(2));
+        // play_at: переключение на индекс 2 (трек 10).
+        handle.play_at(2);
+        wait_until(|| handle.snapshot().track_id == Some(10));
+        assert_eq!(handle.queue_snapshot().current_index, Some(2));
 
-        // repeat=Off на последнем: None, позиция не меняется.
-        assert!(queue.next().is_none());
-        mirror.on_advance(false);
-        assert_eq!(mirror.pos, Some(2));
+        // remove_at (неактивный трек 0): текущий (10) остаётся активным, индекс 1.
+        handle.remove_at(0);
+        wait_until(|| handle.queue_snapshot().track_ids == vec![1, 10, 2]);
+        assert_eq!(handle.queue_snapshot().current_index, Some(1));
+        assert_eq!(handle.snapshot().track_id, Some(10));
 
-        // repeat=All: wrap на начало.
-        queue.set_repeat(RepeatMode::All);
-        mirror.repeat = RepeatMode::All;
-        assert!(queue.next().is_some());
-        mirror.on_advance(true);
-        assert_eq!(mirror.pos, Some(0));
+        // remove_at (активный трек 1): переключается на следующий (2).
+        handle.remove_at(1);
+        wait_until(|| handle.snapshot().track_id == Some(2));
+        assert_eq!(handle.queue_snapshot().track_ids, vec![1, 2]);
+        assert_eq!(handle.queue_snapshot().current_index, Some(1));
 
-        // repeat=One: рестарт — позиция не меняется.
-        queue.set_repeat(RepeatMode::One);
-        mirror.repeat = RepeatMode::One;
-        assert!(queue.next().is_some());
-        mirror.on_advance(true);
-        assert_eq!(mirror.pos, Some(0));
+        // clear_queue: очищает очередь и останавливает воспроизведение.
+        handle.clear_queue();
+        let stopped = wait_for_state(&handle, PlaybackState::Stopped);
+        assert_eq!(stopped.track_id, None);
+        assert_eq!(stopped.queue_len, 0);
+        assert_eq!(stopped.queue_pos, None);
+        assert!(handle.queue_snapshot().track_ids.is_empty());
 
-        // Очередь, заполненная через enqueue без старта: позиция None,
-        // первый next() стартует с первого элемента порядка.
-        let mut enqueue_queue = PlayerQueue::new();
-        enqueue_queue.enqueue(
-            (0..2)
-                .map(|id| QueueItem {
-                    track_id: id,
-                    path: PathBuf::from(format!("track_{id}.flac")),
-                    duration_ms: 1000,
-                })
-                .collect(),
-        );
-        let mut enqueue_mirror = QueueMirror {
-            len: 2,
-            pos: None,
-            repeat: RepeatMode::Off,
-        };
-        assert!(enqueue_queue.next().is_some());
-        enqueue_mirror.on_advance(true);
-        assert_eq!(enqueue_mirror.pos, Some(0));
+        handle.shutdown();
+        let _ = std::fs::remove_file(&wav);
     }
 
     #[test]
-    fn mirror_follows_prev_semantics() {
-        // Позиция > 3000 мс — рестарт: позиция не меняется.
-        let mut mirror = QueueMirror::new();
-        mirror.set_queue(3, 1);
-        mirror.on_prev(3001, true);
-        assert_eq!(mirror.pos, Some(1));
+    fn play_shuffled_sets_shuffle_and_starts_playing() {
+        let wav = write_wav_fixture("mmplayer_player_play_shuffled.wav");
+        let handle = PlayerHandle::spawn_headless();
 
-        // Позиция ≤ 3000 мс — шаг назад.
-        mirror.on_prev(2999, true);
-        assert_eq!(mirror.pos, Some(0));
+        let items: Vec<QueueItem> = (1..=12).map(|id| good_item(id, wav.clone())).collect();
+        handle.play_shuffled(items);
 
-        // Первый элемент, repeat=All — wrap на последний.
-        let mut wrap = QueueMirror::new();
-        wrap.set_queue(3, 0);
-        wrap.repeat = RepeatMode::All;
-        wrap.on_prev(1000, true);
-        assert_eq!(wrap.pos, Some(2));
+        let snap = wait_for_state(&handle, PlaybackState::Playing);
+        assert!(snap.shuffle);
+        assert_eq!(snap.queue_len, 12);
+        assert_eq!(snap.queue_pos, Some(0));
 
-        // Первый элемент, repeat=One — рестарт (позиция сохраняется).
-        let mut restart = QueueMirror::new();
-        restart.set_queue(3, 0);
-        restart.repeat = RepeatMode::One;
-        restart.on_prev(1000, true);
-        assert_eq!(restart.pos, Some(0));
+        let qsnap = handle.queue_snapshot();
+        assert!(qsnap.shuffle);
+        assert_eq!(qsnap.current_index, Some(0));
+        assert_eq!(qsnap.track_ids.len(), 12);
+        assert_eq!(snap.track_id, Some(qsnap.track_ids[0]));
+
+        let mut sorted = qsnap.track_ids.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, (1..=12).collect::<Vec<i64>>());
+
+        handle.shutdown();
+        let _ = std::fs::remove_file(&wav);
     }
 
     // -- (a) переходы snapshot -----------------------------------------------------

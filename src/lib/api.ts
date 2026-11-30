@@ -70,6 +70,14 @@ export async function playTracks(
   return invoke<void>("play_tracks", { trackIds, startIndex });
 }
 
+export async function playTracksShuffled(trackIds: number[]): Promise<void> {
+  return invoke<void>("play_tracks_shuffled", { trackIds });
+}
+
+export async function playLibraryShuffled(): Promise<void> {
+  return invoke<void>("play_library_shuffled");
+}
+
 export async function playTrack(trackId: number): Promise<void> {
   return invoke<void>("play_track", { trackId });
 }

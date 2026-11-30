@@ -8,7 +8,9 @@ import {
   onTrackError,
   onTrackStarted,
   pause as ipcPause,
+  playLibraryShuffled as ipcPlayLibraryShuffled,
   playTracks as ipcPlayTracks,
+  playTracksShuffled as ipcPlayTracksShuffled,
   playerState as ipcPlayerState,
   previousTrack as ipcPreviousTrack,
   resume as ipcResume,
@@ -147,6 +149,11 @@ export class PlayerStore {
 
       void (async () => {
         try {
+          if (wantShuffle === true) {
+            this.shuffle = true;
+            await ipcPlayTracksShuffled(ids);
+            return;
+          }
           if (wantShuffle !== undefined && wantShuffle !== this.shuffle) {
             this.shuffle = wantShuffle;
             await ipcSetShuffle(wantShuffle);
@@ -180,6 +187,15 @@ export class PlayerStore {
   }
 
   playLibraryShuffled(): void {
+    if (isTauriRuntime()) {
+      this.lastError = null;
+      this.shuffle = true;
+      this.positionMs = 0;
+      void ipcPlayLibraryShuffled().catch((err) => {
+        this.lastError = err instanceof Error ? err.message : String(err);
+      });
+      return;
+    }
     this.playTracks(libraryStore.tracks, 0, { shuffle: true });
   }
 

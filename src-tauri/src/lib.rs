@@ -70,6 +70,16 @@ pub fn run() {
             commands::set_shuffle,
             commands::set_repeat,
             commands::player_state,
+
+            // Очередь воспроизведения и перемешка библиотеки.
+            commands::get_queue,
+            commands::play_tracks_shuffled,
+            commands::play_library_shuffled,
+            commands::enqueue_next,
+            commands::play_queue_index,
+            commands::remove_from_queue,
+            commands::move_queue_item,
+            commands::clear_queue,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
