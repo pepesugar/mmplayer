@@ -3,6 +3,7 @@ import {
   addFolder as ipcAddFolder,
   addTrackToPlaylist as ipcAddTrackToPlaylist,
   createPlaylist as ipcCreatePlaylist,
+  getMixes as ipcGetMixes,
   isTauriRuntime,
   listFavoriteAlbums as ipcListFavoriteAlbums,
   listFolders as ipcListFolders,
@@ -19,6 +20,7 @@ import { api } from "$lib/api/client";
 import {
   buildLibraryFromTrackItems,
   makeFavoritesCover,
+  mapMixItemsToMixes,
   proceduralCoverUrl,
 } from "$lib/api/libraryMapper";
 import {
@@ -220,12 +222,14 @@ export class LibraryStore {
     this.loading = true;
     this.error = null;
     try {
-      const [rawFolders, rawTracks, rawPlaylists, rawFavAlbumIds] = await Promise.all([
-        ipcListFolders(),
-        ipcListTracks(),
-        ipcListPlaylists(),
-        ipcListFavoriteAlbums(),
-      ]);
+      const [rawFolders, rawTracks, rawPlaylists, rawFavAlbumIds, rawMixes] =
+        await Promise.all([
+          ipcListFolders(),
+          ipcListTracks(),
+          ipcListPlaylists(),
+          ipcListFavoriteAlbums(),
+          ipcGetMixes(),
+        ]);
 
       const favPlaylistRaw = rawPlaylists.find((p) => p.isFavorites);
       const favTrackIds = new Set<number>(favPlaylistRaw?.trackIds ?? []);
@@ -241,7 +245,7 @@ export class LibraryStore {
       this.tracks = built.tracks;
       this.albums = built.albums;
       this.artists = built.artists;
-      this.mixes = built.mixes;
+      this.mixes = mapMixItemsToMixes(rawMixes, built.tracks);
 
       const trackById = new Map(built.tracks.map((t) => [t.id, t]));
       const favCover = makeFavoritesCover();
@@ -497,6 +501,7 @@ export class LibraryStore {
         artistId: null,
         year: null,
         coverUrl: mix.coverUrl,
+        coverUrls: mix.coverUrls,
         accentColor: mix.accentColor,
         isFavorite: mix.isFavorite,
         tracks: this.getTracksByIds(mix.trackIds),

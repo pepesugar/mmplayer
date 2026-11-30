@@ -1,6 +1,5 @@
 <script lang="ts">
-  import Icon from "$lib/components/ui/Icon.svelte";
-  import { coverFallback } from "$lib/utils/coverFallback";
+  import CoverArt from "$lib/components/ui/CoverArt.svelte";
   import { heroStore, type ActiveHeroFlight } from "$lib/stores/hero.svelte";
   import {
     computeHeroDelta,
@@ -116,24 +115,14 @@
       style="left: {flight.toRect.left}px; top: {flight.toRect.top}px; width: {flight.toRect.width}px; height: {flight.toRect.height}px; transform: {initial.startTransform}; border-radius: {initial.startRadius}; clip-path: {initial.startClip}; background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
       aria-hidden="true"
     >
-      {#if flight.meta.coverUrl}
-        <img
-          src={flight.meta.coverUrl}
-          alt={flight.meta.alt ?? ""}
-          class="h-full w-full object-cover"
-          use:coverFallback={flight.meta.alt ?? "Обложка"}
-        />
-      {:else}
-        <div
-          class="flex h-full w-full items-center justify-center opacity-60"
-          style="color: var(--md-sys-color-on-surface-variant);"
-        >
-          <Icon
-            name={flight.meta.placeholderIcon ?? "album"}
-            size={Math.round(Math.min(flight.toRect.width, flight.toRect.height) * 0.4)}
-          />
-        </div>
-      {/if}
+      <CoverArt
+        coverUrl={flight.meta.coverUrl}
+        coverUrls={flight.meta.coverUrls}
+        alt={flight.meta.alt ?? "Обложка"}
+        placeholderIcon={flight.meta.placeholderIcon ?? "album"}
+        placeholderSize={Math.round(Math.min(flight.toRect.width, flight.toRect.height) * 0.4)}
+        loading="eager"
+      />
     </div>
   {/key}
 {/if}

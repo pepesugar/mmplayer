@@ -1,12 +1,13 @@
 <script lang="ts">
+  import CoverArt from "$lib/components/ui/CoverArt.svelte";
   import Icon from "$lib/components/ui/Icon.svelte";
-  import { coverFallback } from "$lib/utils/coverFallback";
   import { heroStore } from "$lib/stores/hero.svelte";
 
   interface Props {
     title: string;
     subtitle?: string;
     coverUrl: string | null;
+    coverUrls?: string[];
     circular?: boolean;
     placeholderIcon?: string;
     showShuffle?: boolean;
@@ -21,6 +22,7 @@
     title,
     subtitle = "",
     coverUrl,
+    coverUrls,
     circular = false,
     placeholderIcon = "album",
     showShuffle = false,
@@ -38,6 +40,7 @@
     if (heroKey && coverEl) {
       heroStore.captureSource(heroKey, coverEl, {
         coverUrl,
+        coverUrls,
         placeholderIcon,
         circular,
         alt: title,
@@ -61,22 +64,14 @@
     class:rounded-xl={!circular}
     style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant); visibility: {coverHidden ? 'hidden' : 'visible'};"
   >
-    {#if coverUrl}
-      <img
-        src={coverUrl}
-        alt={title}
-        class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
-        loading="lazy"
-        use:coverFallback={title}
-      />
-    {:else}
-      <div
-        class="flex h-full w-full items-center justify-center"
-        style="color: var(--md-sys-color-on-surface-variant);"
-      >
-        <Icon name={placeholderIcon} size={44} />
-      </div>
-    {/if}
+    <CoverArt
+      {coverUrl}
+      {coverUrls}
+      alt={title}
+      {placeholderIcon}
+      placeholderSize={44}
+      hoverZoom
+    />
 
     <div
       class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100"

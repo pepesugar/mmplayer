@@ -7,6 +7,7 @@ import {
 
 export interface HeroCoverMeta {
   coverUrl: string | null;
+  coverUrls?: string[];
   placeholderIcon?: string;
   circular?: boolean;
   alt?: string;

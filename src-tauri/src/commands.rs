@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::audio::player::{PlaybackState, PlayerEvent, PlayerHandle, PlayerSnapshot};
 use crate::audio::queue::{QueueItem, QueueSnapshot};
 use crate::audio::RepeatMode;
+use crate::db::mixes::MixItem;
 use crate::db::{self, Folder, PlayEvent, PlaylistItem, TrackItem};
 use crate::indexer::{self, ScanResult};
 use crate::lyrics;
@@ -296,6 +297,14 @@ pub async fn get_track_audio_info(
 pub fn list_playlists(state: State<'_, AppState>) -> Result<Vec<PlaylistItem>, String> {
     with_conn(&state, |conn| {
         db::list_playlists(conn).map_err(|e| e.to_string())
+    })
+}
+
+/// Автоматические миксы («Микс дня», «Открытия недели», 3 микса по жанрам).
+#[tauri::command]
+pub fn get_mixes(state: State<'_, AppState>) -> Result<Vec<MixItem>, String> {
+    with_conn(&state, |conn| {
+        db::mixes::get_mixes(conn).map_err(|e| e.to_string())
     })
 }
 
