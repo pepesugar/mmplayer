@@ -1,11 +1,35 @@
 <script lang="ts">
+  import { fade } from "svelte/transition";
   import Icon from "$lib/components/ui/Icon.svelte";
+  import { heroStore } from "$lib/stores/hero.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
+  import { m3Modal } from "$lib/utils/motion";
   import ArtistModalContent from "./ArtistModalContent.svelte";
   import ReleaseModalContent from "./ReleaseModalContent.svelte";
   import SettingsModalContent from "./SettingsModalContent.svelte";
 
   const entry = $derived(modalStore.current);
+
+  const entryKey = $derived.by(() => {
+    if (!entry) return "";
+    if (entry.type === "release") return `release:${entry.kind}:${entry.releaseId}`;
+    if (entry.type === "artist") return `artist:${entry.artistId}`;
+    return "settings";
+  });
+
+  function dialogIn(node: Element) {
+    if (heroStore.isExpandActive()) {
+      return fade(node, { duration: 220 });
+    }
+    return m3Modal(node, { duration: 260, startScale: 0.94, y: 14 });
+  }
+
+  function dialogOut(node: Element) {
+    if (heroStore.activeFlight?.direction === "collapse") {
+      return fade(node, { duration: 170 });
+    }
+    return m3Modal(node, { duration: 170, startScale: 0.96, y: 8 });
+  }
 </script>
 
 {#if entry}
@@ -14,11 +38,15 @@
   <div
     class="fixed inset-0 z-40 flex items-center justify-center p-6"
     style="background-color: color-mix(in srgb, var(--md-sys-color-scrim) 64%, transparent); backdrop-filter: blur(3px);"
+    in:fade={{ duration: 200 }}
+    out:fade={{ duration: 160 }}
     onclick={() => modalStore.close()}
   >
     <div
       class="relative flex h-[min(78vh,680px)] w-[min(92vw,960px)] flex-col overflow-hidden rounded-[28px] border shadow-2xl"
       style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
+      in:dialogIn
+      out:dialogOut
       onclick={(e) => e.stopPropagation()}
       role="dialog"
       aria-modal="true"
@@ -57,13 +85,17 @@
 
       <!-- Swappable Content -->
       <div class="h-full w-full overflow-hidden">
-        {#if entry.type === "release"}
-          <ReleaseModalContent releaseId={entry.releaseId} kind={entry.kind} />
-        {:else if entry.type === "artist"}
-          <ArtistModalContent artistId={entry.artistId} activeTab={entry.tab} />
-        {:else if entry.type === "settings"}
-          <SettingsModalContent activeTab={entry.tab} />
-        {/if}
+        {#key entryKey}
+          <div class="h-full w-full" in:fade={{ duration: 170 }}>
+            {#if entry.type === "release"}
+              <ReleaseModalContent releaseId={entry.releaseId} kind={entry.kind} />
+            {:else if entry.type === "artist"}
+              <ArtistModalContent artistId={entry.artistId} activeTab={entry.tab} />
+            {:else if entry.type === "settings"}
+              <SettingsModalContent activeTab={entry.tab} />
+            {/if}
+          </div>
+        {/key}
       </div>
     </div>
   </div>

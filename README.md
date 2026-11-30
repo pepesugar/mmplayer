@@ -83,12 +83,12 @@ mmplayer/
 │   │   │   ├── layout/         # Header, Sidebar (свёрнутый/развёрнутый), MiniPlayer
 │   │   │   ├── modals/         # Единый ModalHost (Релиз, Артист, Настройки) со стеком
 │   │   │   ├── player/         # FullscreenPlayer и AudioPanel (Crossfade + 10-band EQ)
-│   │   │   ├── ui/             # Icon, MediaCard, ViewModeMenu, AddToPlaylistMenu
+│   │   │   ├── ui/             # Icon (морфинг play/pause), MediaCard, HeroCoverOverlay, ViewModeMenu, AddToPlaylistMenu
 │   │   │   └── views/          # HomeView, TracksView (виртуализация), AlbumsView, ArtistsView
-│   │   ├── stores/             # Реактивные сторы (Svelte 5 runes): library, player, theme, modal, dsp
+│   │   ├── stores/             # Реактивные сторы (Svelte 5 runes): library, player, theme, modal, dsp, hero
 │   │   ├── theme/              # Генератор M3 HCT-палитры (@material/material-color-utilities)
 │   │   ├── types/              # Строгие TypeScript-модели фонотеки, плеера и DSP
-│   │   └── utils/              # Форматирование длительности, склонения, синхронизация текста
+│   │   └── utils/              # Форматирование длительности, склонения, синхронизация текста, M3-анимации (motion)
 │   └── routes/                 # Корневой layout и главная страница SPA
 ├── static/
 │   └── fonts/                  # Локальный шрифт material-symbols-rounded.woff2

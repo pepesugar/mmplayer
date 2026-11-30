@@ -1,3 +1,4 @@
+import { heroStore } from "$lib/stores/hero.svelte";
 import type { ArtistTab, ModalEntry, ReleaseKind, SettingsTab } from "$lib/types";
 
 export class ModalStore {
@@ -64,6 +65,14 @@ export class ModalStore {
   }
 
   close(): void {
+    const top = this.current;
+    if (top) {
+      if (top.type === "release") {
+        heroStore.startReturnFlight(`release:${top.kind}:${top.releaseId}`);
+      } else if (top.type === "artist") {
+        heroStore.startReturnFlight(`artist:${top.artistId}`);
+      }
+    }
     this.stack = [];
   }
 }

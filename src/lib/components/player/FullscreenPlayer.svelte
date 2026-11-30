@@ -1,13 +1,29 @@
 <script lang="ts">
+  import { fade, fly } from "svelte/transition";
   import Icon from "$lib/components/ui/Icon.svelte";
+  import { heroStore } from "$lib/stores/hero.svelte";
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
   import { findActiveLyricIndex, formatDuration } from "$lib/utils/format";
+  import { m3EmphasizedEase } from "$lib/utils/motion";
+
+  const HERO_KEY = "player:fullscreen";
 
   const track = $derived(playerStore.currentTrack);
+  const coverHidden = $derived(heroStore.isTargetHidden(HERO_KEY));
   const lyrics = $derived(playerStore.currentLyrics);
+
+  function bindHeroTarget(node: HTMLElement) {
+    const cleanup = heroStore.registerTarget(HERO_KEY, node, {
+      coverUrl: track?.albumCoverUrl ?? null,
+      placeholderIcon: "album",
+      circular: false,
+      alt: track?.albumTitle ?? "",
+    });
+    return { destroy: cleanup };
+  }
   const durationMs = $derived(track?.durationMs ?? 0);
   const progressPct = $derived(
     durationMs > 0 ? Math.min(100, (playerStore.positionMs / durationMs) * 100) : 0
@@ -61,10 +77,15 @@
   <section
     class="fixed inset-0 z-30 flex flex-col overflow-hidden"
     style="background: radial-gradient(circle at 24% 38%, color-mix(in srgb, var(--md-sys-color-primary-container) 58%, var(--md-sys-color-surface)) 0%, var(--md-sys-color-surface) 72%);"
+    in:fade={{ duration: 260 }}
+    out:fade={{ duration: 200 }}
     aria-label="Полноэкранный плеер"
   >
     <!-- Top Header: Top-right controls (Тт + collapse) -->
-    <div class="flex shrink-0 items-center justify-end gap-2 px-10 pb-2 pt-5">
+    <div
+      class="flex shrink-0 items-center justify-end gap-2 px-10 pb-2 pt-5"
+      in:fly={{ y: -12, duration: 260, delay: 40, easing: m3EmphasizedEase }}
+    >
       <button
         type="button"
         class="flex h-10 items-center justify-center rounded-full px-3.5 text-sm font-semibold tracking-tight transition-colors hover:bg-white/10"
@@ -93,38 +114,40 @@
     </div>
 
     <!-- Main Full-Viewport Workspace -->
-    <div
-      class="grid min-h-0 flex-1 items-center"
-      style="padding: 0 4rem; gap: 4rem; grid-template-columns: {playerStore.lyricsVisible
-        ? '1fr 1fr'
-        : '1fr'};"
-    >
-      <!-- Left Column: Viewport-scaled Album Cover -->
-      <div class="flex h-full items-center justify-center">
+    <div class="min-h-0 flex-1 overflow-hidden px-16">
+      <div class="relative flex h-full w-full items-center">
+        <!-- Left Column: Viewport-scaled Album Cover (glides smoothly between left & center) -->
         <div
-          class="overflow-hidden rounded-2xl border"
-          style="width: min(52vh, 42vw); aspect-ratio: 1 / 1; background-color: var(--md-sys-color-surface-container-high); border-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 70%, transparent); box-shadow: 0 28px 72px rgba(0, 0, 0, 0.48), 0 8px 24px rgba(0, 0, 0, 0.3);"
+          class="flex h-full w-1/2 shrink-0 items-center justify-center transition-transform duration-350"
+          style="transform: translateX({playerStore.lyricsVisible ? '0%' : '50%'}); transition-timing-function: cubic-bezier(0.2, 0, 0, 1);"
         >
-          {#if track.albumCoverUrl}
-            <img
-              src={track.albumCoverUrl}
-              alt={track.albumTitle}
-              class="h-full w-full object-cover"
-            />
-          {:else}
-            <div class="flex h-full w-full items-center justify-center opacity-50">
-              <Icon name="album" size={112} />
-            </div>
-          {/if}
+          <div
+            use:bindHeroTarget
+            class="overflow-hidden rounded-2xl border"
+            style="width: min(52vh, 42vw); aspect-ratio: 1 / 1; background-color: var(--md-sys-color-surface-container-high); border-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 70%, transparent); box-shadow: 0 28px 72px rgba(0, 0, 0, 0.48), 0 8px 24px rgba(0, 0, 0, 0.3); visibility: {coverHidden ? 'hidden' : 'visible'};"
+          >
+            {#if track.albumCoverUrl}
+              <img
+                src={track.albumCoverUrl}
+                alt={track.albumTitle}
+                class="h-full w-full object-cover"
+              />
+            {:else}
+              <div class="flex h-full w-full items-center justify-center opacity-50">
+                <Icon name="album" size={112} />
+              </div>
+            {/if}
+          </div>
         </div>
-      </div>
 
-      <!-- Right Column: Large Left-Aligned Lyrics with Edge Mask -->
-      {#if playerStore.lyricsVisible}
-        <div
-          bind:this={lyricsContainer}
-          class="lyrics-mask flex h-full min-h-0 flex-col overflow-y-auto py-16 pr-6"
-        >
+        <!-- Right Column: Large Left-Aligned Lyrics with Edge Mask (absolute so fade-out never wraps below cover) -->
+        {#if playerStore.lyricsVisible}
+          <div
+            bind:this={lyricsContainer}
+            class="lyrics-mask absolute inset-y-0 right-0 flex w-1/2 min-h-0 flex-col overflow-y-auto py-16 pl-8 pr-6"
+            in:fade={{ duration: 240, delay: 70 }}
+            out:fade={{ duration: 150 }}
+          >
           {#if lyrics && lyrics.lines.length > 0}
             <div class="my-auto flex flex-col gap-5 text-left">
               {#each lyrics.lines as line, idx (idx)}
@@ -173,16 +196,18 @@
               >
                 Добавьте файл .lrc рядом с треком или встроенные теги SYLT / USLT
               </p>
-            </div>
-          {/if}
-        </div>
-      {/if}
+              </div>
+            {/if}
+          </div>
+        {/if}
+      </div>
     </div>
 
     <!-- Wide 3-Zone Bottom Control Bar -->
     <div
       class="grid shrink-0 grid-cols-[minmax(240px,1fr)_minmax(420px,2fr)_minmax(240px,1fr)] items-center gap-6 border-t"
       style="padding: 1.25rem 2.5rem; background-color: color-mix(in srgb, var(--md-sys-color-surface-container-low) 84%, transparent); border-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 65%, transparent); backdrop-filter: blur(12px);"
+      in:fly={{ y: 20, duration: 280, delay: 40, easing: m3EmphasizedEase }}
     >
       <!-- Left Zone: Track title, clickable artist, favorite + playlist_add -->
       <div class="flex min-w-0 items-center gap-3">

@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from "$lib/components/ui/Icon.svelte";
   import MediaCard from "$lib/components/ui/MediaCard.svelte";
+  import { heroStore } from "$lib/stores/hero.svelte";
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
@@ -18,6 +19,18 @@
   const artist = $derived(libraryStore.getArtistById(artistId));
   const tracks = $derived(libraryStore.getArtistTracks(artistId));
   const albums = $derived(libraryStore.getArtistAlbums(artistId));
+  const heroKey = $derived(`artist:${artistId}`);
+  const avatarHidden = $derived(heroStore.isTargetHidden(heroKey));
+
+  function bindHeroTarget(node: HTMLElement) {
+    const cleanup = heroStore.registerTarget(heroKey, node, {
+      coverUrl: artist?.avatarUrl ?? null,
+      placeholderIcon: "person",
+      circular: true,
+      alt: artist?.name ?? "",
+    });
+    return { destroy: cleanup };
+  }
 
   function playAlbum(albumId: number) {
     const albumTracks = libraryStore.getAlbumTracks(albumId);
@@ -32,8 +45,9 @@
     <!-- Left Column: Circular Avatar + Artist Info + Play/Shuffle -->
     <div class="flex flex-col items-center text-center">
       <div
+        use:bindHeroTarget
         class="flex h-56 w-56 items-center justify-center overflow-hidden rounded-full border shadow-lg"
-        style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
+        style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant); visibility: {avatarHidden ? 'hidden' : 'visible'};"
       >
         {#if artist.avatarUrl}
           <img src={artist.avatarUrl} alt={artist.name} class="h-full w-full object-cover" />
@@ -199,6 +213,7 @@
                 title={album.title}
                 subtitle={album.year ? String(album.year) : "Альбом"}
                 coverUrl={album.coverUrl}
+                heroKey={`release:album:${album.id}`}
                 onOpen={() => modalStore.openRelease(String(album.id), "album")}
                 onPlay={() => playAlbum(album.id)}
               />

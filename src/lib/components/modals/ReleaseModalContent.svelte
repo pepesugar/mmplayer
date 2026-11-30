@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "$lib/components/ui/Icon.svelte";
+  import { heroStore } from "$lib/stores/hero.svelte";
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
@@ -15,6 +16,18 @@
   let { releaseId, kind }: Props = $props();
 
   const release = $derived(libraryStore.getReleaseView(releaseId, kind));
+  const heroKey = $derived(`release:${kind}:${releaseId}`);
+  const coverHidden = $derived(heroStore.isTargetHidden(heroKey));
+
+  function bindHeroTarget(node: HTMLElement) {
+    const cleanup = heroStore.registerTarget(heroKey, node, {
+      coverUrl: release?.coverUrl ?? null,
+      placeholderIcon: "album",
+      circular: false,
+      alt: release?.title ?? "",
+    });
+    return { destroy: cleanup };
+  }
 </script>
 
 {#if release}
@@ -22,8 +35,9 @@
     <!-- Left Column: Cover + Info + Play/Shuffle -->
     <div class="flex flex-col items-center text-center">
       <div
+        use:bindHeroTarget
         class="aspect-square w-64 overflow-hidden rounded-3xl border shadow-lg"
-        style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
+        style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant); visibility: {coverHidden ? 'hidden' : 'visible'};"
       >
         {#if release.coverUrl}
           <img src={release.coverUrl} alt={release.title} class="h-full w-full object-cover" />
