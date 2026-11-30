@@ -2,6 +2,24 @@
 
 Все значимые изменения проекта MMPlayer документируются в этом файле.
 
+## 2.4.1 — 2026-11-30
+
+### Исправлено
+- Исправлен критический баг, из-за которого при нажатии кнопки перемешки («Вперемешку» в сайдбаре, а также перемешивание альбома/артиста) первым треком всегда запускался один и тот же трек с индексом `0`:
+  - В бэкенд (`commands.rs`, `lib.rs`) добавлена команда `play_tracks_shuffled(trackIds)`, запускающая `PlayerHandle::play_shuffled` (перемешивание всех треков включая стартовый).
+  - В `src/lib/api.ts` и `src/lib/stores/player.svelte.ts` кнопка `playLibraryShuffled()` переведена на `play_library_shuffled`, а `playTracks(..., { shuffle: true })` — на `play_tracks_shuffled` вместо связки `set_shuffle(true) + play_tracks(ids, 0)`.
+  - Добавлены тесты на вариативность первого трека при повторном перемешивании (`audio/queue.rs`, `src/lib/stores/player.test.ts`).
+
+## 2.4.0 — 2026-11-30
+
+### Добавлено
+- Полноценный бэкенд очереди воспроизведения и основа для перемешки всей фонотеки (без изменений UI и схемы БД):
+  - `audio/queue.rs`: добавлены `QueueSnapshot` (`trackIds`, `currentIndex`, `shuffle`, `repeat`, `revision`), `RemoveOutcome`, энтропийный PRNG (с `PlayerQueue::with_seed` для детерминированных тестов), `set_queue_shuffled` (перемешивание всех треков включая стартовый), `enqueue_next`, `jump_to_index`, `remove_at`, `move_item`, `clear`, `len`, `is_empty`, `position`, `ordered_track_ids`, `snapshot`, `revision`.
+  - `audio/player.rs`: удалено дублирующее зеркало `QueueMirror`, `PlayerWorker` и `PlayerHandle` синхронизируют `QueueSnapshot` напрямую из `PlayerQueue`; добавлены команды и методы `play_shuffled`, `enqueue_next`, `play_at`, `remove_at`, `move_item`, `clear_queue`, `queue_snapshot`.
+  - `db/mod.rs`: добавлена выборка `list_playable_tracks` (`available = 1`, без лимита `TRACKS_LIMIT`) для перемешки всей фонотеки.
+  - `commands.rs` / `lib.rs`: зарегистрированы 7 новых Tauri-команд (`get_queue`, `play_library_shuffled`, `enqueue_next`, `play_queue_index`, `remove_from_queue`, `move_queue_item`, `clear_queue`) и событие `queue-changed` в `emitter_loop`.
+  - Покрыто юнит- и интеграционными тестами в `audio/queue.rs`, `audio/player.rs`, `db/mod.rs` и `commands.rs`.
+
 ## 2.3.0 — 2026-11-30
 
 ### Добавлено

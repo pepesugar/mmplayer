@@ -375,6 +375,35 @@ pub fn list_tracks(conn: &Connection, limit: i64) -> Result<Vec<TrackItem>, rusq
     rows.collect()
 }
 
+/// Минимальный снимок доступного трека для формирования очереди воспроизведения
+/// (например, при перемешивании всей библиотеки без лимита выборки UI).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayableTrack {
+    pub id: i64,
+    pub path: String,
+    pub duration_ms: i64,
+}
+
+/// Все доступные (`available = 1`) треки фонотеки в естественном порядке
+/// (без ограничения `TRACKS_LIMIT` для полноценной перемешки библиотеки).
+pub fn list_playable_tracks(conn: &Connection) -> Result<Vec<PlayableTrack>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT id, path, duration_ms
+         FROM tracks
+         WHERE available = 1
+         ORDER BY artist_name COLLATE NOCASE, album_title COLLATE NOCASE,
+                  disc_number, track_number, title COLLATE NOCASE, id",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(PlayableTrack {
+            id: row.get(0)?,
+            path: row.get(1)?,
+            duration_ms: row.get(2)?,
+        })
+    })?;
+    rows.collect()
+}
+
 /// Полнотекстовый поиск по трекам (FTS5). Запрос разбивается на слова,
 /// каждое оборачивается в кавычки (защита от спецсинтаксиса FTS).
 ///
@@ -914,6 +943,29 @@ mod tests {
 
         let found = search_tracks(&conn, "трек", 10).unwrap();
         assert_eq!(found[0].cover_path, Some(cover_path.to_string()));
+    }
+
+    #[test]
+    fn list_playable_tracks_returns_only_available_in_natural_order() {
+        let conn = mem_conn();
+        let mut r1 = record("C:/music/b.flac");
+        r1.artist = Some("Beta".into());
+        r1.title = "Second".into();
+        let mut r2 = record("C:/music/a.flac");
+        r2.artist = Some("Alpha".into());
+        r2.title = "First".into();
+        let mut r3 = record("C:/music/missing.flac");
+        r3.artist = Some("Aaa".into());
+        r3.title = "Missing".into();
+
+        let (id1, _) = upsert_track(&conn, &r1, None, None).unwrap();
+        let (id2, _) = upsert_track(&conn, &r2, None, None).unwrap();
+        let (id3, _) = upsert_track(&conn, &r3, None, None).unwrap();
+        conn.execute("UPDATE tracks SET available = 0 WHERE id = ?1", [id3]).unwrap();
+
+        let playable = list_playable_tracks(&conn).unwrap();
+        let ids: Vec<i64> = playable.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![id2, id1]);
     }
 }
 

@@ -146,18 +146,20 @@ mmplayer/
   * `audio/ring.rs` — собственный lock-free SPSC ring buffer (`unsafe`, валидирован reviewer'ом как SAFE); обмен PCM между декодером/DSP и выводом без блокировок аудиопотока.
   * `audio/decoder.rs` — декодер `symphonia` (`FLAC`, `MP3`, `OGG Vorbis`, `Opus`) в `f32` PCM.
   * `audio/resampler.rs` — ресемплинг на `rubato`; при совпадении частоты сэмплирования файла и устройства — прямой bypass без обработки.
-  * `audio/queue.rs` — очередь воспроизведения: repeat off/all/one, детерминированный shuffle, порог переключения `previous` 3 секунды.
-  * `audio/player.rs` — ядро плеера: decode-поток, снапшот состояния, позиция, seek, ленивый вывод.
+  * `audio/queue.rs` — очередь воспроизведения: repeat off/all/one, энтропийный shuffle (`with_seed` для тестов), полное перемешивание (`set_queue_shuffled`), `enqueue_next` («Воспроизвести следующим»), `jump_to_index`, `remove_at`, `move_item`, `clear`, порог переключения `previous` 3 секунды и сериализуемый `QueueSnapshot` с ревизией.
+  * `audio/player.rs` — ядро плеера: decode-поток, снапшот состояния и очереди (`QueueSnapshot`), позиция, seek, ленивый вывод.
   * `dsp` — bypass-тракт (звук идёт без украшательств); точка подключения будущего эквалайзера/DSP-цепочки.
 
-* **Tauri-команды (`snake_case`, всего 21: 8 библиотечных + 13 плеера):**
+* **Tauri-команды (`snake_case`, всего 30: 9 библиотечных + 13 плеера + 8 очереди):**
   * Плеер: `play_tracks`, `play_track`, `enqueue`, `pause`, `resume`, `stop`, `next_track`, `previous_track`, `seek`, `set_volume`, `set_shuffle`, `set_repeat`, `player_state`.
+  * Очередь воспроизведения и перемешка библиотеки: `get_queue`, `play_tracks_shuffled`, `play_library_shuffled`, `enqueue_next`, `play_queue_index`, `remove_from_queue`, `move_queue_item`, `clear_queue`.
 
-* **Tauri-события (5):**
+* **Tauri-события (6):**
   * `playback-progress` — текущая позиция/длительность трека.
   * `track-started` — началось воспроизведение трека.
   * `track-ended` — трек завершён (включая авто-переход по EOS).
   * `player-state` — изменение состояния плеера (pause/resume/stop/shuffle/repeat/volume).
+  * `queue-changed` — изменение состава, порядка, текущей позиции, `shuffle` или `repeat` очереди (`QueueSnapshot`).
   * `track-error` — ошибка декодирования/воспроизведения трека.
 
 * **Технические решения:**
