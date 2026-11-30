@@ -24,6 +24,15 @@
     };
   });
 
+  $effect(() => {
+    const track = playerStore.currentTrack;
+    if (!track) return;
+    void themeStore.setSeedFromCover(
+      track.albumCoverUrl,
+      track.albumAccentColor
+    );
+  });
+
   function handleKeydown(event: KeyboardEvent) {
     if (event.key === "Escape") {
       if (playlistMenuStore.isOpen) {

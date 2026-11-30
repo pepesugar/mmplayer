@@ -75,6 +75,11 @@
   - `audio/preloader.rs`: новый модуль с выделенным фоновым потоком `mmplayer-preload`, который заранее открывает `Decoder`, конструирует `Resampler` под частоту устройства и преддекодирует стартовый буфер PCM (`PRELOAD_TARGET_SAMPLES = CAPACITY`, 16384 сэмпла f32). Устаревшие запросы отсекаются по монотонному `generation`, битые файлы не прерывают текущий трек.
   - `audio/player.rs`: интеграция `Preloader` в `PlayerWorker` — синхронизация цели предзагрузки при старте трека и любых мутациях очереди (`enqueue`, `enqueue_next`, `remove_at`, `move_item`, `set_shuffle`, `set_repeat`), инвалидация на `stop`/`clear_queue`; при естественном EOS предзагруженный трек активируется бесшовно (без `quiesce_consumer` и `ring.clear()`), при ручном `Next` сразу заливает предбуфер в `SpscRing` до старта потребителя.
   - Покрыто юнит- и интеграционными тестами в `audio/queue.rs`, `audio/preloader.rs` и `audio/player.rs`.
+- **Акцентный цвет темы из обложки альбома:**
+  - Новый модуль `src/lib/theme/coverAccent.ts`: определение реальной обложки (`isRealAlbumCoverUrl`), даунскейлинг изображения на offscreen `<canvas>` до 64×64 (`computeSampleSize`), извлечение оптимального M3-цвета через `QuantizerCelebi` + `Score` из `@material/material-color-utilities` (`extractAccentFromImageBytes`) и кэширование результатов с дедупликацией параллельных запросов (`extractAccentFromCoverUrl`, `getCachedCoverAccent`).
+  - `src/lib/stores/theme.svelte.ts`: добавлен `ThemeStore.setSeedFromCover(coverUrl, fallbackHex)` с защитой от гонок при быстром переключении треков (`seedRequestSeq`) и сохранением сгенерированного цвета альбома при отсутствии обложки, ошибке загрузки или монохромном изображении.
+  - `src/lib/stores/player.svelte.ts` и `src/routes/+layout.svelte`: переключение темы при активации трека и обновлении `playerStore.currentTrack` переведено на `themeStore.setSeedFromCover`. Плейлисты не изменялись.
+  - Покрыто юнит-тестами в `src/lib/theme/coverAccent.test.ts` (11 тестов) и `src/lib/stores/theme.test.ts` (6 тестов).
 
 ## 3.0.0 — 2026-11-30
 
