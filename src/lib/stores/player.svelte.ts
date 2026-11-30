@@ -386,10 +386,17 @@ export class PlayerStore {
   }
 
   cycleRepeatMode(): void {
-    if (this.repeatMode === "off") this.repeatMode = "all";
-    else if (this.repeatMode === "all") this.repeatMode = "one";
-    else this.repeatMode = "off";
+    const next: RepeatMode =
+      this.repeatMode === "off"
+        ? "all"
+        : this.repeatMode === "all"
+          ? "one"
+          : "off";
+    this.setRepeatMode(next);
+  }
 
+  setRepeatMode(mode: RepeatMode): void {
+    this.repeatMode = mode;
     if (isTauriRuntime()) {
       void ipcSetRepeat(this.repeatMode).catch((err) => {
         this.lastError = err instanceof Error ? err.message : String(err);

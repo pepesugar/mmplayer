@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
+  ExportSettingsResult,
   Folder,
+  ImportSettingsResult,
   LibraryStats,
   MixItem,
   PlaybackProgressPayload,
@@ -254,4 +256,38 @@ export async function onTrackError(
   return listen<TrackErrorPayload>("track-error", (event) => {
     handler(event.payload);
   });
+}
+
+// ---------------------------------------------------------------------------
+// Настройки, экспорт и импорт конфигурации
+// ---------------------------------------------------------------------------
+
+export async function getSettings(): Promise<Record<string, string>> {
+  return invoke<Record<string, string>>("get_settings");
+}
+
+export async function updateSetting(key: string, value: string): Promise<void> {
+  return invoke<void>("update_setting", { key, value });
+}
+
+export async function updateSettingsBatch(
+  settings: Record<string, string>
+): Promise<number> {
+  return invoke<number>("update_settings_batch", { settings });
+}
+
+export async function exportSettingsToFile(
+  path: string,
+  extraSettings?: Record<string, string>
+): Promise<ExportSettingsResult> {
+  return invoke<ExportSettingsResult>("export_settings_to_file", {
+    path,
+    extraSettings: extraSettings ?? null,
+  });
+}
+
+export async function importSettingsFromFile(
+  path: string
+): Promise<ImportSettingsResult> {
+  return invoke<ImportSettingsResult>("import_settings_from_file", { path });
 }

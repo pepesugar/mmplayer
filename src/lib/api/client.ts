@@ -44,6 +44,29 @@ export const api = {
     return `D:\\Music\\Collection_${stamp}`;
   },
 
+  async pickExportSettingsPath(): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const selected = await save({
+      title: "Экспорт настроек MMPlayer",
+      defaultPath: "mmplayer-settings.json",
+      filters: [{ name: "Настройки MMPlayer (JSON)", extensions: ["json"] }],
+    });
+    return typeof selected === "string" && selected.trim() ? selected : null;
+  },
+
+  async pickImportSettingsPath(): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const selected = await open({
+      directory: false,
+      multiple: false,
+      title: "Импорт настроек MMPlayer",
+      filters: [{ name: "Настройки MMPlayer (JSON)", extensions: ["json"] }],
+    });
+    return typeof selected === "string" && selected.trim() ? selected : null;
+  },
+
   async saveThemeMode(mode: ThemeMode): Promise<void> {
     if (typeof localStorage !== "undefined") {
       localStorage.setItem("mmplayer.themeMode", mode);

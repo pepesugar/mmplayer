@@ -2,6 +2,22 @@
 
 Все значимые изменения проекта MMPlayer документируются в этом файле.
 
+## 4.2.0 — 2026-11-30
+
+### Добавлено
+- **Экспорт и импорт настроек приложения (JSON, без изменения схемы БД):**
+  - **Backend (`src-tauri/src/db/settings.rs`, `commands.rs`, `lib.rs`):** реализованы чтение/запись таблицы `settings`, сбор полного снимка `SettingsBackup` (`formatVersion: 1`, настройки приложения, папки `folders`, пресеты `eq_presets`), валидация JSON и границ EQ, атомарный импорт в транзакции SQLite с пропуском отсутствующих на текущем ПК папок (`skippedFolders`) без прерывания импорта. Зарегистрированы 5 Tauri-команд: `get_settings`, `update_setting`, `update_settings_batch`, `export_settings_to_file`, `import_settings_from_file`.
+  - **Frontend (`src/lib/utils/settingsSync.ts`, `src/lib/utils/settingsActions.ts`, `src/lib/api.ts`, `src/lib/api/client.ts`, `src/lib/types/index.ts`, `src/lib/stores/dsp.svelte.ts`, `src/lib/stores/player.svelte.ts`, `src/routes/+layout.svelte`):** сбор и валидация параметров темы, динамического цвета, DSP/эквалайзера, плеера (громкость, shuffle, repeat, видимость текста) и UI (боковая панель, режимы вида и сортировки), диалоги сохранения/открытия JSON (`@tauri-apps/plugin-dialog` + браузерный fallback) и автозагрузка настроек из SQLite при старте приложения.
+  - **UI (`SettingsModalContent.svelte`):** добавлен раздел «Резервная копия» в окне настроек с кнопками «Экспортировать в JSON» и «Импортировать из JSON», индикатором выполнения и сводкой результата (включая список пропущенных папок).
+
+### Изменено
+- Версия проекта 4.1.0 → 4.2.0 (`package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`).
+- В `TODO.md` закрыт пункт «Экспорт/импорт настроек».
+
+### Тесты
+- Добавлены 3 юнит-теста в `src-tauri/src/db/settings.rs` и 1 тест в `src-tauri/src/commands.rs` (CRUD настроек, файловый roundtrip, обработка существующих и отсутствующих папок, валидация версии/EQ/JSON).
+- Добавлены 4 юнит-теста в `src/lib/utils/settingsSync.test.ts` и 1 тест `applyState` в `src/lib/stores/dsp.test.ts`.
+
 ## 4.1.0 — 2026-11-30
 
 ### Добавлено

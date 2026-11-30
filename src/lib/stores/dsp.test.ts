@@ -26,4 +26,20 @@ describe("DspStore", () => {
     expect(store.preampDb).toBe(0);
     expect(store.bands.every((b) => b === 0)).toBe(true);
   });
+
+  it("applies imported DSP state with clamping", () => {
+    const store = new DspStore();
+    store.applyState({
+      bypass: false,
+      crossfadeSec: 5.25,
+      preampDb: 15,
+      bands: [-15, 2, 0, 0, 0, 0, 0, 0, 0, 14],
+    });
+    expect(store.bypass).toBe(false);
+    expect(store.crossfadeSec).toBe(5.3);
+    expect(store.preampDb).toBe(12);
+    expect(store.bands[0]).toBe(-12);
+    expect(store.bands[1]).toBe(2);
+    expect(store.bands[9]).toBe(12);
+  });
 });

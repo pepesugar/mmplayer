@@ -5,6 +5,7 @@
   import { playerStore } from "$lib/stores/player.svelte";
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
   import { themeStore } from "$lib/stores/theme.svelte";
+  import { hydrateSettingsFromBackend } from "$lib/utils/settingsActions";
   import type { Snippet } from "svelte";
 
   interface Props {
@@ -15,6 +16,7 @@
 
   $effect(() => {
     const cleanupTheme = themeStore.init();
+    void hydrateSettingsFromBackend();
     void libraryStore.init();
     void playerStore.init();
     return () => {

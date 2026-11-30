@@ -71,7 +71,7 @@ mmplayer/
 │   │   ├── dsp/                # Эквалайзер (Biquad-фильтры), эффекты, режим Bypass
 │   │   ├── indexer/            # Сканер файлов (Rayon + Lofty) и watcher (Notify)
 │   │   ├── lyrics/             # Парсер .lrc и встроенных тегов текстов
-│   │   ├── db/                 # SQLite схема, миграции, запросы, генератор миксов (mixes.rs)
+│   │   ├── db/                 # SQLite схема, миграции, запросы, генератор миксов (mixes.rs), экспорт/импорт настроек (settings.rs)
 │   │   └── commands/           # Tauri IPC команды для фронтенда
 │   └── Cargo.toml
 ├── src/                        # Frontend (TypeScript + Svelte 5)
@@ -88,7 +88,7 @@ mmplayer/
 │   │   ├── stores/             # Реактивные сторы (Svelte 5 runes): library, player, theme, modal, dsp, hero
 │   │   ├── theme/              # Генератор M3 HCT-палитры (@material/material-color-utilities) и извлечение акцента из обложек (coverAccent)
 │   │   ├── types/              # Строгие TypeScript-модели фонотеки, плеера и DSP
-│   │   └── utils/              # Форматирование длительности, склонения, синхронизация текста, M3-анимации (motion), хелперы виртуализации (virtualTracks)
+│   │   └── utils/              # Форматирование длительности, склонения, синхронизация текста, M3-анимации (motion), хелперы виртуализации (virtualTracks), экспорт/импорт настроек (settingsSync, settingsActions)
 │   └── routes/                 # Корневой layout и главная страница SPA
 ├── static/
 │   └── fonts/                  # Локальный шрифт material-symbols-rounded.woff2
@@ -210,3 +210,13 @@ mmplayer/
 * **`src/lib/components/player/QueuePanel.svelte`:** всплывающее окно очереди в стиле Material Design 3 поверх рабочей области (оставляя доступным `MiniPlayer`), скользящее окно отображения (до 3 треков истории + текущий + до 20 следующих с разделителями «История / Сейчас играет / Далее»), быстрый запуск, удаление (`×`), очистка очереди и перетаскивание треков (Drag-and-Drop через Pointer Events с линией вставки, ghost-превью, автоскроллом и мгновенным сбросом при отпускании кнопки мыши).
 * **`src/lib/utils/queueDnd.ts` (+ `queueDnd.test.ts`):** чистая логика скользящего окна очереди (`computeQueueWindow`), расчёта позиции вставки по границам строк, целевого индекса переноса, автоскролла и форматирования сводки.
 * **Интеграция:** IPC-обёртки очереди и событие `queue-changed` в `src/lib/api.ts` и `src/lib/stores/player.svelte.ts`, кнопки открытия очереди (`queue_music`) в `MiniPlayer.svelte` и `FullscreenPlayer.svelte`, закрытие по `Esc` в `src/routes/+layout.svelte`.
+
+## Экспорт и импорт настроек (4.2.0)
+
+* **Backend (`src-tauri/src/db/settings.rs`, `commands.rs`, `lib.rs`):**
+  * Хранение настроек в существующей таблице `settings` (без изменения схемы БД), а также экспорт/импорт папок `folders` и пресетов `eq_presets` в читаемый JSON-файл (`formatVersion: 1`, лимит импорта 5 МБ, валидация версии и диапазонов EQ).
+  * 5 Tauri-команд: `get_settings`, `update_setting`, `update_settings_batch`, `export_settings_to_file`, `import_settings_from_file`.
+  * При импорте существующие на текущем ПК папки добавляются в медиатеку, уже добавленные не дублируются, а отсутствующие пути аккуратно пропускаются с отчётом пользователю.
+* **Frontend (`src/lib/utils/settingsSync.ts`, `settingsActions.ts`, `SettingsModalContent.svelte`, `+layout.svelte`):**
+  * Раздел **«Резервная копия»** в модальном окне настроек (доступен в том числе через поиск настроек) с кнопками экспорта и импорта JSON через нативные диалоги ОС (`@tauri-apps/plugin-dialog`, с fallback для браузера) и подробной сводкой результата.
+  * Автоматическая подгрузка сохранённых настроек из SQLite при запуске приложения.

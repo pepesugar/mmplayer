@@ -56,6 +56,16 @@ export class DspStore {
     this.bands = DEFAULT_BANDS();
     void api.syncDspState(this.snapshot);
   }
+
+  applyState(state: DspState): void {
+    this.bypass = state.bypass;
+    this.crossfadeSec = Math.round(clamp(state.crossfadeSec, 0, 12) * 10) / 10;
+    this.preampDb = Math.round(clamp(state.preampDb, -12, 12) * 10) / 10;
+    if (state.bands.length === EQ_FREQUENCIES.length) {
+      this.bands = state.bands.map((b) => Math.round(clamp(b, -12, 12) * 10) / 10);
+    }
+    void api.syncDspState(this.snapshot);
+  }
 }
 
 export const dspStore = new DspStore();

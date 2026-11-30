@@ -101,6 +101,13 @@ pub fn run() {
             commands::remove_from_queue,
             commands::move_queue_item,
             commands::clear_queue,
+
+            // Настройки, экспорт и импорт.
+            commands::get_settings,
+            commands::update_setting,
+            commands::update_settings_batch,
+            commands::export_settings_to_file,
+            commands::import_settings_from_file,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -5,6 +5,10 @@
   import { themeStore } from "$lib/stores/theme.svelte";
   import type { DynamicColorScope, SettingsTab, ThemeMode } from "$lib/types";
   import { pluralize } from "$lib/utils/format";
+  import {
+    exportSettingsAction,
+    importSettingsAction,
+  } from "$lib/utils/settingsActions";
 
   interface Props {
     activeTab: SettingsTab;
@@ -13,11 +17,63 @@
   let { activeTab }: Props = $props();
 
   let search = $state("");
+  let backupBusy = $state<"export" | "import" | null>(null);
+  let backupNotice = $state<{
+    kind: "success" | "error";
+    message: string;
+    skippedFolders?: string[];
+  } | null>(null);
 
   const tabs: Array<{ id: SettingsTab; label: string; icon: string; keywords: string }> = [
     { id: "themes", label: "Темы", icon: "palette", keywords: "темы цвет светлый темный по умол палитра акцент альбом динамическая" },
     { id: "storage", label: "Хранилище", icon: "folder", keywords: "хранилище медиатека папка сканирование переиндексация" },
+    { id: "backup", label: "Резервная копия", icon: "settings_backup_restore", keywords: "экспорт импорт настройки резервная копия backup json перенос файл конфигурация" },
   ];
+
+  async function handleExportSettings(): Promise<void> {
+    if (backupBusy) return;
+    backupBusy = "export";
+    backupNotice = null;
+    try {
+      const outcome = await exportSettingsAction();
+      if (!outcome.cancelled) {
+        backupNotice = {
+          kind: "success",
+          message: outcome.message,
+        };
+      }
+    } catch (err) {
+      backupNotice = {
+        kind: "error",
+        message: err instanceof Error ? err.message : String(err),
+      };
+    } finally {
+      backupBusy = null;
+    }
+  }
+
+  async function handleImportSettings(): Promise<void> {
+    if (backupBusy) return;
+    backupBusy = "import";
+    backupNotice = null;
+    try {
+      const outcome = await importSettingsAction();
+      if (!outcome.cancelled) {
+        backupNotice = {
+          kind: "success",
+          message: outcome.message,
+          skippedFolders: outcome.result.skippedFolders,
+        };
+      }
+    } catch (err) {
+      backupNotice = {
+        kind: "error",
+        message: err instanceof Error ? err.message : String(err),
+      };
+    } finally {
+      backupBusy = null;
+    }
+  }
 
   const visibleTabs = $derived.by(() => {
     const q = search.trim().toLowerCase();
@@ -176,6 +232,94 @@
             ? "Вся палитра поверхностей и фонов тонируется под обложку текущего трека (Material You)."
             : "Фоны и карточки остаются нейтральными, цветом обложки окрашиваются только акцентные элементы."}
         </p>
+      </div>
+    {:else if activeTab === "backup"}
+      <h2 class="mb-5 text-xl font-semibold" style="color: var(--md-sys-color-on-surface);">
+        Резервная копия
+      </h2>
+
+      {#if backupNotice}
+        <div
+          class="mb-4 rounded-2xl px-4 py-3 text-xs font-medium"
+          style="background-color: {backupNotice.kind === 'error'
+            ? 'var(--md-sys-color-error-container)'
+            : 'var(--md-sys-color-secondary-container)'}; color: {backupNotice.kind === 'error'
+            ? 'var(--md-sys-color-on-error-container)'
+            : 'var(--md-sys-color-on-secondary-container)'};"
+          role="status"
+        >
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex items-start gap-2">
+              <Icon
+                name={backupNotice.kind === "error" ? "error" : "check_circle"}
+                size={18}
+                class="mt-0.5 shrink-0"
+              />
+              <div class="space-y-1">
+                <p>{backupNotice.message}</p>
+                {#if backupNotice.skippedFolders && backupNotice.skippedFolders.length > 0}
+                  <ul class="list-disc space-y-0.5 pl-4 opacity-85">
+                    {#each backupNotice.skippedFolders as skipped (skipped)}
+                      <li class="break-all">{skipped}</li>
+                    {/each}
+                  </ul>
+                {/if}
+              </div>
+            </div>
+            <button
+              type="button"
+              class="rounded-full p-0.5 opacity-75 transition-opacity hover:opacity-100"
+              aria-label="Скрыть уведомление"
+              onclick={() => (backupNotice = null)}
+            >
+              <Icon name="close" size={16} />
+            </button>
+          </div>
+        </div>
+      {/if}
+
+      <div
+        class="rounded-2xl border p-5"
+        style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
+      >
+        <div class="mb-1.5 text-sm font-medium" style="color: var(--md-sys-color-on-surface);">
+          Экспорт настроек
+        </div>
+        <p class="mb-4 text-xs leading-relaxed" style="color: var(--md-sys-color-on-surface-variant);">
+          Сохраняет тему оформления, динамический цвет, параметры эквалайзера и DSP, настройки плеера, режимы отображения и сортировки, а также список папок медиатеки в файл JSON.
+        </p>
+        <button
+          type="button"
+          class="inline-flex items-center gap-2 rounded-full px-5 py-2 text-sm font-medium transition-opacity disabled:opacity-50"
+          style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
+          disabled={backupBusy !== null}
+          onclick={handleExportSettings}
+        >
+          <Icon name="download" size={18} />
+          <span>{backupBusy === "export" ? "Экспорт..." : "Экспортировать в JSON"}</span>
+        </button>
+      </div>
+
+      <div
+        class="mt-4 rounded-2xl border p-5"
+        style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
+      >
+        <div class="mb-1.5 text-sm font-medium" style="color: var(--md-sys-color-on-surface);">
+          Импорт настроек
+        </div>
+        <p class="mb-4 text-xs leading-relaxed" style="color: var(--md-sys-color-on-surface-variant);">
+          Загружает и сразу применяет параметры из ранее сохранённого файла JSON. Папки медиатеки, существующие на этом компьютере, будут добавлены автоматически, а отсутствующие — пропущены без удаления текущей фонотеки.
+        </p>
+        <button
+          type="button"
+          class="inline-flex items-center gap-2 rounded-full px-5 py-2 text-sm font-medium transition-opacity disabled:opacity-50"
+          style="background-color: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);"
+          disabled={backupBusy !== null}
+          onclick={handleImportSettings}
+        >
+          <Icon name="upload" size={18} />
+          <span>{backupBusy === "import" ? "Импорт..." : "Импортировать из JSON"}</span>
+        </button>
       </div>
     {:else}
       <h2 class="mb-5 text-xl font-semibold" style="color: var(--md-sys-color-on-surface);">

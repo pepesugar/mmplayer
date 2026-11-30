@@ -1,6 +1,7 @@
 //! Тонкий слой Tauri-команд: валидация входа, маппинг ошибок в `String`.
 //! Вся логика живёт в `db`, `indexer` и `audio::player`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -12,6 +13,7 @@ use crate::audio::player::{PlaybackState, PlayerEvent, PlayerHandle, PlayerSnaps
 use crate::audio::queue::{QueueItem, QueueSnapshot};
 use crate::audio::RepeatMode;
 use crate::db::mixes::MixItem;
+use crate::db::settings::{ExportSettingsResult, ImportSettingsResult};
 use crate::db::{self, Folder, PlayEvent, PlaylistItem, TrackItem};
 use crate::indexer::{self, ScanResult};
 use crate::lyrics;
@@ -306,6 +308,100 @@ pub fn get_mixes(state: State<'_, AppState>) -> Result<Vec<MixItem>, String> {
     with_conn(&state, |conn| {
         db::mixes::get_mixes(conn).map_err(|e| e.to_string())
     })
+}
+
+// ---------------------------------------------------------------------------
+// Настройки, экспорт и импорт конфигурации
+// ---------------------------------------------------------------------------
+
+/// Получить все сохранённые настройки из таблицы `settings`.
+#[tauri::command]
+pub fn get_settings(state: State<'_, AppState>) -> Result<BTreeMap<String, String>, String> {
+    with_conn(&state, |conn| {
+        db::settings::get_all_settings(conn).map_err(|e| e.to_string())
+    })
+}
+
+/// Сохранить/обновить одну настройку приложения.
+#[tauri::command]
+pub fn update_setting(
+    state: State<'_, AppState>,
+    key: String,
+    value: String,
+) -> Result<(), String> {
+    with_conn(&state, |conn| {
+        db::settings::set_setting(conn, &key, &value).map_err(|e| e.to_string())
+    })
+}
+
+/// Пакетно сохранить настройки приложения.
+#[tauri::command]
+pub fn update_settings_batch(
+    state: State<'_, AppState>,
+    settings: BTreeMap<String, String>,
+) -> Result<usize, String> {
+    with_conn(&state, |conn| {
+        db::settings::set_settings_batch(conn, &settings).map_err(|e| e.to_string())
+    })
+}
+
+fn export_settings_file_impl(
+    conn: &Connection,
+    path: &str,
+    extra_settings: Option<&BTreeMap<String, String>>,
+) -> Result<ExportSettingsResult, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Путь к файлу экспорта не указан".to_string());
+    }
+    if let Some(extra) = extra_settings {
+        db::settings::set_settings_batch(conn, extra).map_err(|e| e.to_string())?;
+    }
+    let backup = db::settings::export_settings_backup(conn, env!("CARGO_PKG_VERSION"))
+        .map_err(|e| e.to_string())?;
+    let json = db::settings::serialize_settings_backup(&backup)?;
+    db::settings::write_backup_file(std::path::Path::new(trimmed), &json)?;
+
+    Ok(ExportSettingsResult {
+        path: trimmed.to_string(),
+        settings_count: backup.settings.len(),
+        folders_count: backup.folders.len(),
+        presets_count: backup.eq_presets.len(),
+    })
+}
+
+fn import_settings_file_impl(
+    conn: &Connection,
+    path: &str,
+) -> Result<ImportSettingsResult, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Путь к файлу импорта не указан".to_string());
+    }
+    let raw = db::settings::read_backup_file(std::path::Path::new(trimmed))?;
+    let backup = db::settings::parse_settings_backup(&raw)?;
+    db::settings::import_settings_backup(conn, &backup).map_err(|e| e.to_string())
+}
+
+/// Экспортировать настройки, папки медиатеки и пресеты EQ в JSON-файл.
+#[tauri::command]
+pub fn export_settings_to_file(
+    state: State<'_, AppState>,
+    path: String,
+    extra_settings: Option<BTreeMap<String, String>>,
+) -> Result<ExportSettingsResult, String> {
+    with_conn(&state, |conn| {
+        export_settings_file_impl(conn, &path, extra_settings.as_ref())
+    })
+}
+
+/// Импортировать настройки, папки медиатеки и пресеты EQ из JSON-файла.
+#[tauri::command]
+pub fn import_settings_from_file(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<ImportSettingsResult, String> {
+    with_conn(&state, |conn| import_settings_file_impl(conn, &path))
 }
 
 /// Переключить статус «Избранное» для трека. Возвращает новое состояние.
@@ -1092,6 +1188,43 @@ mod tests {
         assert_eq!(fallback.sample_rate, Some(44_100));
         assert_eq!(fallback.channels, Some(2));
         assert_eq!(fallback.bitrate_kbps, Some(800));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_and_import_settings_file_impl_roundtrip_and_validation() {
+        let dir = std::env::temp_dir()
+            .join("mmplayer-cmd-settings")
+            .join(std::process::id().to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("mmplayer-settings.json");
+
+        let conn_src = mem_conn();
+        let mut extra = BTreeMap::new();
+        extra.insert("theme_mode".to_string(), "light".to_string());
+        extra.insert("player_volume".to_string(), "0.65".to_string());
+
+        let exported =
+            export_settings_file_impl(&conn_src, file.to_str().unwrap(), Some(&extra)).unwrap();
+        assert_eq!(exported.settings_count, 2);
+        assert!(file.is_file());
+
+        let conn_dst = mem_conn();
+        let imported = import_settings_file_impl(&conn_dst, file.to_str().unwrap()).unwrap();
+        assert_eq!(imported.settings_count, 2);
+        assert_eq!(
+            imported.settings.get("theme_mode").map(String::as_str),
+            Some("light")
+        );
+        assert_eq!(
+            imported.settings.get("player_volume").map(String::as_str),
+            Some("0.65")
+        );
+
+        assert!(export_settings_file_impl(&conn_src, "   ", None).is_err());
+        assert!(import_settings_file_impl(&conn_dst, "   ").is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -116,6 +116,22 @@ export interface MixItem {
   trackIds: number[];
 }
 
+export interface ExportSettingsResult {
+  path: string;
+  settingsCount: number;
+  foldersCount: number;
+  presetsCount: number;
+}
+
+export interface ImportSettingsResult {
+  settingsCount: number;
+  addedFolders: number;
+  existingFolders: number;
+  skippedFolders: string[];
+  importedPresets: number;
+  settings: Record<string, string>;
+}
+
 // ---------------------------------------------------------------------------
 // Frontend UI domain models
 // ---------------------------------------------------------------------------
@@ -295,7 +311,7 @@ export interface DspState {
   bands: number[];
 }
 
-export type SettingsTab = "themes" | "storage";
+export type SettingsTab = "themes" | "storage" | "backup";
 export type ArtistTab = "tracks" | "albums";
 export type FavoritesTab = "tracks" | "albums";
 
