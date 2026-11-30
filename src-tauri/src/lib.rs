@@ -5,6 +5,8 @@ mod commands;
 mod db;
 pub mod dsp;
 mod indexer;
+mod lyrics;
+
 mod state;
 
 use audio::player::PlayerHandle;
@@ -52,6 +54,8 @@ pub fn run() {
             commands::list_tracks,
             commands::search_tracks,
             commands::library_stats,
+            commands::get_track_lyrics,
+
             // Плеер (задача 3.4).
             commands::play_tracks,
             commands::play_track,
@@ -79,3 +83,5 @@ pub fn run() {
             }
         });
 }
+
+

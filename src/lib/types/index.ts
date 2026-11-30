@@ -37,6 +37,8 @@ export interface TrackItem {
   trackNumber: number | null;
   year: number | null;
   available: boolean;
+  /** Path to the backend-cached cover (always inside app_data_dir()/covers); null outside Tauri. */
+  coverPath: string | null;
 }
 
 export type LibraryStats = number;
@@ -180,6 +182,11 @@ export interface TrackLyrics {
   isSynced: boolean;
   source: "lrc" | "sylt" | "uslt" | "plain";
   lines: LyricLine[];
+  /**
+   * Informational only: the LRC offset is already normalized by the backend
+   * into line.timeMs; the UI always uses timeMs without any shifting.
+   */
+  offsetMs?: number;
 }
 
 export type ThemeMode = "system" | "light" | "dark";
