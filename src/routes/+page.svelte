@@ -5,6 +5,7 @@
   import ModalHost from "$lib/components/modals/ModalHost.svelte";
   import AudioPanel from "$lib/components/player/AudioPanel.svelte";
   import FullscreenPlayer from "$lib/components/player/FullscreenPlayer.svelte";
+  import QueuePanel from "$lib/components/player/QueuePanel.svelte";
   import AddToPlaylistMenu from "$lib/components/ui/AddToPlaylistMenu.svelte";
   import HeroCoverOverlay from "$lib/components/ui/HeroCoverOverlay.svelte";
   import AlbumsView from "$lib/components/views/AlbumsView.svelte";
@@ -51,6 +52,7 @@
 
 <!-- Overlays -->
 <FullscreenPlayer />
+<QueuePanel />
 <ModalHost />
 <AudioPanel />
 <AddToPlaylistMenu />

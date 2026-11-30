@@ -87,6 +87,14 @@ export interface TrackErrorPayload {
   message: string;
 }
 
+export interface QueueSnapshot {
+  trackIds: number[];
+  currentIndex: number | null;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  revision: number;
+}
+
 // ---------------------------------------------------------------------------
 // Frontend UI domain models
 // ---------------------------------------------------------------------------

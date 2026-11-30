@@ -1,18 +1,24 @@
 import {
+  clearQueue as ipcClearQueue,
   enqueue as ipcEnqueue,
+  getQueue as ipcGetQueue,
   isTauriRuntime,
+  moveQueueItem as ipcMoveQueueItem,
   nextTrack as ipcNextTrack,
   onPlaybackProgress,
   onPlayerState,
+  onQueueChanged,
   onTrackEnded,
   onTrackError,
   onTrackStarted,
   pause as ipcPause,
   playLibraryShuffled as ipcPlayLibraryShuffled,
+  playQueueIndex as ipcPlayQueueIndex,
   playTracks as ipcPlayTracks,
   playTracksShuffled as ipcPlayTracksShuffled,
   playerState as ipcPlayerState,
   previousTrack as ipcPreviousTrack,
+  removeFromQueue as ipcRemoveFromQueue,
   resume as ipcResume,
   seek as ipcSeek,
   setRepeat as ipcSetRepeat,
@@ -21,7 +27,13 @@ import {
   stop as ipcStop,
 } from "$lib/api";
 import { api } from "$lib/api/client";
-import type { PlaybackState, RepeatMode, Track, TrackLyrics } from "$lib/types";
+import type {
+  PlaybackState,
+  QueueSnapshot,
+  RepeatMode,
+  Track,
+  TrackLyrics,
+} from "$lib/types";
 import { clamp } from "$lib/utils/format";
 import { heroStore } from "./hero.svelte";
 import { libraryStore } from "./library.svelte";
@@ -51,11 +63,13 @@ export class PlayerStore {
 
   fullscreenOpen = $state<boolean>(false);
   audioPanelOpen = $state<boolean>(false);
+  queueOpen = $state<boolean>(false);
   lyricsVisible = $state<boolean>(true);
   currentLyrics = $state<TrackLyrics | null>(null);
 
   private timerId: ReturnType<typeof setInterval> | null = null;
   private unlisteners: Array<() => void> = [];
+  private queueRevision = -1;
 
   isPlaying = $derived(this.playbackState === "playing");
 
@@ -79,7 +93,10 @@ export class PlayerStore {
     if (!isTauriRuntime()) return;
 
     try {
-      const snapshot = await ipcPlayerState();
+      const [snapshot, queueSnapshot] = await Promise.all([
+        ipcPlayerState(),
+        ipcGetQueue(),
+      ]);
       this.playbackState = snapshot.state;
       this.activeTrackId = snapshot.trackId;
       this.positionMs = snapshot.positionMs;
@@ -87,6 +104,7 @@ export class PlayerStore {
       this.volume = clamp(snapshot.volume, 0, 1);
       this.shuffle = snapshot.shuffle;
       this.repeatMode = snapshot.repeat;
+      this.applyQueueSnapshot(queueSnapshot);
       if (snapshot.trackId !== null) {
         this.onTrackActivated(snapshot.trackId);
       }
@@ -113,6 +131,9 @@ export class PlayerStore {
         }),
         onPlayerState((p) => {
           this.playbackState = p.state;
+        }),
+        onQueueChanged((q) => {
+          this.applyQueueSnapshot(q);
         }),
         onTrackError((p) => {
           const track = libraryStore.getTrackById(p.trackId);
@@ -411,6 +432,167 @@ export class PlayerStore {
     }
     this.fullscreenOpen = false;
     this.audioPanelOpen = false;
+  }
+
+  applyQueueSnapshot(snapshot: QueueSnapshot): void {
+    if (snapshot.revision < this.queueRevision) return;
+    this.queueRevision = snapshot.revision;
+    this.queueIds = [...snapshot.trackIds];
+    this.queueIndex = snapshot.currentIndex ?? -1;
+    this.shuffle = snapshot.shuffle;
+    this.repeatMode = snapshot.repeat;
+    if (snapshot.currentIndex === null || snapshot.trackIds.length === 0) {
+      if (this.playbackState === "stopped") {
+        this.activeTrackId = null;
+      }
+    } else if (
+      snapshot.currentIndex >= 0 &&
+      snapshot.currentIndex < snapshot.trackIds.length
+    ) {
+      this.activeTrackId = snapshot.trackIds[snapshot.currentIndex];
+    }
+  }
+
+  playQueueIndex(index: number): void {
+    if (index < 0 || index >= this.queueIds.length) return;
+    this.lastError = null;
+
+    if (isTauriRuntime()) {
+      this.queueIndex = index;
+      this.activeTrackId = this.queueIds[index];
+      this.positionMs = 0;
+      void ipcPlayQueueIndex(index).catch((err) => {
+        this.lastError = err instanceof Error ? err.message : String(err);
+        void this.resyncQueue();
+      });
+      return;
+    }
+
+    this.queueIndex = index;
+    this.activeTrackId = this.queueIds[index];
+    this.positionMs = 0;
+    this.playbackState = "playing";
+    this.onTrackActivated(this.activeTrackId);
+    this.startTicker();
+  }
+
+  removeFromQueue(index: number): void {
+    if (index < 0 || index >= this.queueIds.length) return;
+    this.lastError = null;
+
+    const wasCurrent = index === this.queueIndex;
+    const nextIds = this.queueIds.filter((_, i) => i !== index);
+    let nextIndex = this.queueIndex;
+    if (nextIds.length === 0) {
+      nextIndex = -1;
+    } else if (index < this.queueIndex) {
+      nextIndex = this.queueIndex - 1;
+    } else if (wasCurrent) {
+      nextIndex = index < nextIds.length ? index : -1;
+    }
+
+    this.queueIds = nextIds;
+    this.queueIndex = nextIndex;
+
+    if (isTauriRuntime()) {
+      void ipcRemoveFromQueue(index).catch((err) => {
+        this.lastError = err instanceof Error ? err.message : String(err);
+        void this.resyncQueue();
+      });
+      return;
+    }
+
+    if (wasCurrent) {
+      if (nextIndex >= 0 && nextIndex < nextIds.length) {
+        this.activeTrackId = nextIds[nextIndex];
+        this.positionMs = 0;
+        this.playbackState = "playing";
+        this.onTrackActivated(this.activeTrackId);
+        this.startTicker();
+      } else {
+        this.activeTrackId = null;
+        this.positionMs = 0;
+        this.playbackState = "stopped";
+        this.stopTicker();
+      }
+    }
+  }
+
+  moveQueueItem(fromIndex: number, toIndex: number): void {
+    const len = this.queueIds.length;
+    if (
+      fromIndex < 0 ||
+      fromIndex >= len ||
+      toIndex < 0 ||
+      toIndex >= len ||
+      fromIndex === toIndex
+    ) {
+      return;
+    }
+    this.lastError = null;
+
+    const nextIds = [...this.queueIds];
+    const [moved] = nextIds.splice(fromIndex, 1);
+    nextIds.splice(toIndex, 0, moved);
+
+    let nextIndex = this.queueIndex;
+    if (this.queueIndex === fromIndex) {
+      nextIndex = toIndex;
+    } else if (fromIndex < this.queueIndex && toIndex >= this.queueIndex) {
+      nextIndex = this.queueIndex - 1;
+    } else if (fromIndex > this.queueIndex && toIndex <= this.queueIndex) {
+      nextIndex = this.queueIndex + 1;
+    }
+
+    this.queueIds = nextIds;
+    this.queueIndex = nextIndex;
+
+    if (isTauriRuntime()) {
+      void ipcMoveQueueItem(fromIndex, toIndex).catch((err) => {
+        this.lastError = err instanceof Error ? err.message : String(err);
+        void this.resyncQueue();
+      });
+    }
+  }
+
+  clearQueue(): void {
+    this.lastError = null;
+    this.queueIds = [];
+    this.queueIndex = -1;
+    this.activeTrackId = null;
+    this.positionMs = 0;
+    this.playbackState = "stopped";
+    this.stopTicker();
+
+    if (isTauriRuntime()) {
+      void ipcClearQueue().catch((err) => {
+        this.lastError = err instanceof Error ? err.message : String(err);
+        void this.resyncQueue();
+      });
+    }
+  }
+
+  openQueue(): void {
+    this.queueOpen = true;
+  }
+
+  closeQueue(): void {
+    this.queueOpen = false;
+  }
+
+  toggleQueue(): void {
+    this.queueOpen = !this.queueOpen;
+  }
+
+  private async resyncQueue(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    try {
+      const snapshot = await ipcGetQueue();
+      this.queueRevision = -1;
+      this.applyQueueSnapshot(snapshot);
+    } catch {
+      // keep existing lastError
+    }
   }
 
   toggleAudioPanel(): void {

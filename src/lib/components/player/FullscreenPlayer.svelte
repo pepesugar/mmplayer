@@ -347,8 +347,23 @@
         </div>
       </div>
 
-      <!-- Right Zone: Volume + Audio Panel / EQ -->
+      <!-- Right Zone: Queue + Volume + Audio Panel / EQ -->
       <div class="flex items-center justify-end gap-2.5">
+        <button
+          type="button"
+          class="flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+          style="background-color: {playerStore.queueOpen
+            ? 'var(--md-sys-color-secondary-container)'
+            : 'transparent'}; color: {playerStore.queueOpen
+            ? 'var(--md-sys-color-on-secondary-container)'
+            : 'var(--md-sys-color-on-surface-variant)'};"
+          onclick={() => playerStore.toggleQueue()}
+          title="Очередь воспроизведения"
+          aria-label="Открыть очередь воспроизведения"
+        >
+          <Icon name="queue_music" size={22} />
+        </button>
+
         <button
           type="button"
           class="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-white/10"

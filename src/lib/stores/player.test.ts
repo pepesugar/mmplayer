@@ -40,3 +40,104 @@ describe("PlayerStore shuffle playback", () => {
     }
   });
 });
+
+describe("PlayerStore queue management", () => {
+  it("applies QueueSnapshot and ignores stale revisions", () => {
+    const store = new PlayerStore();
+    try {
+      store.applyQueueSnapshot({
+        trackIds: [10, 20, 30],
+        currentIndex: 1,
+        shuffle: false,
+        repeat: "all",
+        revision: 5,
+      });
+      expect(store.queueIds).toEqual([10, 20, 30]);
+      expect(store.queueIndex).toBe(1);
+      expect(store.activeTrackId).toBe(20);
+      expect(store.repeatMode).toBe("all");
+
+      // Stale revision must be ignored
+      store.applyQueueSnapshot({
+        trackIds: [99],
+        currentIndex: 0,
+        shuffle: true,
+        repeat: "off",
+        revision: 4,
+      });
+      expect(store.queueIds).toEqual([10, 20, 30]);
+      expect(store.queueIndex).toBe(1);
+    } finally {
+      store.destroy();
+    }
+  });
+
+  it("moves active and non-active tracks while keeping currentIndex synced", () => {
+    const store = new PlayerStore();
+    try {
+      const slice = INITIAL_TRACKS.slice(0, 5);
+      store.playTracks(slice, 1); // active = slice[1] at index 1
+      const activeId = slice[1].id;
+
+      // Drag active track from index 1 down to index 3
+      store.moveQueueItem(1, 3);
+      expect(store.queueIndex).toBe(3);
+      expect(store.queueIds[3]).toBe(activeId);
+      expect(store.activeTrackId).toBe(activeId);
+
+      // Drag upcoming track from index 4 above active (to index 1) -> active shifts to 4
+      store.moveQueueItem(4, 1);
+      expect(store.queueIndex).toBe(4);
+      expect(store.queueIds[4]).toBe(activeId);
+
+      // Drag history track from index 0 to index 4 -> active shifts back to 3
+      store.moveQueueItem(0, 4);
+      expect(store.queueIndex).toBe(3);
+      expect(store.queueIds[3]).toBe(activeId);
+    } finally {
+      store.destroy();
+    }
+  });
+
+  it("removes history, upcoming, and current tracks cleanly", () => {
+    const store = new PlayerStore();
+    try {
+      const slice = INITIAL_TRACKS.slice(0, 4);
+      store.playTracks(slice, 2); // active = slice[2] at index 2
+
+      // Remove history item (index 0) -> active shifts to index 1
+      store.removeFromQueue(0);
+      expect(store.queueIds).toEqual([slice[1].id, slice[2].id, slice[3].id]);
+      expect(store.queueIndex).toBe(1);
+      expect(store.activeTrackId).toBe(slice[2].id);
+
+      // Remove active item (index 1) -> advances to slice[3] at index 1
+      store.removeFromQueue(1);
+      expect(store.queueIds).toEqual([slice[1].id, slice[3].id]);
+      expect(store.queueIndex).toBe(1);
+      expect(store.activeTrackId).toBe(slice[3].id);
+
+      // Clear queue
+      store.clearQueue();
+      expect(store.queueIds).toEqual([]);
+      expect(store.queueIndex).toBe(-1);
+      expect(store.playbackState).toBe("stopped");
+    } finally {
+      store.destroy();
+    }
+  });
+
+  it("jumps to any queue index via playQueueIndex", () => {
+    const store = new PlayerStore();
+    try {
+      const slice = INITIAL_TRACKS.slice(0, 4);
+      store.playTracks(slice, 0);
+      store.playQueueIndex(2);
+      expect(store.queueIndex).toBe(2);
+      expect(store.activeTrackId).toBe(slice[2].id);
+      expect(store.playbackState).toBe("playing");
+    } finally {
+      store.destroy();
+    }
+  });
+});

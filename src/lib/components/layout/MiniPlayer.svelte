@@ -200,7 +200,7 @@
     </button>
   </div>
 
-  <!-- Right: Add to playlist, volume, audio panel -->
+  <!-- Right: Add to playlist, queue, volume, audio panel -->
   <div class="flex items-center justify-end gap-2">
     <button
       type="button"
@@ -212,6 +212,21 @@
       aria-label="Добавить в плейлист"
     >
       <Icon name="playlist_add" size={20} />
+    </button>
+
+    <button
+      type="button"
+      class="flex h-9 w-9 items-center justify-center rounded-xl transition-colors hover:bg-white/10"
+      style="background-color: {playerStore.queueOpen
+        ? 'var(--md-sys-color-primary-container)'
+        : 'transparent'}; color: {playerStore.queueOpen
+        ? 'var(--md-sys-color-on-primary-container)'
+        : 'var(--md-sys-color-on-surface-variant)'};"
+      onclick={() => playerStore.toggleQueue()}
+      title="Очередь воспроизведения"
+      aria-label="Открыть очередь воспроизведения"
+    >
+      <Icon name="queue_music" size={20} />
     </button>
 
     <div class="flex items-center gap-1.5">
