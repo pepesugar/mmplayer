@@ -1,5 +1,6 @@
 <script lang="ts">
   import "../app.css";
+  import { dspStore } from "$lib/stores/dsp.svelte";
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
@@ -15,6 +16,7 @@
 
   $effect(() => {
     const cleanupTheme = themeStore.init();
+    void dspStore.init();
     void libraryStore.init();
     void playerStore.init();
     return () => {

@@ -149,11 +149,12 @@ mmplayer/
   * `audio/queue.rs` — очередь воспроизведения: repeat off/all/one, энтропийный shuffle (`with_seed` для тестов), полное перемешивание (`set_queue_shuffled`), `enqueue_next` («Воспроизвести следующим»), `jump_to_index`, `remove_at`, `move_item`, `clear`, `peek_next`, порог переключения `previous` 3 секунды и сериализуемый `QueueSnapshot` с ревизией.
   * `audio/preloader.rs` — фоновая предзагрузка следующего трека очереди в выделенном потоке `mmplayer-preload` (открытие декодера, создание ресемплера, преддекодирование стартового PCM-буфера `CAPACITY` сэмплов с инвалидацией по `generation`).
   * `audio/player.rs` — ядро плеера: decode-поток, снапшот состояния и очереди (`QueueSnapshot`), позиция, seek, ленивый вывод, бесшовный EOS-переход и ускоренный ручной `Next` за счёт предзагрузки.
-  * `dsp` — bypass-тракт (звук идёт без украшательств); точка подключения будущего эквалайзера/DSP-цепочки.
+  * `dsp` — 10-полосный графический эквалайзер на базе каскада Biquad IIR-фильтров (`Peaking EQ`, Direct Form II Transposed в `f64`, частоты `32..16k` Гц, `±12 дБ`), предусиление (`Preamp`, `±12 дБ` со сглаживанием), equal-power плавный переход между треками (`Crossfade`, `0..12` сек) и честный `Bypass` (lock-free обмен через атомики без аллокаций в аудиопотоке).
 
-* **Tauri-команды (`snake_case`, всего 30: 9 библиотечных + 13 плеера + 8 очереди):**
+* **Tauri-команды (`snake_case`):**
   * Плеер: `play_tracks`, `play_track`, `enqueue`, `pause`, `resume`, `stop`, `next_track`, `previous_track`, `seek`, `set_volume`, `set_shuffle`, `set_repeat`, `player_state`.
   * Очередь воспроизведения и перемешка библиотеки: `get_queue`, `play_tracks_shuffled`, `play_library_shuffled`, `enqueue_next`, `play_queue_index`, `remove_from_queue`, `move_queue_item`, `clear_queue`.
+  * DSP и эквалайзер: `get_dsp_state`, `set_dsp_state`.
 
 * **Tauri-события (6):**
   * `playback-progress` — текущая позиция/длительность трека.

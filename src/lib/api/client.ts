@@ -98,7 +98,27 @@ export const api = {
     );
   },
 
+  async loadDspState(): Promise<DspState | null> {
+    return safeInvoke<DspState | null>("get_dsp_state", undefined, () => {
+      if (typeof localStorage === "undefined") return null;
+      const raw = localStorage.getItem("mmplayer.dspState");
+      if (!raw) return null;
+      try {
+        return JSON.parse(raw) as DspState;
+      } catch {
+        return null;
+      }
+    });
+  },
+
   async syncDspState(state: DspState): Promise<void> {
+    if (typeof localStorage !== "undefined") {
+      try {
+        localStorage.setItem("mmplayer.dspState", JSON.stringify(state));
+      } catch {
+        // Ignore storage quota errors in non-Tauri environments.
+      }
+    }
     await safeInvoke("set_dsp_state", { state }, () => undefined);
   },
 };

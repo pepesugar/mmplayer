@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from "$lib/components/ui/Icon.svelte";
-  import { dspStore } from "$lib/stores/dsp.svelte";
+  import { dspStore, formatBandDb } from "$lib/stores/dsp.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
   import { EQ_FREQUENCIES } from "$lib/types";
   import { m3Popover } from "$lib/utils/motion";
@@ -18,10 +18,24 @@
   }
 
   function handlePreampInput(event: Event) {
-    const val = Number((event.currentTarget as HTMLInputElement).value);
+    const raw = (event.currentTarget as HTMLInputElement).value.trim();
+    if (raw === "" || raw === "-" || raw === "+") return;
+    const val = Number(raw);
     if (!Number.isNaN(val)) {
       dspStore.setPreamp(val);
     }
+  }
+
+  function handlePreampChange(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const raw = input.value.trim();
+    const val = raw === "" ? 0 : Number(raw);
+    if (Number.isNaN(val)) {
+      input.value = String(dspStore.preampDb);
+      return;
+    }
+    dspStore.setPreamp(val);
+    input.value = String(dspStore.preampDb);
   }
 </script>
 
@@ -82,9 +96,11 @@
         step="0.5"
         value={dspStore.crossfadeSec}
         oninput={handleCrossfade}
+        ondblclick={() => dspStore.setCrossfade(0)}
         class="m3-slider w-full"
         style="--slider-pct: {crossfadePct}%;"
         aria-label="Плавный переход (секунды)"
+        title="Плавный переход между треками (двойной клик — выключить)"
       />
     </div>
 
@@ -109,7 +125,7 @@
               class="tabular-nums text-center text-[10px]"
               style="color: var(--md-sys-color-on-surface-variant);"
             >
-              {dspStore.bands[idx] > 0 ? `+${dspStore.bands[idx].toFixed(0)}` : dspStore.bands[idx].toFixed(0)}
+              {formatBandDb(dspStore.bands[idx])}
             </span>
           {/each}
         </div>
@@ -130,8 +146,10 @@
                 step="0.5"
                 value={dspStore.bands[idx]}
                 oninput={(e) => handleBand(idx, e)}
+                ondblclick={() => dspStore.resetBand(idx)}
                 class="m3-eq-slider"
                 aria-label="Полоса {freq} Гц"
+                title="Полоса {freq} Гц (двойной клик — сброс в 0 дБ)"
               />
             </div>
           {/each}
@@ -153,25 +171,55 @@
 
     <!-- Bottom: Preamp + Reset -->
     <div class="flex items-center justify-between gap-3">
-      <label class="flex items-center gap-2.5 text-xs font-medium">
-        <span style="color: var(--md-sys-color-on-surface);">Пред. усиление</span>
+      <div class="flex items-center gap-2.5 text-xs font-medium">
+        <button
+          type="button"
+          class="cursor-pointer bg-transparent p-0 text-left font-medium"
+          style="color: var(--md-sys-color-on-surface);"
+          ondblclick={() => dspStore.setPreamp(0)}
+          title="Двойной клик — сбросить в 0 дБ"
+        >
+          Пред. усиление
+        </button>
         <div
-          class="flex items-center rounded-xl border px-2 py-1"
+          class="flex items-center gap-1 rounded-xl border px-1.5 py-0.5"
           style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
         >
+          <button
+            type="button"
+            class="flex h-6 w-6 items-center justify-center rounded-lg text-sm leading-none transition-colors hover:bg-white/10 disabled:opacity-35"
+            style="color: var(--md-sys-color-on-surface-variant);"
+            onclick={() => dspStore.stepPreamp(-0.5)}
+            disabled={dspStore.preampDb <= -12}
+            aria-label="Уменьшить предусиление на 0.5 дБ"
+          >
+            −
+          </button>
           <input
             type="number"
             min="-12"
             max="12"
             step="0.5"
             value={dspStore.preampDb}
-            onchange={handlePreampInput}
-            class="tabular-nums w-12 bg-transparent text-center text-xs outline-none"
+            oninput={handlePreampInput}
+            onchange={handlePreampChange}
+            aria-label="Предварительное усиление (дБ)"
+            class="tabular-nums w-11 bg-transparent text-center text-xs outline-none"
             style="color: var(--md-sys-color-on-surface);"
           />
           <span class="text-[11px] opacity-65">дБ</span>
+          <button
+            type="button"
+            class="flex h-6 w-6 items-center justify-center rounded-lg text-sm leading-none transition-colors hover:bg-white/10 disabled:opacity-35"
+            style="color: var(--md-sys-color-on-surface-variant);"
+            onclick={() => dspStore.stepPreamp(0.5)}
+            disabled={dspStore.preampDb >= 12}
+            aria-label="Увеличить предусиление на 0.5 дБ"
+          >
+            +
+          </button>
         </div>
-      </label>
+      </div>
 
       <button
         type="button"

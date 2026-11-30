@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
+  DspState,
   Folder,
   LibraryStats,
   MixItem,
@@ -202,6 +203,18 @@ export async function moveQueueItem(
 
 export async function clearQueue(): Promise<void> {
   return invoke<void>("clear_queue");
+}
+
+// ---------------------------------------------------------------------------
+// DSP и 10-полосный эквалайзер
+// ---------------------------------------------------------------------------
+
+export async function getDspState(): Promise<DspState> {
+  return invoke<DspState>("get_dsp_state");
+}
+
+export async function setDspState(state: DspState): Promise<DspState> {
+  return invoke<DspState>("set_dsp_state", { state });
 }
 
 // ---------------------------------------------------------------------------

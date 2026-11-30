@@ -13,6 +13,7 @@ use crate::audio::queue::{QueueItem, QueueSnapshot};
 use crate::audio::RepeatMode;
 use crate::db::mixes::MixItem;
 use crate::db::{self, Folder, PlayEvent, PlaylistItem, TrackItem};
+use crate::dsp::DspState;
 use crate::indexer::{self, ScanResult};
 use crate::lyrics;
 use crate::state::AppState;
@@ -650,6 +651,49 @@ pub async fn clear_queue(player: State<'_, PlayerHandle>) -> Result<(), String> 
 }
 
 // ---------------------------------------------------------------------------
+// DSP и 10-полосный эквалайзер
+// ---------------------------------------------------------------------------
+
+/// Ключ хранения состояния DSP в таблице `settings`.
+pub const DSP_STATE_SETTING_KEY: &str = "dsp_state";
+
+/// Загружает сохранённое состояние DSP из БД (при отсутствии или повреждённом JSON — дефолт).
+pub fn load_persisted_dsp_state(conn: &Connection) -> DspState {
+    db::get_setting(conn, DSP_STATE_SETTING_KEY)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<DspState>(&raw).ok())
+        .map(DspState::normalized)
+        .unwrap_or_default()
+}
+
+/// Сохраняет состояние DSP в таблицу `settings` в формате JSON.
+fn persist_dsp_state(conn: &Connection, state: &DspState) -> Result<(), String> {
+    let json = serde_json::to_string(state)
+        .map_err(|e| format!("не удалось сериализовать состояние DSP: {e}"))?;
+    db::set_setting(conn, DSP_STATE_SETTING_KEY, &json)
+        .map_err(|e| format!("не удалось сохранить состояние DSP: {e}"))
+}
+
+/// Получить текущее состояние DSP (Bypass, Preamp, Crossfade, 10 полос EQ).
+#[tauri::command]
+pub async fn get_dsp_state(player: State<'_, PlayerHandle>) -> Result<DspState, String> {
+    Ok(player.dsp_state())
+}
+
+/// Обновить состояние DSP в реальном времени и сохранить его в локальной БД.
+#[tauri::command]
+pub async fn set_dsp_state(
+    player: State<'_, PlayerHandle>,
+    app_state: State<'_, AppState>,
+    state: DspState,
+) -> Result<DspState, String> {
+    let applied = player.set_dsp_state(state);
+    with_conn(&app_state, |conn| persist_dsp_state(conn, &applied))?;
+    Ok(applied)
+}
+
+// ---------------------------------------------------------------------------
 // Фоновые потоки событий воспроизведения (задача 3.4)
 // ---------------------------------------------------------------------------
 
@@ -1094,5 +1138,27 @@ mod tests {
         assert_eq!(fallback.bitrate_kbps, Some(800));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dsp_state_persistence_roundtrip_and_corrupt_fallback() {
+        let conn = Connection::open_in_memory().unwrap();
+        db::init(&conn).unwrap();
+
+        // По умолчанию возвращается дефолт (Bypass = true, 10 нулей).
+        assert_eq!(load_persisted_dsp_state(&conn), DspState::default());
+
+        let custom = DspState {
+            bypass: false,
+            crossfade_sec: 3.5,
+            preamp_db: -2.0,
+            bands: vec![4.0, 2.5, 0.0, -1.5, 0.0, 1.0, 2.0, 3.0, 1.5, 0.5],
+        };
+        persist_dsp_state(&conn, &custom).unwrap();
+        assert_eq!(load_persisted_dsp_state(&conn), custom);
+
+        // Повреждённый JSON безопасно откатывается к дефолту.
+        db::set_setting(&conn, DSP_STATE_SETTING_KEY, "{broken json").unwrap();
+        assert_eq!(load_persisted_dsp_state(&conn), DspState::default());
     }
 }

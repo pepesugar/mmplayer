@@ -972,6 +972,23 @@ pub fn remove_track_from_playlist(
     }
 }
 
+/// Прочитать значение настройки по ключу из таблицы `settings`.
+pub fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>, rusqlite::Error> {
+    use rusqlite::OptionalExtension;
+    conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
+        .optional()
+}
+
+/// Сохранить (или обновить) настройку по ключу в таблице `settings`.
+pub fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        rusqlite::params![key, value],
+    )?;
+    Ok(())
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -1503,6 +1520,24 @@ mod tests {
         assert!(!remove_track_from_playlist(&conn, created.id, t1).unwrap());
         let all_after = list_playlists(&conn).unwrap();
         assert_eq!(all_after[1].track_ids, vec![t2]);
+    }
+
+    #[test]
+    fn settings_get_and_set_roundtrip() {
+        let conn = mem_conn();
+        assert_eq!(get_setting(&conn, "dsp_state").unwrap(), None);
+
+        set_setting(&conn, "dsp_state", r#"{"bypass":false}"#).unwrap();
+        assert_eq!(
+            get_setting(&conn, "dsp_state").unwrap().as_deref(),
+            Some(r#"{"bypass":false}"#)
+        );
+
+        set_setting(&conn, "dsp_state", r#"{"bypass":true}"#).unwrap();
+        assert_eq!(
+            get_setting(&conn, "dsp_state").unwrap().as_deref(),
+            Some(r#"{"bypass":true}"#)
+        );
     }
 }
 

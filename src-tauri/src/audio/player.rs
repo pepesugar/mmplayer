@@ -54,7 +54,9 @@ use super::queue::{PlayerQueue, QueueItem, QueueSnapshot, RemoveOutcome};
 use super::resampler::Resampler;
 use super::ring::{SpscRing, CAPACITY};
 use super::RepeatMode;
-use crate::dsp::DspPipeline;
+use crate::dsp::{
+    compute_crossfade_frames, mix_crossfade_stereo, DspPipeline, DspState,
+};
 
 /// Ёмкость командного канала (`SyncSender`, bounded).
 const COMMAND_CHANNEL_CAPACITY: usize = 16;
@@ -417,6 +419,21 @@ impl Shared {
 // Decode-поток
 // ---------------------------------------------------------------------------
 
+/// Активный плавный переход (equal-power crossfade) между текущим и следующим треком.
+struct ActiveCrossfade {
+    next_item: QueueItem,
+    decoder: Decoder,
+    resampler: Option<Resampler>,
+    pending_input: Vec<f32>,
+    incoming_output: Vec<f32>,
+    incoming_eof: bool,
+    outgoing_output: Vec<f32>,
+    outgoing_eof: bool,
+    total_frames: u64,
+    mixed_frames: u64,
+    incoming_duration_ms: i64,
+}
+
 /// Владелец декодера/ресемплера/очереди. Живёт в выделенном потоке.
 struct PlayerWorker {
     queue: PlayerQueue,
@@ -429,6 +446,12 @@ struct PlayerWorker {
     pending_output: Vec<f32>,
     /// Скретч выхода `Decoder::next_chunk` (переиспользуется между пакетами).
     chunk_scratch: Vec<f32>,
+    /// Сколько выходных стерео-кадров текущего трека уже декодировано (для старта кроссфейда).
+    decoded_output_frames: u64,
+    /// Активный плавный переход к следующему треку (если запущен).
+    crossfade: Option<ActiveCrossfade>,
+    /// Epoch, для которого открытие следующего трека для кроссфейда не удалось (чтобы не спамить).
+    crossfade_failed_epoch: Option<u64>,
     stream: Option<Stream>,
     stream_playing: bool,
     device_rate: u32,
@@ -457,6 +480,9 @@ impl PlayerWorker {
             pending_input: Vec::new(),
             pending_output: Vec::new(),
             chunk_scratch: Vec::new(),
+            decoded_output_frames: 0,
+            crossfade: None,
+            crossfade_failed_epoch: None,
             stream: None,
             stream_playing: false,
             device_rate: 0,
@@ -730,6 +756,10 @@ impl PlayerWorker {
         self.invalidate_preload();
         self.quiesce_consumer();
         self.shared.ring.clear();
+        self.shared.dsp.request_reset();
+        self.crossfade = None;
+        self.crossfade_failed_epoch = None;
+        self.decoded_output_frames = 0;
         self.pending_input.clear();
         self.pending_output.clear();
         self.decoder = None;
@@ -771,12 +801,18 @@ impl PlayerWorker {
         match seek_result {
             Ok(actual_ts) => {
                 self.shared.ring.clear();
+                self.shared.dsp.request_reset();
+                self.crossfade = None;
+                self.crossfade_failed_epoch = None;
                 self.pending_input.clear();
                 self.pending_output.clear();
                 if let Some(resampler) = self.resampler.as_mut() {
                     resampler.reset();
                 }
                 let seek_base_ms = actual_ts_to_ms(actual_ts, target_ms, time_base);
+                self.decoded_output_frames = (seek_base_ms.max(0) as u64)
+                    .saturating_mul(u64::from(self.device_rate))
+                    / 1000;
                 self.shared.seek_base_ms.store(seek_base_ms, Ordering::Release);
                 self.shared.played_frames.store(0, Ordering::Release);
                 self.shared.eos.store(false, Ordering::Release);
@@ -869,6 +905,10 @@ impl PlayerWorker {
 
         self.quiesce_consumer();
         self.shared.ring.clear();
+        self.shared.dsp.request_reset();
+        self.crossfade = None;
+        self.crossfade_failed_epoch = None;
+        self.decoded_output_frames = 0;
         self.pending_input.clear();
         self.pending_output.clear();
         self.shared.eos.store(false, Ordering::Release);
@@ -941,7 +981,10 @@ impl PlayerWorker {
         self.decoder = Some(preloaded.decoder);
         self.resampler = preloaded.resampler;
         self.pending_input = preloaded.pending_input;
+        self.decoded_output_frames = (preloaded.initial_output.len() / RESAMPLER_CHANNELS) as u64;
         self.pending_output = preloaded.initial_output;
+        self.crossfade = None;
+        self.crossfade_failed_epoch = None;
         self.shared.output_delay_frames.store(delay_frames, Ordering::Release);
         self.shared.seek_base_ms.store(0, Ordering::Release);
         self.shared.played_frames.store(0, Ordering::Release);
@@ -988,6 +1031,9 @@ impl PlayerWorker {
             .map(|resampler| resampler.output_delay() as u64)
             .unwrap_or(0);
         self.resampler = resampler;
+        self.decoded_output_frames = 0;
+        self.crossfade = None;
+        self.crossfade_failed_epoch = None;
         self.shared.output_delay_frames.store(delay_frames, Ordering::Release);
         self.shared.seek_base_ms.store(0, Ordering::Release);
         self.shared.played_frames.store(0, Ordering::Release);
@@ -1071,6 +1117,10 @@ impl PlayerWorker {
         self.resampler = None;
         self.quiesce_consumer();
         self.shared.ring.clear();
+        self.shared.dsp.request_reset();
+        self.crossfade = None;
+        self.crossfade_failed_epoch = None;
+        self.decoded_output_frames = 0;
         self.pending_input.clear();
         self.pending_output.clear();
         self.shared.eos.store(false, Ordering::Release);
@@ -1135,6 +1185,7 @@ impl PlayerWorker {
             if free < RING_FILL_MARGIN_SAMPLES {
                 break;
             }
+            self.maybe_start_crossfade();
             if !self.decode_and_push_one() {
                 break;
             }
@@ -1143,6 +1194,9 @@ impl PlayerWorker {
 
     /// Декодирует один пакет; `false` — конец потока (eos выставлен) или ошибка.
     fn decode_and_push_one(&mut self) -> bool {
+        if self.crossfade.is_some() {
+            return self.step_crossfade();
+        }
         let step = match self.decoder.as_mut() {
             Some(decoder) => decoder.next_chunk(&mut self.chunk_scratch),
             None => return false,
@@ -1166,9 +1220,12 @@ impl PlayerWorker {
     /// Прогоняет свежедекодированный чанк через ресемплер (или bypass) и
     /// дописывает во `pending_output` для последующей записи в ring.
     fn feed_chunk(&mut self) {
+        let before = self.pending_output.len();
         if self.resampler.is_none() {
             // Bypass: декодер уже выдаёт стерео на частоте устройства.
             self.pending_output.extend_from_slice(&self.chunk_scratch);
+            self.decoded_output_frames +=
+                ((self.pending_output.len() - before) / RESAMPLER_CHANNELS) as u64;
             return;
         }
         self.pending_input.extend_from_slice(&self.chunk_scratch);
@@ -1197,11 +1254,14 @@ impl PlayerWorker {
             }
             self.pending_input.drain(..group_len);
         }
+        self.decoded_output_frames +=
+            (self.pending_output.len().saturating_sub(before) / RESAMPLER_CHANNELS) as u64;
     }
 
     /// Конец потока: частичный хвост + flush ресемплера (бюджет output_delay
     /// внутри — flush-тишина в ring не попадает), затем eos-атомик.
     fn finalize_track_tail(&mut self) {
+        let before = self.pending_output.len();
         let mut error_message: Option<String> = None;
 
         if let Some(resampler) = self.resampler.as_mut() {
@@ -1224,12 +1284,283 @@ impl PlayerWorker {
             }
         }
 
+        self.decoded_output_frames +=
+            (self.pending_output.len().saturating_sub(before) / RESAMPLER_CHANNELS) as u64;
+
         if let Some(message) = error_message {
             self.on_track_error(message);
             return;
         }
         self.flush_pending_output();
         self.shared.eos.store(true, Ordering::Release);
+    }
+
+    /// Проверяет, пора ли начать плавный переход (Crossfade) к следующему треку.
+    fn maybe_start_crossfade(&mut self) {
+        if self.crossfade.is_some()
+            || self.device_rate == 0
+            || self.shared.eos.load(Ordering::Acquire)
+            || self.crossfade_failed_epoch == Some(self.queue.epoch())
+        {
+            return;
+        }
+        let cf_frames = compute_crossfade_frames(
+            self.shared.dsp.crossfade_sec(),
+            self.duration_ms,
+            self.device_rate,
+        );
+        if cf_frames == 0 {
+            return;
+        }
+        let total_track_frames = (self.duration_ms.max(0) as u64)
+            .saturating_mul(u64::from(self.device_rate))
+            / 1000;
+        let start_at = total_track_frames.saturating_sub(cf_frames);
+        if self.decoded_output_frames < start_at {
+            return;
+        }
+        let Some(next_item) = self.queue.peek_next().cloned() else {
+            return;
+        };
+
+        let active = if let Some(preloaded) = self.preloader.take_ready(&next_item, self.device_rate)
+        {
+            #[cfg(test)]
+            self.shared.preload_hits.fetch_add(1, Ordering::Relaxed);
+            let incoming_duration_ms = if preloaded.item.duration_ms > 0 {
+                preloaded.item.duration_ms
+            } else {
+                preloaded.decoder.duration_ms()
+            };
+            ActiveCrossfade {
+                next_item: preloaded.item,
+                decoder: preloaded.decoder,
+                resampler: preloaded.resampler,
+                pending_input: preloaded.pending_input,
+                incoming_output: preloaded.initial_output,
+                incoming_eof: preloaded.eof_reached,
+                outgoing_output: Vec::new(),
+                outgoing_eof: false,
+                total_frames: cf_frames,
+                mixed_frames: 0,
+                incoming_duration_ms,
+            }
+        } else {
+            let Ok(decoder) = Decoder::open(&next_item.path) else {
+                // Битый следующий трек не прерывает текущий — на EOS сработает авто-skip.
+                self.crossfade_failed_epoch = Some(self.queue.epoch());
+                return;
+            };
+            let incoming_duration_ms = if next_item.duration_ms > 0 {
+                next_item.duration_ms
+            } else {
+                decoder.duration_ms()
+            };
+            let resampler =
+                Resampler::new(decoder.sample_rate(), self.device_rate, RESAMPLER_CHANNELS)
+                    .ok()
+                    .flatten();
+            ActiveCrossfade {
+                next_item,
+                decoder,
+                resampler,
+                pending_input: Vec::new(),
+                incoming_output: Vec::new(),
+                incoming_eof: false,
+                outgoing_output: Vec::new(),
+                outgoing_eof: false,
+                total_frames: cf_frames,
+                mixed_frames: 0,
+                incoming_duration_ms,
+            }
+        };
+
+        self.crossfade = Some(active);
+    }
+
+    /// Декодирует один пакет пары `(decoder, resampler)` в `out_buf`. Возвращает `true`, если достигнут EOF.
+    fn decode_stream_chunk(
+        decoder: &mut Decoder,
+        resampler: &mut Option<Resampler>,
+        pending_input: &mut Vec<f32>,
+        chunk_scratch: &mut Vec<f32>,
+        out_buf: &mut Vec<f32>,
+    ) -> bool {
+        match decoder.next_chunk(chunk_scratch) {
+            Ok(DecodeStep::Chunk) => {
+                if let Some(rs) = resampler.as_mut() {
+                    pending_input.extend_from_slice(chunk_scratch);
+                    loop {
+                        let need_frames = rs.input_frames_next();
+                        let have_frames = pending_input.len() / RESAMPLER_CHANNELS;
+                        if have_frames < need_frames {
+                            break;
+                        }
+                        let group_len = need_frames * RESAMPLER_CHANNELS;
+                        match rs.process(&pending_input[..group_len]) {
+                            Ok(out) => out_buf.extend_from_slice(&out),
+                            Err(_) => {
+                                pending_input.clear();
+                                return true;
+                            }
+                        }
+                        pending_input.drain(..group_len);
+                    }
+                } else {
+                    out_buf.extend_from_slice(chunk_scratch);
+                }
+                false
+            }
+            Ok(DecodeStep::End) => {
+                if let Some(rs) = resampler.as_mut() {
+                    let avail_frames = pending_input.len() / RESAMPLER_CHANNELS;
+                    if avail_frames > 0 {
+                        if let Ok(out) = rs.process_partial(pending_input, avail_frames) {
+                            out_buf.extend_from_slice(&out);
+                        }
+                    }
+                    pending_input.clear();
+                    if let Ok(tail) = rs.flush() {
+                        out_buf.extend_from_slice(&tail);
+                    }
+                }
+                true
+            }
+            Err(_) => true,
+        }
+    }
+
+    /// Выполняет один шаг микширования активного кроссфейда и завершает его по достижении `total_frames`.
+    fn step_crossfade(&mut self) -> bool {
+        let Some(mut cf) = self.crossfade.take() else {
+            return false;
+        };
+
+        // Поддекодируем уходящий трек.
+        if !cf.outgoing_eof && cf.outgoing_output.len() < RING_FILL_MARGIN_SAMPLES {
+            if let Some(decoder) = self.decoder.as_mut() {
+                cf.outgoing_eof = Self::decode_stream_chunk(
+                    decoder,
+                    &mut self.resampler,
+                    &mut self.pending_input,
+                    &mut self.chunk_scratch,
+                    &mut cf.outgoing_output,
+                );
+            } else {
+                cf.outgoing_eof = true;
+            }
+        }
+
+        // Поддекодируем входящий трек.
+        if !cf.incoming_eof && cf.incoming_output.len() < RING_FILL_MARGIN_SAMPLES {
+            cf.incoming_eof = Self::decode_stream_chunk(
+                &mut cf.decoder,
+                &mut cf.resampler,
+                &mut cf.pending_input,
+                &mut self.chunk_scratch,
+                &mut cf.incoming_output,
+            );
+        }
+
+        let remaining = cf.total_frames.saturating_sub(cf.mixed_frames) as usize;
+        let out_frames = cf.outgoing_output.len() / RESAMPLER_CHANNELS;
+        let in_frames = cf.incoming_output.len() / RESAMPLER_CHANNELS;
+
+        let mix_frames = if cf.outgoing_eof && out_frames == 0 {
+            0
+        } else if cf.incoming_eof && in_frames == 0 {
+            out_frames.min(remaining)
+        } else {
+            out_frames.min(in_frames).min(remaining)
+        };
+
+        if mix_frames > 0 {
+            cf.mixed_frames = mix_crossfade_stereo(
+                &cf.outgoing_output,
+                &cf.incoming_output,
+                &mut self.pending_output,
+                cf.mixed_frames,
+                cf.total_frames,
+                mix_frames,
+            );
+            let consumed_samples = mix_frames * RESAMPLER_CHANNELS;
+            let drain_out = consumed_samples.min(cf.outgoing_output.len());
+            let drain_in = consumed_samples.min(cf.incoming_output.len());
+            cf.outgoing_output.drain(..drain_out);
+            cf.incoming_output.drain(..drain_in);
+            self.decoded_output_frames += mix_frames as u64;
+        }
+
+        let finished = cf.mixed_frames >= cf.total_frames
+            || (cf.outgoing_eof && cf.outgoing_output.is_empty());
+
+        if finished {
+            self.finish_crossfade(cf);
+            return true;
+        }
+
+        self.crossfade = Some(cf);
+        true
+    }
+
+    /// Завершает кроссфейд: отправляет `TrackEnded` для старого трека, переключает очередь
+    /// и делает входящий трек активным без остановки cpal-потока.
+    fn finish_crossfade(&mut self, cf: ActiveCrossfade) {
+        let epoch = self.queue.epoch();
+        let old_track_id = self.current_track_id.unwrap_or(0);
+        let played_ms = self.duration_ms.max(self.current_position_ms());
+        self.send_event(PlayerEvent::TrackEnded {
+            epoch,
+            track_id: old_track_id,
+            played_ms,
+            completed: true,
+        });
+
+        let _ = self.queue.advance_on_eos();
+        self.sync_queue_state();
+
+        let new_delay = cf
+            .resampler
+            .as_ref()
+            .map(|r| r.output_delay() as u64)
+            .unwrap_or(0);
+        let leftover_incoming_frames = (cf.incoming_output.len() / RESAMPLER_CHANNELS) as u64;
+
+        self.decoder = Some(cf.decoder);
+        self.resampler = cf.resampler;
+        self.pending_input = cf.pending_input;
+        self.pending_output.extend_from_slice(&cf.incoming_output);
+
+        let ring_frames = (self.shared.ring.len() / RESAMPLER_CHANNELS) as u64;
+        let seek_base_ms = if self.device_rate > 0 {
+            let effective = cf.mixed_frames.saturating_sub(ring_frames);
+            ((effective.saturating_mul(1000)) / u64::from(self.device_rate)) as i64
+        } else {
+            0
+        };
+
+        self.shared.output_delay_frames.store(new_delay, Ordering::Release);
+        self.shared.seek_base_ms.store(seek_base_ms, Ordering::Release);
+        self.shared.played_frames.store(0, Ordering::Release);
+        self.shared.eos.store(cf.incoming_eof, Ordering::Release);
+        self.decoded_output_frames = cf.mixed_frames.saturating_add(leftover_incoming_frames);
+        self.handled_eos_epoch = None;
+        self.crossfade_failed_epoch = None;
+        self.duration_ms = cf.incoming_duration_ms;
+        self.current_track_id = Some(cf.next_item.track_id);
+        self.set_state(PlaybackState::Playing);
+
+        let queue_len = self.queue.len();
+        let queue_pos = self.queue.position();
+        self.write_snapshot(|snapshot| {
+            snapshot.track_id = Some(cf.next_item.track_id);
+            snapshot.duration_ms = cf.incoming_duration_ms;
+            snapshot.position_ms = clamp_to_duration(seek_base_ms, cf.incoming_duration_ms);
+            snapshot.queue_len = queue_len;
+            snapshot.queue_pos = queue_pos;
+        });
+
+        self.sync_preload();
     }
 
     /// Пишет `pending_output` в ring до первой неудачи (ring полон);
@@ -1321,6 +1652,14 @@ impl PlayerWorker {
             return;
         }
         let next_item = self.queue.peek_next().cloned();
+        if let Some(cf) = &self.crossfade {
+            let matches_next = next_item
+                .as_ref()
+                .is_some_and(|item| item.track_id == cf.next_item.track_id);
+            if !matches_next {
+                self.crossfade = None;
+            }
+        }
         self.preloader.request(next_item.as_ref(), self.device_rate);
         self.publish_preload_state_for_tests();
     }
@@ -1427,15 +1766,16 @@ fn build_cpal_opener(shared: Arc<Shared>) -> Box<dyn FnMut() -> Result<(Stream, 
 
         let callback_shared = Arc::clone(&shared);
         let gain_step = gain_step_for_rate(device_rate);
-        // Текущее значение рампа живёт в колбэке (FnMut), не в атомике:
-        // только колбэк его изменяет, из realtime-пути не читается извне.
+        // Текущее значение рампа и состояния Biquad-фильтров живут в колбэке (FnMut):
+        // только колбэк их изменяет, из realtime-пути блокировок и аллокаций нет.
         let mut gain_current: f32 = 0.0;
+        let mut dsp_processor = callback_shared.dsp.create_processor(device_rate);
         let data_callback = move |data: &mut [f32], _info: &OutputCallbackInfo| {
             if !callback_shared.callback_enabled.load(Ordering::Acquire) {
                 return;
             }
             let _ = callback_shared.ring.pop_slice(data);
-            callback_shared.dsp.process_in_place(data);
+            dsp_processor.process_in_place(data, &callback_shared.dsp);
             let target = f32::from_bits(callback_shared.volume.load(Ordering::Relaxed));
             for frame_samples in data.chunks_exact_mut(usize::from(OUTPUT_CHANNELS)) {
                 gain_current = ramp_gain_toward(gain_current, target, gain_step);
@@ -1641,6 +1981,17 @@ impl PlayerHandle {
         let clamped = normalize_volume(volume);
         self.inner.shared.volume.store(clamped.to_bits(), Ordering::Release);
         let _ = self.inner.cmd.send(PlayerCommand::SetVolume(clamped));
+    }
+
+    /// Обновляет параметры DSP-пайплайна (10-полосный EQ, Preamp, Bypass) lock-free.
+    /// Возвращает нормализованное состояние.
+    pub fn set_dsp_state(&self, state: DspState) -> DspState {
+        self.inner.shared.dsp.apply_state(state)
+    }
+
+    /// Возвращает текущее состояние DSP-пайплайна.
+    pub fn dsp_state(&self) -> DspState {
+        self.inner.shared.dsp.state()
     }
 
     pub fn set_shuffle(&self, shuffle: bool) {
@@ -2650,6 +3001,90 @@ mod tests {
         assert!(
             matches!(err_event, PlayerEvent::TrackError { track_id: 2, .. }),
             "ожидался TrackError для битого трека 2, получено: {err_event:?}"
+        );
+
+        handle.shutdown();
+    }
+
+    #[test]
+    fn dsp_state_updates_lock_free_via_handle() {
+        let handle = PlayerHandle::spawn_headless();
+        assert!(handle.dsp_state().bypass);
+        assert_eq!(handle.dsp_state().bands.len(), 10);
+
+        let applied = handle.set_dsp_state(DspState {
+            bypass: false,
+            crossfade_sec: 4.0,
+            preamp_db: 2.5,
+            bands: vec![6.0, 3.0, 0.0, -2.0, 0.0, 1.5, 0.0, 0.0, 4.0, 15.0],
+        });
+        assert!(!applied.bypass);
+        assert_eq!(applied.preamp_db, 2.5);
+        assert_eq!(applied.bands[9], 12.0);
+        assert_eq!(handle.dsp_state(), applied);
+
+        handle.shutdown();
+    }
+
+    #[test]
+    fn crossfade_overlaps_two_tracks_and_delivers_both_track_ended() {
+        let first_path = write_wav_fixture("mmplayer_crossfade_first.wav");
+        let second_path = write_wav_fixture("mmplayer_crossfade_second.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        handle.set_dsp_state(DspState {
+            bypass: true,
+            crossfade_sec: 0.5,
+            preamp_db: 0.0,
+            bands: vec![0.0; 10],
+        });
+
+        let drain_stop = Arc::new(AtomicBool::new(false));
+        let drained_samples = Arc::new(AtomicU64::new(0));
+        let drainer = {
+            let shared = Arc::clone(&handle.inner.shared);
+            let stop = Arc::clone(&drain_stop);
+            let counter = Arc::clone(&drained_samples);
+            thread::spawn(move || {
+                let mut buffer = [0f32; 2048];
+                while !stop.load(Ordering::Acquire) {
+                    if !shared.callback_enabled.load(Ordering::Acquire) {
+                        thread::sleep(WAIT_STEP);
+                        continue;
+                    }
+                    let got = shared.ring.pop_slice(&mut buffer);
+                    if got == 0 {
+                        thread::sleep(WAIT_STEP);
+                    } else {
+                        counter.fetch_add(got as u64, Ordering::Relaxed);
+                    }
+                }
+            })
+        };
+
+        handle.play(vec![good_item(1, first_path), good_item(2, second_path)], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+        wait_for_state(&handle, PlaybackState::Stopped);
+
+        drain_stop.store(true, Ordering::Release);
+        let _ = drainer.join();
+
+        let first = wait_for_event(&handle);
+        let second = wait_for_event(&handle);
+        assert!(
+            matches!(first, PlayerEvent::TrackEnded { track_id: 1, completed: true, .. }),
+            "ожидался TrackEnded для трека 1, получено: {first:?}"
+        );
+        assert!(
+            matches!(second, PlayerEvent::TrackEnded { track_id: 2, completed: true, .. }),
+            "ожидался TrackEnded для трека 2, получено: {second:?}"
+        );
+
+        // 2 трека по 1 с = 192_000 сэмплов без кроссфейда; при 0.5 с наложения ~144_000 сэмплов.
+        let total = drained_samples.load(Ordering::Relaxed);
+        assert!(
+            total < 170_000 && total > 110_000,
+            "ожидалось наложение ~0.5 с (~144_000 сэмплов), получено: {total}"
         );
 
         handle.shutdown();

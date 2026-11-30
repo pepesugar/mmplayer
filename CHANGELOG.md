@@ -2,6 +2,22 @@
 
 Все значимые изменения проекта MMPlayer документируются в этом файле.
 
+## 4.2.0 — 2026-11-30
+
+### Добавлено
+- **10-полосный графический эквалайзер (DSP-пайплайн в Rust + интеграция с аудиопанелью):**
+  - **`src-tauri/src/dsp/mod.rs`:** реализован real-time DSP-пайплайн на базе 10 октавных Biquad IIR-фильтров (`Peaking EQ`, Audio EQ Cookbook, $Q = \sqrt{2}$, частоты `32, 64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k` Гц, диапазон `±12 дБ`) в форме Direct Form II Transposed с внутренней арифметикой `f64` (высокая точность на низких частотах 32–64 Гц, защита от denormal-чисел и частоты Найквиста).
+  - **Preamp, Crossfade и честный Bypass:** предусиление `±12 дБ` с плавным 10-мс сглаживанием (без щелчков); полноценный equal-power плавный переход (`Crossfade`, `0..12` сек, кривая $\cos/\sin$) между треками в `PlayerWorker` с наложением декодеров (используя `Preloader` без паузы аудиопотока); при включённом `Bypass` буфер проходит байт-в-байт без изменений; lock-free передача параметров между UI и аудио-колбэком `cpal` через атомики и счётчик `generation` без блокировок и аллокаций; сброс состояний фильтров на `seek`/`stop`/смене трека.
+  - **Персистентность и IPC (`db/mod.rs`, `audio/player.rs`, `commands.rs`, `lib.rs`):** добавлены хелперы `get_setting`/`set_setting` для таблицы `settings` (без изменения схемы БД), Tauri-команды `get_dsp_state` и `set_dsp_state`, автоматическое восстановление сохранённого состояния EQ/Preamp/Crossfade при запуске приложения.
+  - **Frontend (`src/lib/api.ts`, `src/lib/api/client.ts`, `src/lib/stores/dsp.svelte.ts`, `src/lib/components/player/AudioPanel.svelte`, `src/routes/+layout.svelte`):** синхронизация и загрузка состояния DSP при старте (`dspStore.init()`), форматирование дБ с шагом `0.5 дБ` (`formatBandDb`), кнопки `−`/`+` и безопасный ручной ввод для `Пред. усиление`, двойной клик для сброса полосы/Preamp/Crossfade.
+
+### Изменено
+- Версия проекта 4.1.0 → 4.2.0 (`package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`).
+- В `TODO.md` закрыт пункт про эквалайзер; обновлено описание DSP и команд в `README.md`.
+
+### Тесты
+- Добавлены юнит-тесты в `src-tauri/src/dsp/mod.rs` (11 тестов: bit-exact Bypass, пустые/нечётные буферы, плоский EQ, АЧХ на 1 кГц / 32 Гц / 16 кГц, Preamp, независимость стереоканалов, нормализация/клампинг, защита от Найквиста, equal-power Crossfade), `src-tauri/src/db/mod.rs` (`settings_get_and_set_roundtrip`), `src-tauri/src/audio/player.rs` (`dsp_state_updates_lock_free_via_handle`, `crossfade_overlaps_two_tracks_and_delivers_both_track_ended`), `src-tauri/src/commands.rs` (`dsp_state_persistence_roundtrip_and_corrupt_fallback`) и `src/lib/stores/dsp.test.ts` (`hydrate`, `resetBand`, `stepPreamp`, `formatBandDb`).
+
 ## 4.1.0 — 2026-11-30
 
 ### Добавлено
