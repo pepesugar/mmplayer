@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fade, slide } from "svelte/transition";
+  import { fade } from "svelte/transition";
   import Icon from "$lib/components/ui/Icon.svelte";
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
@@ -28,8 +28,6 @@
     trackId: number;
     track: Track | null;
     section: "history" | "current" | "upcoming";
-    showSectionHeader: boolean;
-    sectionLabel: string;
   }
 
   interface DragState {
@@ -57,50 +55,37 @@
     computeQueueWindow(totalCount, playerStore.queueIndex)
   );
 
-  const entries = $derived.by<QueueRowEntry[]>(() => {
+  const sections = $derived.by(() => {
     const ids = playerStore.queueIds;
     const currentIdx = playerStore.queueIndex;
-    const result: QueueRowEntry[] = [];
-    let lastSection: "history" | "current" | "upcoming" | null = null;
+    const history: QueueRowEntry[] = [];
+    let current: QueueRowEntry | null = null;
+    const upcoming: QueueRowEntry[] = [];
+    let durationMs = 0;
 
     for (let qIdx = queueWindow.start; qIdx < queueWindow.end; qIdx += 1) {
       const trackId = ids[qIdx];
-      let section: "history" | "current" | "upcoming";
+      const track = libraryStore.getTrackById(trackId) ?? null;
+      if (track) durationMs += track.durationMs;
+
+      const localIndex = qIdx - queueWindow.start;
       if (currentIdx >= 0 && qIdx < currentIdx) {
-        section = "history";
+        history.push({ localIndex, queueIndex: qIdx, trackId, track, section: "history" });
       } else if (qIdx === currentIdx) {
-        section = "current";
+        current = { localIndex, queueIndex: qIdx, trackId, track, section: "current" };
       } else {
-        section = "upcoming";
+        upcoming.push({ localIndex, queueIndex: qIdx, trackId, track, section: "upcoming" });
       }
-
-      const showSectionHeader = section !== lastSection;
-      lastSection = section;
-
-      const sectionLabel =
-        section === "history"
-          ? "История"
-          : section === "current"
-            ? "Сейчас играет"
-            : "Далее";
-
-      result.push({
-        localIndex: qIdx - queueWindow.start,
-        queueIndex: qIdx,
-        trackId,
-        track: libraryStore.getTrackById(trackId) ?? null,
-        section,
-        showSectionHeader,
-        sectionLabel,
-      });
     }
 
-    return result;
+    return {
+      history,
+      current,
+      upcoming,
+      visibleCount: queueWindow.end - queueWindow.start,
+      visibleDurationMs: durationMs,
+    };
   });
-
-  const visibleDurationMs = $derived(
-    entries.reduce((acc, entry) => acc + (entry.track?.durationMs ?? 0), 0)
-  );
 
   const showInsertLine = $derived(
     drag !== null &&
@@ -199,7 +184,7 @@
   }
 
   function handleRowPointerDown(event: PointerEvent, entry: QueueRowEntry): void {
-    if (event.button !== 0 || entries.length <= 1) return;
+    if (event.button !== 0 || sections.visibleCount <= 1) return;
     const target = event.target as HTMLElement | null;
     if (target?.closest("button, a, input")) return;
 
@@ -224,7 +209,6 @@
   function handleWindowPointerMove(event: PointerEvent): void {
     if (!drag || !scrollEl) return;
 
-    // If the primary button was already released (e.g. outside the window), commit immediately
     if ((event.buttons & 1) === 0) {
       commitDrag();
       return;
@@ -277,6 +261,177 @@
   }
 </script>
 
+{#snippet queueRow(entry: QueueRowEntry)}
+  {@const idx = entry.queueIndex}
+  {@const track = entry.track}
+  {@const isCurrent = entry.section === "current"}
+  {@const isHistory = entry.section === "history"}
+  {@const isOldestFading =
+    isHistory && entry.localIndex === 0 && queueWindow.hiddenBefore > 0}
+  {@const isDragged = drag?.active === true && drag.fromQueueIndex === idx}
+
+  <div
+    data-queue-row={idx}
+    class="queue-row group grid grid-cols-[36px_44px_minmax(0,1.4fr)_minmax(110px,0.75fr)_52px_68px_34px] items-center gap-3 rounded-2xl px-2.5 transition-colors duration-100 hover:bg-white/[0.06] hover:!opacity-100"
+    style="height: {QUEUE_ROW_HEIGHT}px; background-color: {isCurrent
+      ? 'color-mix(in srgb, var(--md-sys-color-primary-container) 34%, transparent)'
+      : ''}; opacity: {isDragged
+      ? 0.3
+      : isOldestFading
+        ? 0.42
+        : isHistory
+          ? 0.62
+          : 1}; cursor: {drag?.active ? 'grabbing' : 'grab'};"
+    onpointerdown={(e) => handleRowPointerDown(e, entry)}
+    ondblclick={() => playerStore.playQueueIndex(idx)}
+    role="listitem"
+  >
+    <!-- 1. Track index -->
+    <span
+      class="tabular-nums text-right text-xs font-medium"
+      style="color: {isCurrent
+        ? 'var(--md-sys-color-primary)'
+        : 'var(--md-sys-color-on-surface-variant)'};"
+    >
+      {entry.localIndex + 1}.
+    </span>
+
+    <!-- 2. Cover with play / active overlay -->
+    <button
+      type="button"
+      class="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border"
+      style="background-color: var(--md-sys-color-surface-container-high); border-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 65%, transparent); color: var(--md-sys-color-on-surface-variant);"
+      onclick={() =>
+        isCurrent
+          ? playerStore.togglePlayPause()
+          : playerStore.playQueueIndex(idx)}
+      title={isCurrent
+        ? playerStore.isPlaying
+          ? "Пауза"
+          : "Продолжить"
+        : "Воспроизвести"}
+      aria-label={isCurrent
+        ? playerStore.isPlaying
+          ? "Пауза"
+          : "Продолжить"
+        : `Воспроизвести ${track?.title ?? ""}`}
+    >
+      {#if track?.albumCoverUrl}
+        <img
+          src={track.albumCoverUrl}
+          alt={track.albumTitle}
+          class="h-full w-full object-cover"
+          decoding="async"
+          draggable="false"
+          use:coverFallback={track.albumTitle}
+        />
+      {:else}
+        <Icon name="music_note" size={18} />
+      {/if}
+
+      {#if isCurrent}
+        <span
+          class="absolute inset-0 flex items-center justify-center"
+          style="background-color: color-mix(in srgb, var(--md-sys-color-primary) 55%, rgba(0,0,0,0.45)); color: var(--md-sys-color-on-primary);"
+        >
+          <Icon
+            name={playerStore.isPlaying ? "graphic_eq" : "pause"}
+            filled
+            size={20}
+          />
+        </span>
+      {:else}
+        <span
+          class="absolute inset-0 flex items-center justify-center bg-black/55 text-white opacity-0 transition-opacity duration-100 group-hover:opacity-100"
+        >
+          <Icon name="play_arrow" filled size={20} />
+        </span>
+      {/if}
+    </button>
+
+    <!-- 3. Track Title -->
+    <div class="min-w-0">
+      <div
+        class="truncate text-sm font-medium"
+        style="color: {isCurrent
+          ? 'var(--md-sys-color-primary)'
+          : 'var(--md-sys-color-on-surface)'};"
+        title={track?.title ?? `Трек #${entry.trackId}`}
+      >
+        {track?.title ?? `Трек #${entry.trackId}`}
+      </div>
+    </div>
+
+    <!-- 4. Artist -->
+    <div class="min-w-0">
+      {#if track}
+        <button
+          type="button"
+          class="block max-w-full truncate text-left text-xs hover:underline"
+          style="color: var(--md-sys-color-on-surface-variant);"
+          onclick={() => openArtist(track.artistId)}
+          title={track.artistName}
+        >
+          {track.artistName}
+        </button>
+      {/if}
+    </div>
+
+    <!-- 5. Duration (left of favorite & menu) -->
+    <span
+      class="tabular-nums text-right text-xs font-medium"
+      style="color: {isCurrent
+        ? 'var(--md-sys-color-primary)'
+        : 'var(--md-sys-color-on-surface-variant)'};"
+    >
+      {track ? formatDuration(track.durationMs) : "—"}
+    </span>
+
+    <!-- 6. Quick actions (favorite + playlist menu) -->
+    <div class="flex items-center justify-end gap-0.5">
+      {#if track}
+        <button
+          type="button"
+          class="flex h-8 w-8 items-center justify-center rounded-full transition-opacity duration-100 hover:bg-white/10 {track.isFavorite
+            ? 'opacity-100'
+            : 'opacity-0 group-hover:opacity-100'}"
+          style="color: {track.isFavorite
+            ? 'var(--md-sys-color-primary)'
+            : 'var(--md-sys-color-on-surface-variant)'};"
+          onclick={() => libraryStore.toggleTrackFavorite(track.id)}
+          title="Избранное"
+          aria-label="Добавить в избранное"
+        >
+          <Icon name="favorite" filled={track.isFavorite} size={18} />
+        </button>
+
+        <button
+          type="button"
+          class="flex h-8 w-8 items-center justify-center rounded-full opacity-0 transition-opacity duration-100 hover:bg-white/10 group-hover:opacity-100"
+          style="color: var(--md-sys-color-on-surface-variant);"
+          onclick={(e) => playlistMenuStore.open(track.id, e)}
+          title="Добавить в плейлист"
+          aria-label="Добавить в плейлист"
+        >
+          <Icon name="more_horiz" size={18} />
+        </button>
+      {/if}
+    </div>
+
+    <!-- 7. Remove from queue -->
+    <button
+      type="button"
+      class="flex h-8 w-8 items-center justify-center rounded-full opacity-65 transition-opacity duration-100 hover:bg-white/10 hover:opacity-100"
+      style="color: var(--md-sys-color-on-surface-variant);"
+      onclick={() => playerStore.removeFromQueue(idx)}
+      title="Удалить из очереди"
+      aria-label="Удалить из очереди"
+    >
+      <Icon name="close" size={18} />
+    </button>
+  </div>
+{/snippet}
+
 <svelte:window
   onpointermove={handleWindowPointerMove}
   onpointerup={handleWindowPointerUp}
@@ -290,8 +445,8 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="fixed inset-x-0 top-0 bottom-[80px] z-40 flex items-center justify-center p-6"
-    style="background-color: color-mix(in srgb, var(--md-sys-color-scrim) 52%, transparent); backdrop-filter: blur(2px);"
+    class="fixed inset-0 z-40 flex items-center justify-center p-6"
+    style="background-color: color-mix(in srgb, var(--md-sys-color-scrim) 58%, transparent);"
     in:fade={{ duration: 180 }}
     out:fade={{ duration: 150 }}
     onclick={() => playerStore.closeQueue()}
@@ -324,7 +479,7 @@
               class="tabular-nums shrink-0 text-xs font-medium"
               style="color: var(--md-sys-color-on-surface-variant);"
             >
-              · {formatTrackCountRu(totalCount)} · {formatQueueDurationRu(visibleDurationMs)}
+              · {formatTrackCountRu(totalCount)} · {formatQueueDurationRu(sections.visibleDurationMs)}
             </span>
           {/if}
         </div>
@@ -357,8 +512,8 @@
         </div>
       </div>
 
-      <!-- Queue Window List (<= 3 history + current + <= 20 upcoming) -->
-      {#if entries.length === 0}
+      <!-- Queue Window List (3 stable sections: History, Current, Upcoming) -->
+      {#if sections.visibleCount === 0}
         <div class="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <div
             class="flex h-16 w-16 items-center justify-center rounded-3xl"
@@ -387,201 +542,75 @@
           ondragstart={(e) => e.preventDefault()}
         >
           <div bind:this={listEl} class="relative flex flex-col">
-            {#each entries as entry (entry.queueIndex)}
-              {@const idx = entry.queueIndex}
-              {@const track = entry.track}
-              {@const isCurrent = entry.section === "current"}
-              {@const isHistory = entry.section === "history"}
-              {@const isOldestFading =
-                isHistory && entry.localIndex === 0 && queueWindow.hiddenBefore > 0}
-              {@const isDragged =
-                drag?.active === true && drag.fromQueueIndex === idx}
-
-              {#if entry.showSectionHeader}
+            <!-- History Section (<= 3 tracks) -->
+            {#if sections.history.length > 0}
+              <div class="flex items-center gap-2.5 px-3 pb-1.5 pt-0.5">
+                <span
+                  class="text-[11px] font-semibold uppercase tracking-wider"
+                  style="color: var(--md-sys-color-on-surface-variant); opacity: 0.7;"
+                >
+                  История
+                </span>
                 <div
-                  class="flex items-center gap-2.5 px-3 pb-1.5 {entry.localIndex > 0
-                    ? 'pt-3'
-                    : 'pt-0.5'}"
-                >
-                  <span
-                    class="text-[11px] font-semibold uppercase tracking-wider"
-                    style="color: {isCurrent
-                      ? 'var(--md-sys-color-primary)'
-                      : 'var(--md-sys-color-on-surface-variant)'}; opacity: {isHistory
-                      ? 0.7
-                      : 0.9};"
-                  >
-                    {entry.sectionLabel}
-                  </span>
-                  <div
-                    class="h-px flex-1"
-                    style="background-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent);"
-                  ></div>
-                </div>
-              {/if}
-
-              <div
-                data-queue-row={idx}
-                class="group grid grid-cols-[36px_44px_minmax(0,1.4fr)_auto_minmax(110px,0.75fr)_52px_34px] items-center gap-3 rounded-2xl px-2.5 transition-all duration-150 hover:bg-white/[0.06] hover:!opacity-100"
-                style="height: {QUEUE_ROW_HEIGHT}px; background-color: {isCurrent
-                  ? 'color-mix(in srgb, var(--md-sys-color-primary-container) 34%, transparent)'
-                  : ''}; opacity: {isDragged
-                  ? 0.3
-                  : isOldestFading
-                    ? 0.42
-                    : isHistory
-                      ? 0.62
-                      : 1}; cursor: {drag?.active ? 'grabbing' : 'grab'};"
-                in:slide={{ duration: 160 }}
-                out:slide={{ duration: 150 }}
-                onpointerdown={(e) => handleRowPointerDown(e, entry)}
-                ondblclick={() => playerStore.playQueueIndex(idx)}
-                role="listitem"
-              >
-                <!-- 1. Track index -->
-                <span
-                  class="tabular-nums text-right text-xs font-medium"
-                  style="color: {isCurrent
-                    ? 'var(--md-sys-color-primary)'
-                    : 'var(--md-sys-color-on-surface-variant)'};"
-                >
-                  {entry.localIndex + 1}.
-                </span>
-
-                <!-- 2. Cover with play / active overlay -->
-                <button
-                  type="button"
-                  class="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border"
-                  style="background-color: var(--md-sys-color-surface-container-high); border-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 65%, transparent); color: var(--md-sys-color-on-surface-variant);"
-                  onclick={() =>
-                    isCurrent
-                      ? playerStore.togglePlayPause()
-                      : playerStore.playQueueIndex(idx)}
-                  title={isCurrent
-                    ? playerStore.isPlaying
-                      ? "Пауза"
-                      : "Продолжить"
-                    : "Воспроизвести"}
-                  aria-label={isCurrent
-                    ? playerStore.isPlaying
-                      ? "Пауза"
-                      : "Продолжить"
-                    : `Воспроизвести ${track?.title ?? ""}`}
-                >
-                  {#if track?.albumCoverUrl}
-                    <img
-                      src={track.albumCoverUrl}
-                      alt={track.albumTitle}
-                      class="h-full w-full object-cover"
-                      draggable="false"
-                      use:coverFallback={track.albumTitle}
-                    />
-                  {:else}
-                    <Icon name="music_note" size={18} />
-                  {/if}
-
-                  {#if isCurrent}
-                    <span
-                      class="absolute inset-0 flex items-center justify-center"
-                      style="background-color: color-mix(in srgb, var(--md-sys-color-primary) 55%, rgba(0,0,0,0.45)); color: var(--md-sys-color-on-primary);"
-                    >
-                      <Icon
-                        name={playerStore.isPlaying ? "graphic_eq" : "pause"}
-                        filled
-                        size={20}
-                      />
-                    </span>
-                  {:else}
-                    <span
-                      class="absolute inset-0 flex items-center justify-center bg-black/55 text-white opacity-0 transition-opacity group-hover:opacity-100"
-                    >
-                      <Icon name="play_arrow" filled size={20} />
-                    </span>
-                  {/if}
-                </button>
-
-                <!-- 3. Track Title -->
-                <div class="min-w-0">
-                  <div
-                    class="truncate text-sm font-medium"
-                    style="color: {isCurrent
-                      ? 'var(--md-sys-color-primary)'
-                      : 'var(--md-sys-color-on-surface)'};"
-                    title={track?.title ?? `Трек #${entry.trackId}`}
-                  >
-                    {track?.title ?? `Трек #${entry.trackId}`}
-                  </div>
-                </div>
-
-                <!-- 4. Quick actions (favorite + playlist menu) -->
-                <div class="flex items-center gap-0.5">
-                  {#if track}
-                    <button
-                      type="button"
-                      class="flex h-8 w-8 items-center justify-center rounded-full transition-all hover:bg-white/10 {track.isFavorite
-                        ? 'opacity-100'
-                        : 'opacity-0 group-hover:opacity-100'}"
-                      style="color: {track.isFavorite
-                        ? 'var(--md-sys-color-primary)'
-                        : 'var(--md-sys-color-on-surface-variant)'};"
-                      onclick={() => libraryStore.toggleTrackFavorite(track.id)}
-                      title="Избранное"
-                      aria-label="Добавить в избранное"
-                    >
-                      <Icon name="favorite" filled={track.isFavorite} size={18} />
-                    </button>
-
-                    <button
-                      type="button"
-                      class="flex h-8 w-8 items-center justify-center rounded-full opacity-0 transition-all hover:bg-white/10 group-hover:opacity-100"
-                      style="color: var(--md-sys-color-on-surface-variant);"
-                      onclick={(e) => playlistMenuStore.open(track.id, e)}
-                      title="Добавить в плейлист"
-                      aria-label="Добавить в плейлист"
-                    >
-                      <Icon name="more_horiz" size={18} />
-                    </button>
-                  {/if}
-                </div>
-
-                <!-- 5. Artist -->
-                <div class="min-w-0">
-                  {#if track}
-                    <button
-                      type="button"
-                      class="block max-w-full truncate text-left text-xs hover:underline"
-                      style="color: var(--md-sys-color-on-surface-variant);"
-                      onclick={() => openArtist(track.artistId)}
-                      title={track.artistName}
-                    >
-                      {track.artistName}
-                    </button>
-                  {/if}
-                </div>
-
-                <!-- 6. Duration -->
-                <span
-                  class="tabular-nums text-right text-xs font-medium"
-                  style="color: {isCurrent
-                    ? 'var(--md-sys-color-primary)'
-                    : 'var(--md-sys-color-on-surface-variant)'};"
-                >
-                  {track ? formatDuration(track.durationMs) : "—"}
-                </span>
-
-                <!-- 7. Remove from queue -->
-                <button
-                  type="button"
-                  class="flex h-8 w-8 items-center justify-center rounded-full opacity-65 transition-all hover:bg-white/10 hover:opacity-100"
-                  style="color: var(--md-sys-color-on-surface-variant);"
-                  onclick={() => playerStore.removeFromQueue(idx)}
-                  title="Удалить из очереди"
-                  aria-label="Удалить из очереди"
-                >
-                  <Icon name="close" size={18} />
-                </button>
+                  class="h-px flex-1"
+                  style="background-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent);"
+                ></div>
               </div>
-            {/each}
+              <div class="flex flex-col" role="list" aria-label="История">
+                {#each sections.history as entry (entry.queueIndex)}
+                  {@render queueRow(entry)}
+                {/each}
+              </div>
+            {/if}
+
+            <!-- Current Track Section -->
+            {#if sections.current}
+              <div
+                class="flex items-center gap-2.5 px-3 pb-1.5 {sections.history.length > 0
+                  ? 'pt-3'
+                  : 'pt-0.5'}"
+              >
+                <span
+                  class="text-[11px] font-semibold uppercase tracking-wider"
+                  style="color: var(--md-sys-color-primary); opacity: 0.9;"
+                >
+                  Сейчас играет
+                </span>
+                <div
+                  class="h-px flex-1"
+                  style="background-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent);"
+                ></div>
+              </div>
+              <div class="flex flex-col" role="list" aria-label="Сейчас играет">
+                {@render queueRow(sections.current)}
+              </div>
+            {/if}
+
+            <!-- Upcoming Section (<= 20 tracks) -->
+            {#if sections.upcoming.length > 0}
+              <div
+                class="flex items-center gap-2.5 px-3 pb-1.5 {sections.history.length > 0 ||
+                sections.current !== null
+                  ? 'pt-3'
+                  : 'pt-0.5'}"
+              >
+                <span
+                  class="text-[11px] font-semibold uppercase tracking-wider"
+                  style="color: var(--md-sys-color-on-surface-variant); opacity: 0.9;"
+                >
+                  Далее
+                </span>
+                <div
+                  class="h-px flex-1"
+                  style="background-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent);"
+                ></div>
+              </div>
+              <div class="flex flex-col" role="list" aria-label="Далее">
+                {#each sections.upcoming as entry (entry.queueIndex)}
+                  {@render queueRow(entry)}
+                {/each}
+              </div>
+            {/if}
 
             {#if queueWindow.hiddenAfter > 0}
               <div
@@ -632,3 +661,9 @@
     </div>
   {/if}
 {/if}
+
+<style>
+  .queue-row {
+    contain: layout style paint;
+  }
+</style>
