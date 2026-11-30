@@ -1,17 +1,33 @@
 <script lang="ts">
   import Icon from "$lib/components/ui/Icon.svelte";
+  import { heroStore } from "$lib/stores/hero.svelte";
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
   import { formatDuration } from "$lib/utils/format";
 
+  const HERO_KEY = "player:fullscreen";
+  let coverBtnEl = $state<HTMLButtonElement | null>(null);
+
   const track = $derived(playerStore.currentTrack);
+  const coverHidden = $derived(heroStore.isCoverHidden(HERO_KEY));
   const durationMs = $derived(track?.durationMs ?? 0);
   const progressPct = $derived(
     durationMs > 0 ? Math.min(100, (playerStore.positionMs / durationMs) * 100) : 0
   );
   const volumePct = $derived(Math.round(playerStore.effectiveVolume * 100));
+
+  function openFullscreenWithHero() {
+    if (!track) return;
+    heroStore.captureSource(HERO_KEY, coverBtnEl, {
+      coverUrl: track.albumCoverUrl,
+      placeholderIcon: "album",
+      circular: false,
+      alt: track.albumTitle,
+    });
+    playerStore.openFullscreen();
+  }
 
   function handleSeek(event: Event) {
     const val = Number((event.currentTarget as HTMLInputElement).value);
@@ -38,10 +54,12 @@
   <!-- Left: Cover + Track/Artist info -->
   <div class="flex min-w-0 items-center gap-3.5">
     <button
+      bind:this={coverBtnEl}
+      data-hero-source={HERO_KEY}
       type="button"
       class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border transition-transform hover:scale-[1.04] disabled:cursor-default"
-      style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface-variant);"
-      onclick={() => playerStore.openFullscreen()}
+      style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface-variant); visibility: {coverHidden ? 'hidden' : 'visible'};"
+      onclick={openFullscreenWithHero}
       disabled={!track}
       title={track ? "Открыть полноэкранный плеер" : "Ничего не воспроизводится"}
       aria-label="Открыть полноэкранный плеер"
@@ -58,7 +76,7 @@
         type="button"
         class="block max-w-full truncate text-left text-sm font-semibold leading-tight hover:underline disabled:no-underline"
         style="color: var(--md-sys-color-on-surface);"
-        onclick={() => playerStore.openFullscreen()}
+        onclick={openFullscreenWithHero}
         disabled={!track}
       >
         {track ? track.title : "без названия"}

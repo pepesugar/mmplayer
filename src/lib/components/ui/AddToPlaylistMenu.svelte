@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { fade } from "svelte/transition";
   import Icon from "$lib/components/ui/Icon.svelte";
   import { libraryStore } from "$lib/stores/library.svelte";
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
+  import { m3Popover } from "$lib/utils/motion";
 
   let newName = $state("");
   let feedback = $state<string | null>(null);
@@ -46,11 +48,15 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="fixed inset-0 z-50"
+    in:fade={{ duration: 140 }}
+    out:fade={{ duration: 120 }}
     onclick={() => playlistMenuStore.close()}
   >
     <div
-      class="fixed w-[264px] rounded-2xl border p-3 shadow-xl"
+      class="fixed w-[264px] origin-top-right rounded-2xl border p-3 shadow-xl"
       style="{posStyle} background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
+      in:m3Popover={{ duration: 190, startScale: 0.93, y: -6 }}
+      out:m3Popover={{ duration: 130, startScale: 0.96, y: -4 }}
       onclick={(e) => e.stopPropagation()}
       role="dialog"
       aria-label="Добавить в плейлист"
@@ -75,6 +81,7 @@
         <div
           class="mb-2 rounded-xl px-3 py-1.5 text-xs font-medium"
           style="background-color: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);"
+          transition:fade={{ duration: 140 }}
         >
           {feedback}
         </div>

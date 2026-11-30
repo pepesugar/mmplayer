@@ -2,6 +2,7 @@
   import Icon from "$lib/components/ui/Icon.svelte";
   import MediaCard from "$lib/components/ui/MediaCard.svelte";
   import ViewModeMenu from "$lib/components/ui/ViewModeMenu.svelte";
+  import { heroStore } from "$lib/stores/hero.svelte";
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
@@ -12,6 +13,17 @@
   function playArtist(artistId: number, shuffle = false) {
     const tracks = libraryStore.getArtistTracks(artistId);
     if (tracks.length > 0) playerStore.playTracks(tracks, 0, { shuffle });
+  }
+
+  function openArtistFromRow(artist: (typeof artists)[number]) {
+    const key = `artist:${artist.id}`;
+    heroStore.captureSourceByKey(key, {
+      coverUrl: artist.avatarUrl,
+      placeholderIcon: "person",
+      circular: true,
+      alt: artist.name,
+    });
+    modalStore.openArtist(artist.id, "tracks");
   }
 </script>
 
@@ -51,6 +63,7 @@
             coverUrl={artist.avatarUrl}
             circular
             placeholderIcon="person"
+            heroKey={`artist:${artist.id}`}
             onOpen={() => modalStore.openArtist(artist.id, "tracks")}
             onPlay={() => playArtist(artist.id, false)}
           />
@@ -61,15 +74,17 @@
     <div class="flex-1 overflow-y-auto px-6 py-3">
       <div class="space-y-1">
         {#each artists as artist (artist.id)}
+          {@const rowHeroKey = `artist:${artist.id}`}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             class="group flex cursor-pointer items-center gap-3.5 rounded-xl px-3 py-2 transition-colors hover:bg-[var(--md-sys-color-surface-container-high)]"
-            onclick={() => modalStore.openArtist(artist.id, "tracks")}
+            onclick={() => openArtistFromRow(artist)}
           >
             <div
+              data-hero-source={rowHeroKey}
               class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border"
-              style="border-color: var(--md-sys-color-outline-variant); background-color: var(--md-sys-color-surface-container-high);"
+              style="border-color: var(--md-sys-color-outline-variant); background-color: var(--md-sys-color-surface-container-high); visibility: {heroStore.isCoverHidden(rowHeroKey) ? 'hidden' : 'visible'};"
             >
               {#if artist.avatarUrl}
                 <img src={artist.avatarUrl} alt={artist.name} class="h-full w-full object-cover" loading="lazy" />

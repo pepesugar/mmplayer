@@ -96,11 +96,124 @@ body {
   direction: ltr;
   -webkit-font-smoothing: antialiased;
   font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
-  transition: font-variation-settings 160ms ease, color 160ms ease;
+  transform-origin: center;
+  transition:
+    font-variation-settings 220ms cubic-bezier(0.2, 0, 0, 1),
+    transform 200ms cubic-bezier(0.2, 0, 0, 1),
+    color 180ms ease,
+    opacity 180ms ease;
 }
 
 .material-symbol.filled {
   font-variation-settings: "FILL" 1, "wght" 400, "GRAD" 0, "opsz" 24;
+}
+
+.icon-play-morph {
+  display: inline-block;
+  transform-origin: center;
+  transition:
+    transform 200ms cubic-bezier(0.2, 0, 0, 1),
+    color 180ms ease,
+    opacity 180ms ease;
+}
+
+/* Interactive button icon micro-animations */
+button:not(:disabled):hover > .material-symbol,
+button:not(:disabled):hover > .icon-play-morph {
+  transform: scale(1.09);
+}
+
+button:not(:disabled):active > .material-symbol,
+button:not(:disabled):active > .icon-play-morph {
+  transform: scale(0.88);
+  transition-duration: 90ms;
+}
+
+/* Semantic icon motions */
+button:not(:disabled):hover > .material-symbol[data-icon="settings"] {
+  transform: rotate(32deg) scale(1.06);
+}
+
+button:not(:disabled):hover > .material-symbol[data-icon="close"] {
+  transform: rotate(90deg) scale(1.06);
+}
+
+button:not(:disabled):hover > .material-symbol[data-icon="skip_next"] {
+  transform: translateX(2px) scale(1.06);
+}
+
+button:not(:disabled):hover > .material-symbol[data-icon="skip_previous"] {
+  transform: translateX(-2px) scale(1.06);
+}
+
+button:not(:disabled):hover > .material-symbol[data-icon="arrow_back"] {
+  transform: translateX(-2.5px) scale(1.05);
+}
+
+button:not(:disabled):hover > .material-symbol[data-icon="keyboard_arrow_down"] {
+  transform: translateY(2.5px) scale(1.06);
+}
+
+button:not(:disabled):hover > .material-symbol[data-icon="shuffle"],
+button:not(:disabled):hover > .material-symbol[data-icon="repeat"],
+button:not(:disabled):hover > .material-symbol[data-icon="repeat_one"],
+button:not(:disabled):hover > .material-symbol[data-icon="tune"] {
+  transform: scale(1.12);
+}
+
+.material-symbol[data-icon="graphic_eq"] {
+  animation: eq-pulse 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.material-symbol.icon-swap {
+  animation: icon-swap 210ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.material-symbol.icon-pop {
+  animation: icon-pop 300ms cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+@keyframes icon-swap {
+  0% {
+    opacity: 0.35;
+    transform: scale(0.76) rotate(-10deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes icon-pop {
+  0% {
+    transform: scale(0.76);
+  }
+  55% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes eq-pulse {
+  0%,
+  100% {
+    transform: scaleY(0.86);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scaleY(1.12);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .material-symbol,
+  .icon-play-morph {
+    transition: none !important;
+    animation: none !important;
+  }
 }
 
 /* M3 Styled scrollbars */

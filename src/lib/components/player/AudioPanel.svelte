@@ -3,6 +3,7 @@
   import { dspStore } from "$lib/stores/dsp.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
   import { EQ_FREQUENCIES } from "$lib/types";
+  import { m3Popover } from "$lib/utils/motion";
 
   const crossfadePct = $derived((dspStore.crossfadeSec / 12) * 100);
 
@@ -26,8 +27,10 @@
 
 {#if playerStore.audioPanelOpen}
   <div
-    class="fixed bottom-22 right-4 z-50 w-[min(94vw,430px)] rounded-[24px] border p-5 shadow-2xl"
+    class="fixed bottom-22 right-4 z-50 w-[min(94vw,430px)] origin-bottom-right rounded-[24px] border p-5 shadow-2xl"
     style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
+    in:m3Popover={{ duration: 220, startScale: 0.93, y: 12 }}
+    out:m3Popover={{ duration: 150, startScale: 0.95, y: 8 }}
     role="dialog"
     aria-label="Аудио панель"
     tabindex="-1"

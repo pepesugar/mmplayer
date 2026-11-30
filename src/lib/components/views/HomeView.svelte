@@ -112,6 +112,7 @@
                 title={album.title}
                 subtitle={album.artistName}
                 coverUrl={album.coverUrl}
+                heroKey={`release:album:${album.id}`}
                 onOpen={() => modalStore.openRelease(String(album.id), "album")}
                 onPlay={() => playAlbum(album.id)}
                 onSubtitleClick={() => modalStore.openArtist(album.artistId)}
@@ -134,6 +135,7 @@
                 coverUrl={artist.avatarUrl}
                 circular
                 placeholderIcon="person"
+                heroKey={`artist:${artist.id}`}
                 onOpen={() => modalStore.openArtist(artist.id)}
                 onPlay={() => playerStore.playTracks(libraryStore.getArtistTracks(artist.id), 0)}
               />
@@ -182,6 +184,7 @@
               title={mix.title}
               subtitle={mix.subtitle}
               coverUrl={mix.coverUrl}
+              heroKey={`release:mix:${mix.id}`}
               onOpen={() => modalStore.openRelease(mix.id, "mix")}
               onPlay={() => playMix(mix.id)}
             />
@@ -206,6 +209,7 @@
                 subtitle={pluralize(playlist.trackIds.length, ["трек", "трека", "треков"])}
                 coverUrl={playlist.coverUrl}
                 showShuffle
+                heroKey={`release:playlist:${playlist.id}`}
                 onOpen={() => modalStore.openRelease(playlist.id, "playlist")}
                 onPlay={() => playPlaylist(playlist.id, false)}
                 onShuffle={() => playPlaylist(playlist.id, true)}
@@ -230,6 +234,7 @@
                 title={album.title}
                 subtitle={album.artistName}
                 coverUrl={album.coverUrl}
+                heroKey={`release:album:${album.id}`}
                 onOpen={() => modalStore.openRelease(String(album.id), "album")}
                 onPlay={() => playAlbum(album.id)}
                 onSubtitleClick={() => modalStore.openArtist(album.artistId)}

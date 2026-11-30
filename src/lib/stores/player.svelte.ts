@@ -20,6 +20,7 @@ import {
 import { api } from "$lib/api/client";
 import type { PlaybackState, RepeatMode, Track, TrackLyrics } from "$lib/types";
 import { clamp } from "$lib/utils/format";
+import { heroStore } from "./hero.svelte";
 import { libraryStore } from "./library.svelte";
 import { themeStore } from "./theme.svelte";
 
@@ -362,6 +363,14 @@ export class PlayerStore {
   }
 
   closeFullscreen(): void {
+    if (this.fullscreenOpen && this.currentTrack) {
+      heroStore.startReturnFlight("player:fullscreen", {
+        coverUrl: this.currentTrack.albumCoverUrl,
+        placeholderIcon: "album",
+        circular: false,
+        alt: this.currentTrack.albumTitle,
+      });
+    }
     this.fullscreenOpen = false;
     this.audioPanelOpen = false;
   }
