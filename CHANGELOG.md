@@ -2,6 +2,21 @@
 
 Все значимые изменения проекта MMPlayer документируются в этом файле.
 
+## 4.0.0 — 2026-11-30
+
+### Добавлено
+- **Заготовленный в БД плейлист «Избранное» (треки и альбомы) и персистентность плейлистов:**
+  - **Схема БД (`schema.sql` 1.0.0 → 2.0.0, `db/mod.rs`):** в таблицу `playlists` добавлена колонка `system_key TEXT UNIQUE` (с мягкой миграцией `ALTER TABLE` для существующих баз и подхватом ранее созданного плейлиста «Избранное»), добавлена таблица `favorite_albums (album_id, added_at)` с каскадным удалением, при `db::init` идемпотентно создаётся системный плейлист «Избранное» (`system_key = 'favorites'`).
+  - **Backend (`db/mod.rs`, `commands.rs`, `lib.rs`):** добавлены 7 Tauri-команд — `list_playlists`, `toggle_favorite_track`, `list_favorite_albums`, `toggle_favorite_album`, `create_playlist`, `add_track_to_playlist`, `remove_track_from_playlist`. Свежедобавленные в «Избранное» треки и альбомы сортируются сверху, недоступные треки (`available = 0`) отфильтровываются.
+  - **Frontend (`types/index.ts`, `api.ts`, `libraryMapper.ts`, `library.svelte.ts`, `modal.svelte.ts`):** добавлены `Album.dbAlbumId`, фирменная M3-обложка «Избранного» (`makeFavoritesCover`), полная синхронизация лайков треков/альбомов и ручных плейлистов с SQLite (оптимистичное обновление с откатом при ошибке).
+  - **UI (`ReleaseModalContent.svelte`, `ModalHost.svelte`, `HomeView.svelte`):** карточка «Избранное» всегда закреплена первой в секции «Плейлисты» на Главной; во всплывающем окне «Избранное» реализован M3 Segmented Button `[Треки | Альбомы]` (по макетам `09-artist-tracks.png` / `10-artist-albums.png`) со счётчиком `N альбомов / M треков`, сеткой избранных альбомов (до 3 колонок) и сохранением активной вкладки при возврате кнопкой `arrow_back`.
+
+### Изменено
+- Версия проекта 3.0.0 → 4.0.0 (`package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`).
+
+### Тесты
+- Добавлены юнит-тесты в `src-tauri/src/db/mod.rs` (5 тестов: сидирование, миграция v1→v2, сортировка и фильтрация треков/альбомов, CRUD плейлистов), `src/lib/stores/library.test.ts` и `src/lib/stores/modal.test.ts`.
+
 ## 3.3.0 — 2026-11-30
 
 ### Добавлено

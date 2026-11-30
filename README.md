@@ -77,11 +77,11 @@ mmplayer/
 ├── src/                        # Frontend (TypeScript + Svelte 5)
 │   ├── app.css                 # M3-токены, Tailwind CSS и Material Symbols Rounded
 │   ├── lib/
-│   │   ├── api.ts              # Типизированные Tauri IPC-команды и подписки на события (21 команда + 6 событий)
+│   │   ├── api.ts              # Типизированные Tauri IPC-команды и подписки на события (28 команд + 6 событий)
 │   │   ├── api/                # Адаптер настроек/диалога, маппер SQLite→UI (libraryMapper) и fallback mockData
 │   │   ├── components/
 │   │   │   ├── layout/         # Header, Sidebar (свёрнутый/развёрнутый), MiniPlayer
-│   │   │   ├── modals/         # Единый ModalHost (Релиз, Артист, Настройки) со стеком
+│   │   │   ├── modals/         # Единый ModalHost (Релиз / Избранное с вкладками Треки·Альбомы, Артист, Настройки) со стеком
 │   │   │   ├── player/         # FullscreenPlayer и AudioPanel (Crossfade + 10-band EQ)
 │   │   │   ├── ui/             # Icon (морфинг play/pause), MediaCard, HeroCoverOverlay, ViewModeMenu, AddToPlaylistMenu
 │   │   │   └── views/          # HomeView, TracksView (виртуализация), AlbumsView, ArtistsView

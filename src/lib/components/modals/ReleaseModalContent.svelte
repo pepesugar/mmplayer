@@ -1,24 +1,35 @@
 <script lang="ts">
   import Icon from "$lib/components/ui/Icon.svelte";
+  import MediaCard from "$lib/components/ui/MediaCard.svelte";
   import { heroStore } from "$lib/stores/hero.svelte";
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
-  import type { ReleaseKind } from "$lib/types";
+  import type { FavoritesTab, ReleaseKind } from "$lib/types";
   import { formatDuration, pluralize } from "$lib/utils/format";
   import { coverFallback } from "$lib/utils/coverFallback";
 
   interface Props {
     releaseId: string;
     kind: ReleaseKind;
+    activeTab?: FavoritesTab;
   }
 
-  let { releaseId, kind }: Props = $props();
+  let { releaseId, kind, activeTab = "tracks" }: Props = $props();
 
   const release = $derived(libraryStore.getReleaseView(releaseId, kind));
+  const isFavorites = $derived(Boolean(release?.isFavorites));
+  const favoriteAlbums = $derived(isFavorites ? libraryStore.favoriteAlbums : []);
   const heroKey = $derived(`release:${kind}:${releaseId}`);
   const coverHidden = $derived(heroStore.isTargetHidden(heroKey));
+
+  function playAlbum(albumId: number) {
+    const albumTracks = libraryStore.getAlbumTracks(albumId);
+    if (albumTracks.length > 0) {
+      playerStore.playTracks(albumTracks, 0, { shuffle: false });
+    }
+  }
 
   function bindHeroTarget(node: HTMLElement) {
     const cleanup = heroStore.registerTarget(heroKey, node, {
@@ -57,18 +68,20 @@
         >
           {release.title}
         </h2>
-        <button
-          type="button"
-          class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-white/10"
-          style="color: {release.isFavorite
-            ? 'var(--md-sys-color-primary)'
-            : 'var(--md-sys-color-on-surface-variant)'};"
-          onclick={() => libraryStore.toggleReleaseFavorite(release.id, release.kind)}
-          title="В избранное"
-          aria-label="Добавить релиз в избранное"
-        >
-          <Icon name="favorite" filled={release.isFavorite} size={20} />
-        </button>
+        {#if !isFavorites}
+          <button
+            type="button"
+            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+            style="color: {release.isFavorite
+              ? 'var(--md-sys-color-primary)'
+              : 'var(--md-sys-color-on-surface-variant)'};"
+            onclick={() => libraryStore.toggleReleaseFavorite(release.id, release.kind)}
+            title="В избранное"
+            aria-label="Добавить релиз в избранное"
+          >
+            <Icon name="favorite" filled={release.isFavorite} size={20} />
+          </button>
+        {/if}
       </div>
 
       {#if release.artistId !== null}
@@ -87,11 +100,18 @@
       {/if}
 
       <div class="mt-1 flex items-center gap-2 text-xs" style="color: var(--md-sys-color-on-surface-variant);">
-        {#if release.year}
-          <span class="tabular-nums">{release.year}</span>
-          <span>·</span>
+        {#if isFavorites}
+          <span>
+            {pluralize(favoriteAlbums.length, ["альбом", "альбома", "альбомов"])} /
+            {pluralize(release.tracks.length, ["трек", "трека", "треков"])}
+          </span>
+        {:else}
+          {#if release.year}
+            <span class="tabular-nums">{release.year}</span>
+            <span>·</span>
+          {/if}
+          <span>{pluralize(release.tracks.length, ["трек", "трека", "треков"])}</span>
         {/if}
-        <span>{pluralize(release.tracks.length, ["трек", "трека", "треков"])}</span>
       </div>
 
       <div class="mt-5 flex items-center gap-3">
@@ -120,92 +140,166 @@
       </div>
     </div>
 
-    <!-- Right Column: Scrollable numbered track list -->
-    <div class="flex min-h-0 flex-col overflow-y-auto pr-2">
-      {#if release.tracks.length === 0}
-        <div class="flex flex-1 items-center justify-center text-sm opacity-70">
-          В этом списке пока нет треков
-        </div>
-      {:else}
-        <div class="space-y-1">
-          {#each release.tracks as track, idx (track.id)}
-            {@const isActive = playerStore.currentTrackId === track.id}
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div
-              class="group flex cursor-pointer items-center gap-4 rounded-xl px-3 py-2.5 transition-colors"
-              style="background-color: {isActive
-                ? 'var(--md-sys-color-primary-container)'
-                : 'transparent'}; color: {isActive
-                ? 'var(--md-sys-color-on-primary-container)'
-                : 'var(--md-sys-color-on-surface)'};"
-              class:hover:bg-[var(--md-sys-color-surface-container-high)]={!isActive}
-              onclick={() => playerStore.playTracks(release.tracks, idx, { shuffle: false })}
-            >
-              <div class="flex w-8 shrink-0 items-center justify-center">
-                {#if isActive && playerStore.isPlaying}
-                  <Icon name="graphic_eq" size={18} />
-                {:else}
-                  <span class="tabular-nums text-xs opacity-70 group-hover:hidden">
-                    {idx + 1}.
-                  </span>
-                  <Icon name="play_arrow" filled size={20} class="hidden group-hover:inline-flex" />
-                {/if}
-              </div>
+    <!-- Right Column: Optional Favorites Tabs + Scrollable content -->
+    <div class="flex min-h-0 flex-col">
+      {#if isFavorites}
+        <!-- M3 Segmented Button (matching ArtistModalContent) -->
+        <div
+          class="mb-4 inline-flex w-fit items-center rounded-full border p-1"
+          style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
+          role="tablist"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "tracks"}
+            class="flex items-center gap-1.5 rounded-full px-5 py-1.5 text-sm font-semibold transition-all duration-150"
+            style="background-color: {activeTab === 'tracks'
+              ? 'var(--md-sys-color-primary)'
+              : 'transparent'}; color: {activeTab === 'tracks'
+              ? 'var(--md-sys-color-on-primary)'
+              : 'var(--md-sys-color-on-surface-variant)'};"
+            onclick={() => modalStore.setReleaseTab("tracks")}
+          >
+            {#if activeTab === "tracks"}
+              <Icon name="check" size={16} />
+            {/if}
+            <span>Треки</span>
+          </button>
 
-              <div class="min-w-0 flex-1">
-                <div class="truncate text-sm font-medium">{track.title}</div>
-                {#if release.kind !== "album"}
-                  <button
-                    type="button"
-                    class="block max-w-full truncate text-xs opacity-75 hover:underline"
-                    onclick={(e) => {
-                      e.stopPropagation();
-                      modalStore.openArtist(track.artistId, "tracks");
-                    }}
-                  >
-                    {track.artistName}
-                  </button>
-                {/if}
-              </div>
-
-              <div class="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100" class:opacity-100={track.isFavorite}>
-                <button
-                  type="button"
-                  class="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/10"
-                  style="color: {track.isFavorite
-                    ? isActive
-                      ? 'var(--md-sys-color-on-primary-container)'
-                      : 'var(--md-sys-color-primary)'
-                    : 'inherit'};"
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    libraryStore.toggleTrackFavorite(track.id);
-                  }}
-                  aria-label="Избранное"
-                >
-                  <Icon name="favorite" filled={track.isFavorite} size={18} />
-                </button>
-                <button
-                  type="button"
-                  class="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/10"
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    playlistMenuStore.open(track.id, e);
-                  }}
-                  aria-label="Добавить в плейлист"
-                >
-                  <Icon name="add" size={19} />
-                </button>
-              </div>
-
-              <span class="tabular-nums w-11 text-right text-xs opacity-80">
-                {formatDuration(track.durationMs)}
-              </span>
-            </div>
-          {/each}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "albums"}
+            class="flex items-center gap-1.5 rounded-full px-5 py-1.5 text-sm font-semibold transition-all duration-150"
+            style="background-color: {activeTab === 'albums'
+              ? 'var(--md-sys-color-primary)'
+              : 'transparent'}; color: {activeTab === 'albums'
+              ? 'var(--md-sys-color-on-primary)'
+              : 'var(--md-sys-color-on-surface-variant)'};"
+            onclick={() => modalStore.setReleaseTab("albums")}
+          >
+            {#if activeTab === "albums"}
+              <Icon name="check" size={16} />
+            {/if}
+            <span>Альбомы</span>
+          </button>
         </div>
       {/if}
+
+      <div class="flex min-h-0 flex-1 flex-col overflow-y-auto pr-2">
+        {#if isFavorites && activeTab === "albums"}
+          {#if favoriteAlbums.length === 0}
+            <div class="flex flex-1 flex-col items-center justify-center gap-2 text-center text-sm opacity-70">
+              <Icon name="album" size={36} class="opacity-60" />
+              <span>В избранном пока нет альбомов</span>
+            </div>
+          {:else}
+            <!-- Max 3 columns grid of favorite albums -->
+            <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {#each favoriteAlbums as album (album.id)}
+                <MediaCard
+                  title={album.title}
+                  subtitle={album.artistName}
+                  coverUrl={album.coverUrl}
+                  heroKey={`release:album:${album.id}`}
+                  onOpen={() => modalStore.openRelease(String(album.id), "album")}
+                  onPlay={() => playAlbum(album.id)}
+                  onSubtitleClick={() => modalStore.openArtist(album.artistId, "tracks")}
+                />
+              {/each}
+            </div>
+          {/if}
+        {:else if release.tracks.length === 0}
+          <div class="flex flex-1 flex-col items-center justify-center gap-2 text-center text-sm opacity-70">
+            {#if isFavorites}
+              <Icon name="favorite" size={36} class="opacity-60" />
+              <span>В избранном пока нет треков</span>
+            {:else}
+              <span>В этом списке пока нет треков</span>
+            {/if}
+          </div>
+        {:else}
+          <div class="space-y-1">
+            {#each release.tracks as track, idx (track.id)}
+              {@const isActive = playerStore.currentTrackId === track.id}
+              <!-- svelte-ignore a11y_click_events_have_key_events -->
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div
+                class="group flex cursor-pointer items-center gap-4 rounded-xl px-3 py-2.5 transition-colors"
+                style="background-color: {isActive
+                  ? 'var(--md-sys-color-primary-container)'
+                  : 'transparent'}; color: {isActive
+                  ? 'var(--md-sys-color-on-primary-container)'
+                  : 'var(--md-sys-color-on-surface)'};"
+                class:hover:bg-[var(--md-sys-color-surface-container-high)]={!isActive}
+                onclick={() => playerStore.playTracks(release.tracks, idx, { shuffle: false })}
+              >
+                <div class="flex w-8 shrink-0 items-center justify-center">
+                  {#if isActive && playerStore.isPlaying}
+                    <Icon name="graphic_eq" size={18} />
+                  {:else}
+                    <span class="tabular-nums text-xs opacity-70 group-hover:hidden">
+                      {idx + 1}.
+                    </span>
+                    <Icon name="play_arrow" filled size={20} class="hidden group-hover:inline-flex" />
+                  {/if}
+                </div>
+
+                <div class="min-w-0 flex-1">
+                  <div class="truncate text-sm font-medium">{track.title}</div>
+                  {#if release.kind !== "album"}
+                    <button
+                      type="button"
+                      class="block max-w-full truncate text-xs opacity-75 hover:underline"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        modalStore.openArtist(track.artistId, "tracks");
+                      }}
+                    >
+                      {track.artistName}
+                    </button>
+                  {/if}
+                </div>
+
+                <div class="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100" class:opacity-100={track.isFavorite}>
+                  <button
+                    type="button"
+                    class="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/10"
+                    style="color: {track.isFavorite
+                      ? isActive
+                        ? 'var(--md-sys-color-on-primary-container)'
+                        : 'var(--md-sys-color-primary)'
+                      : 'inherit'};"
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      libraryStore.toggleTrackFavorite(track.id);
+                    }}
+                    aria-label="Избранное"
+                  >
+                    <Icon name="favorite" filled={track.isFavorite} size={18} />
+                  </button>
+                  <button
+                    type="button"
+                    class="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/10"
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      playlistMenuStore.open(track.id, e);
+                    }}
+                    aria-label="Добавить в плейлист"
+                  >
+                    <Icon name="add" size={19} />
+                  </button>
+                </div>
+
+                <span class="tabular-nums w-11 text-right text-xs opacity-80">
+                  {formatDuration(track.durationMs)}
+                </span>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </div>
     </div>
   </div>
 {:else}

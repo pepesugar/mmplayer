@@ -6,6 +6,7 @@ import type {
   PlaybackProgressPayload,
   PlayerSnapshot,
   PlayerStatePayload,
+  PlaylistItem,
   QueueSnapshot,
   RepeatMode,
   ScanProgress,
@@ -50,6 +51,50 @@ export async function searchTracks(query: string): Promise<TrackItem[]> {
 
 export async function libraryStats(): Promise<LibraryStats> {
   return invoke<LibraryStats>("library_stats");
+}
+
+// ---------------------------------------------------------------------------
+// Плейлисты и «Избранное» (треки + альбомы)
+// ---------------------------------------------------------------------------
+
+export async function listPlaylists(): Promise<PlaylistItem[]> {
+  return invoke<PlaylistItem[]>("list_playlists");
+}
+
+export async function toggleFavoriteTrack(trackId: number): Promise<boolean> {
+  return invoke<boolean>("toggle_favorite_track", { trackId });
+}
+
+export async function listFavoriteAlbums(): Promise<number[]> {
+  return invoke<number[]>("list_favorite_albums");
+}
+
+export async function toggleFavoriteAlbum(albumId: number): Promise<boolean> {
+  return invoke<boolean>("toggle_favorite_album", { albumId });
+}
+
+export async function createPlaylist(
+  name: string,
+  initialTrackId?: number
+): Promise<PlaylistItem> {
+  return invoke<PlaylistItem>("create_playlist", {
+    name,
+    initialTrackId: initialTrackId ?? null,
+  });
+}
+
+export async function addTrackToPlaylist(
+  playlistId: number,
+  trackId: number
+): Promise<boolean> {
+  return invoke<boolean>("add_track_to_playlist", { playlistId, trackId });
+}
+
+export async function removeTrackFromPlaylist(
+  playlistId: number,
+  trackId: number
+): Promise<boolean> {
+  return invoke<boolean>("remove_track_from_playlist", { playlistId, trackId });
 }
 
 export async function onScanProgress(

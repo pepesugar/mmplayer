@@ -43,6 +43,15 @@ export function proceduralCoverUrl(label: string, key?: string): string {
   return makeProceduralCover(key ?? `fallback:${label.toLowerCase()}`, label).coverUrl;
 }
 
+/// Фирменная M3-обложка системного плейлиста «Избранное» (градиент + сердце).
+export function makeFavoritesCover(): { coverUrl: string; accentColor: string } {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><defs><linearGradient id="fg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6B2145"/><stop offset="52%" stop-color="#35162E"/><stop offset="100%" stop-color="#14111A"/></linearGradient><radialGradient id="glow" cx="50%" cy="46%" r="50%"><stop offset="0%" stop-color="#F06292" stop-opacity="0.38"/><stop offset="100%" stop-color="#F06292" stop-opacity="0"/></radialGradient></defs><rect width="400" height="400" fill="url(#fg)"/><circle cx="200" cy="188" r="155" fill="url(#glow)"/><circle cx="320" cy="86" r="110" fill="#E91E63" fill-opacity="0.16"/><circle cx="80" cy="330" r="130" fill="#9C27B0" fill-opacity="0.14"/><path d="M200 286c-3.5 0-7-1.2-9.8-3.6-10.3-8.9-20.1-17.2-28.7-24.6C125.7 227 98 203.2 98 164.5 98 134.1 121.6 111 151.4 111c17.9 0 35.1 8.5 48.6 22.8C213.5 119.5 230.7 111 248.6 111 278.4 111 302 134.1 302 164.5c0 38.7-27.7 62.5-63.5 93.3-8.6 7.4-18.4 15.7-28.7 24.6-2.8 2.4-6.3 3.6-9.8 3.6z" fill="#FF80AB" fill-opacity="0.95"/></svg>`;
+  return {
+    coverUrl: `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`,
+    accentColor: "#E06394",
+  };
+}
+
 function makeProceduralCover(
   key: string,
   label: string,
@@ -188,6 +197,7 @@ export function buildLibraryFromTrackItems(
       const syntheticIso = new Date(Date.UTC(2026, 0, 1) + item.id * 1000).toISOString();
       albumMap.set(albumId, {
         id: albumId,
+        dbAlbumId: item.albumId ?? null,
         title: albumTitle,
         artistId: albumArtistId,
         artistName: albumArtistName,
@@ -196,7 +206,10 @@ export function buildLibraryFromTrackItems(
         accentColor: art.accentColor,
         trackCount: 0,
         totalDurationMs: 0,
-        isFavorite: favoriteAlbumIds.has(albumId),
+        isFavorite:
+          item.albumId !== null && item.albumId !== undefined
+            ? favoriteAlbumIds.has(item.albumId)
+            : favoriteAlbumIds.has(albumId),
         addedAt: syntheticIso,
       });
       artistMap.get(albumArtistId)!.albumIds.add(albumId);

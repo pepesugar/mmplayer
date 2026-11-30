@@ -1,16 +1,26 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import {
   addFolder as ipcAddFolder,
+  addTrackToPlaylist as ipcAddTrackToPlaylist,
+  createPlaylist as ipcCreatePlaylist,
   isTauriRuntime,
+  listFavoriteAlbums as ipcListFavoriteAlbums,
   listFolders as ipcListFolders,
+  listPlaylists as ipcListPlaylists,
   listTracks as ipcListTracks,
   onScanProgress,
   removeFolder as ipcRemoveFolder,
   scanFolder as ipcScanFolder,
   searchTracks as ipcSearchTracks,
+  toggleFavoriteAlbum as ipcToggleFavoriteAlbum,
+  toggleFavoriteTrack as ipcToggleFavoriteTrack,
 } from "$lib/api";
 import { api } from "$lib/api/client";
-import { buildLibraryFromTrackItems } from "$lib/api/libraryMapper";
+import {
+  buildLibraryFromTrackItems,
+  makeFavoritesCover,
+  proceduralCoverUrl,
+} from "$lib/api/libraryMapper";
 import {
   INITIAL_ALBUMS,
   INITIAL_ARTISTS,
@@ -98,13 +108,36 @@ function defaultCoverUrlResolver(): ((path: string) => string | null) | null {
   return (path: string) => convertFileSrc(path);
 }
 
+function buildInitialMockPlaylists(): Playlist[] {
+  const favCover = makeFavoritesCover();
+  const favTrackIds = INITIAL_TRACKS.filter((t) => t.isFavorite).map((t) => t.id);
+  const favorites: Playlist = {
+    id: "favorites",
+    name: "Избранное",
+    subtitle: "Любимые треки и альбомы",
+    coverUrl: favCover.coverUrl,
+    accentColor: favCover.accentColor,
+    trackIds: favTrackIds,
+    isFavorite: false,
+    isFavorites: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
+  return [favorites, ...INITIAL_PLAYLISTS];
+}
+
 export class LibraryStore {
   tracks = $state<Track[]>(isTauriRuntime() ? [] : [...INITIAL_TRACKS]);
   albums = $state<Album[]>(isTauriRuntime() ? [] : [...INITIAL_ALBUMS]);
   artists = $state<Artist[]>(isTauriRuntime() ? [] : [...INITIAL_ARTISTS]);
   mixes = $state<Mix[]>(isTauriRuntime() ? [] : [...INITIAL_MIXES]);
-  playlists = $state<Playlist[]>(isTauriRuntime() ? [] : [...INITIAL_PLAYLISTS]);
+  playlists = $state<Playlist[]>(
+    isTauriRuntime() ? [] : buildInitialMockPlaylists()
+  );
   folders = $state<MediaFolder[]>(isTauriRuntime() ? [] : [...INITIAL_FOLDERS]);
+  /** Ordered favorite album keys (dbAlbumId in Tauri, album.id in mock mode), newest first. */
+  favoriteAlbumOrder = $state<number[]>(
+    isTauriRuntime() ? [] : INITIAL_ALBUMS.filter((a) => a.isFavorite).map((a) => a.id)
+  );
 
   loading = $state<boolean>(false);
   error = $state<string | null>(null);
@@ -137,6 +170,12 @@ export class LibraryStore {
   );
 
   visiblePlaylists = $derived<Playlist[]>(this.playlists.slice(0, 7));
+
+  favoritesPlaylist = $derived<Playlist | null>(
+    this.playlists.find((p) => p.isFavorites) ?? null
+  );
+
+  favoriteAlbums = $derived<Album[]>(this.computeFavoriteAlbums());
 
   filteredTracks = $derived<Track[]>(this.computeFilteredTracks());
   filteredAlbums = $derived<Album[]>(this.computeFilteredAlbums());
@@ -181,17 +220,17 @@ export class LibraryStore {
     this.loading = true;
     this.error = null;
     try {
-      const [rawFolders, rawTracks] = await Promise.all([
+      const [rawFolders, rawTracks, rawPlaylists, rawFavAlbumIds] = await Promise.all([
         ipcListFolders(),
         ipcListTracks(),
+        ipcListPlaylists(),
+        ipcListFavoriteAlbums(),
       ]);
 
-      const favTrackIds = new Set(
-        this.tracks.filter((t) => t.isFavorite).map((t) => t.id)
-      );
-      const favAlbumIds = new Set(
-        this.albums.filter((a) => a.isFavorite).map((a) => a.id)
-      );
+      const favPlaylistRaw = rawPlaylists.find((p) => p.isFavorites);
+      const favTrackIds = new Set<number>(favPlaylistRaw?.trackIds ?? []);
+      const favAlbumIds = new Set<number>(rawFavAlbumIds);
+      this.favoriteAlbumOrder = rawFavAlbumIds;
 
       const built = buildLibraryFromTrackItems(
         rawTracks,
@@ -203,6 +242,38 @@ export class LibraryStore {
       this.albums = built.albums;
       this.artists = built.artists;
       this.mixes = built.mixes;
+
+      const trackById = new Map(built.tracks.map((t) => [t.id, t]));
+      const favCover = makeFavoritesCover();
+      this.playlists = rawPlaylists.map((p) => {
+        if (p.isFavorites) {
+          return {
+            id: "favorites",
+            dbId: p.id,
+            name: p.name,
+            subtitle: "Любимые треки и альбомы",
+            coverUrl: favCover.coverUrl,
+            accentColor: favCover.accentColor,
+            trackIds: p.trackIds,
+            isFavorite: false,
+            isFavorites: true,
+            createdAt: p.createdAt,
+          };
+        }
+        const firstTrack = p.trackIds.length > 0 ? trackById.get(p.trackIds[0]) : undefined;
+        return {
+          id: `pl-${p.id}`,
+          dbId: p.id,
+          name: p.name,
+          subtitle: "Локальный плейлист",
+          coverUrl: firstTrack?.albumCoverUrl ?? proceduralCoverUrl(p.name, `playlist:${p.id}`),
+          accentColor: firstTrack?.albumAccentColor ?? "#8C7AE6",
+          trackIds: p.trackIds,
+          isFavorite: false,
+          isFavorites: false,
+          createdAt: p.createdAt,
+        };
+      });
 
       const prevFolderById = new Map(this.folders.map((f) => [f.id, f]));
       this.folders = rawFolders.map((f) => {
@@ -260,6 +331,30 @@ export class LibraryStore {
         }
       }
     }, 200);
+  }
+
+  private computeFavoriteAlbums(): Album[] {
+    const byKey = new Map<number, Album>();
+    for (const album of this.albums) {
+      if (album.isFavorite) {
+        byKey.set(album.dbAlbumId ?? album.id, album);
+      }
+    }
+    const ordered: Album[] = [];
+    const seen = new Set<number>();
+    for (const key of this.favoriteAlbumOrder) {
+      const album = byKey.get(key);
+      if (album && !seen.has(album.id)) {
+        ordered.push(album);
+        seen.add(album.id);
+      }
+    }
+    for (const album of byKey.values()) {
+      if (!seen.has(album.id)) {
+        ordered.push(album);
+      }
+    }
+    return ordered;
   }
 
   private computeFilteredTracks(): Track[] {
@@ -420,21 +515,76 @@ export class LibraryStore {
       coverUrl: playlist.coverUrl,
       accentColor: playlist.accentColor,
       isFavorite: playlist.isFavorite,
+      isFavorites: playlist.isFavorites ?? false,
       tracks: this.getTracksByIds(playlist.trackIds),
     };
   }
 
-  toggleTrackFavorite(trackId: number): void {
+  private applyTrackFavoriteLocal(trackId: number, isFav: boolean): void {
     this.tracks = this.tracks.map((t) =>
-      t.id === trackId ? { ...t, isFavorite: !t.isFavorite } : t
+      t.id === trackId ? { ...t, isFavorite: isFav } : t
     );
+    this.playlists = this.playlists.map((p) => {
+      if (!p.isFavorites) return p;
+      const without = p.trackIds.filter((id) => id !== trackId);
+      return {
+        ...p,
+        trackIds: isFav ? [trackId, ...without] : without,
+      };
+    });
+  }
+
+  toggleTrackFavorite(trackId: number): void {
+    const current = this.tracks.find((t) => t.id === trackId);
+    if (!current) return;
+    const prevFav = current.isFavorite;
+    const nextFav = !prevFav;
+    this.applyTrackFavoriteLocal(trackId, nextFav);
+
+    if (isTauriRuntime()) {
+      void ipcToggleFavoriteTrack(trackId)
+        .then((actual) => {
+          if (actual !== nextFav) {
+            this.applyTrackFavoriteLocal(trackId, actual);
+          }
+        })
+        .catch((err) => {
+          this.applyTrackFavoriteLocal(trackId, prevFav);
+          this.error = err instanceof Error ? err.message : String(err);
+        });
+    }
+  }
+
+  private applyAlbumFavoriteLocal(albumId: number, key: number, isFav: boolean): void {
+    this.albums = this.albums.map((a) =>
+      a.id === albumId ? { ...a, isFavorite: isFav } : a
+    );
+    const without = this.favoriteAlbumOrder.filter((id) => id !== key);
+    this.favoriteAlbumOrder = isFav ? [key, ...without] : without;
   }
 
   toggleReleaseFavorite(releaseId: string, kind: ReleaseKind): void {
     if (kind === "album") {
-      this.albums = this.albums.map((a) =>
-        String(a.id) === releaseId ? { ...a, isFavorite: !a.isFavorite } : a
-      );
+      const album = this.albums.find((a) => String(a.id) === releaseId);
+      if (!album) return;
+      const prevFav = album.isFavorite;
+      const nextFav = !prevFav;
+      const key = album.dbAlbumId ?? album.id;
+      this.applyAlbumFavoriteLocal(album.id, key, nextFav);
+
+      if (isTauriRuntime() && album.dbAlbumId !== null && album.dbAlbumId !== undefined) {
+        const dbAlbumId = album.dbAlbumId;
+        void ipcToggleFavoriteAlbum(dbAlbumId)
+          .then((actual) => {
+            if (actual !== nextFav) {
+              this.applyAlbumFavoriteLocal(album.id, key, actual);
+            }
+          })
+          .catch((err) => {
+            this.applyAlbumFavoriteLocal(album.id, key, prevFav);
+            this.error = err instanceof Error ? err.message : String(err);
+          });
+      }
     } else if (kind === "mix") {
       this.mixes = this.mixes.map((m) =>
         m.id === releaseId ? { ...m, isFavorite: !m.isFavorite } : m
@@ -447,32 +597,81 @@ export class LibraryStore {
   }
 
   addTrackToPlaylist(playlistId: string, trackId: number): boolean {
-    let added = false;
-    this.playlists = this.playlists.map((p) => {
-      if (p.id !== playlistId) return p;
-      if (p.trackIds.includes(trackId)) return p;
-      added = true;
-      return { ...p, trackIds: [...p.trackIds, trackId] };
-    });
-    return added;
+    const target = this.playlists.find((p) => p.id === playlistId);
+    if (!target) return false;
+    if (target.trackIds.includes(trackId)) return false;
+
+    if (target.isFavorites) {
+      this.toggleTrackFavorite(trackId);
+      return true;
+    }
+
+    this.playlists = this.playlists.map((p) =>
+      p.id === playlistId ? { ...p, trackIds: [...p.trackIds, trackId] } : p
+    );
+
+    if (isTauriRuntime() && target.dbId !== undefined) {
+      const dbId = target.dbId;
+      void ipcAddTrackToPlaylist(dbId, trackId).catch((err) => {
+        this.playlists = this.playlists.map((p) =>
+          p.id === playlistId
+            ? { ...p, trackIds: p.trackIds.filter((id) => id !== trackId) }
+            : p
+        );
+        this.error = err instanceof Error ? err.message : String(err);
+      });
+    }
+    return true;
   }
 
   createPlaylist(name: string, initialTrackId?: number): Playlist | null {
     const trimmed = name.trim();
     if (!trimmed) return null;
-    const id = `pl-${Date.now()}`;
+    const tempId = `pl-${Date.now()}`;
     const track = initialTrackId ? this.getTrackById(initialTrackId) : undefined;
     const created: Playlist = {
-      id,
+      id: tempId,
       name: trimmed,
       subtitle: "Локальный плейлист",
-      coverUrl: track?.albumCoverUrl ?? null,
+      coverUrl: track?.albumCoverUrl ?? proceduralCoverUrl(trimmed, `playlist:${tempId}`),
       accentColor: track?.albumAccentColor ?? "#8C7AE6",
       trackIds: initialTrackId ? [initialTrackId] : [],
       isFavorite: false,
+      isFavorites: false,
       createdAt: new Date().toISOString(),
     };
-    this.playlists = [created, ...this.playlists];
+
+    const favIndex = this.playlists.findIndex((p) => p.isFavorites);
+    if (favIndex >= 0) {
+      this.playlists = [
+        ...this.playlists.slice(0, favIndex + 1),
+        created,
+        ...this.playlists.slice(favIndex + 1),
+      ];
+    } else {
+      this.playlists = [created, ...this.playlists];
+    }
+
+    if (isTauriRuntime()) {
+      void ipcCreatePlaylist(trimmed, initialTrackId)
+        .then((saved) => {
+          this.playlists = this.playlists.map((p) =>
+            p.id === tempId
+              ? {
+                  ...p,
+                  id: `pl-${saved.id}`,
+                  dbId: saved.id,
+                  trackIds: saved.trackIds,
+                  createdAt: saved.createdAt,
+                }
+              : p
+          );
+        })
+        .catch((err) => {
+          this.playlists = this.playlists.filter((p) => p.id !== tempId);
+          this.error = err instanceof Error ? err.message : String(err);
+        });
+    }
     return created;
   }
 

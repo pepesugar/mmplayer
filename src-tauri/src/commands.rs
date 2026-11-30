@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::audio::player::{PlaybackState, PlayerEvent, PlayerHandle, PlayerSnapshot};
 use crate::audio::queue::{QueueItem, QueueSnapshot};
 use crate::audio::RepeatMode;
-use crate::db::{self, Folder, PlayEvent, TrackItem};
+use crate::db::{self, Folder, PlayEvent, PlaylistItem, TrackItem};
 use crate::indexer::{self, ScanResult};
 use crate::lyrics;
 use crate::state::AppState;
@@ -285,6 +285,78 @@ pub async fn get_track_audio_info(
         .await
         .map_err(|e| format!("поток чтения аудиометаданных упал: {e}"))?;
     Ok(Some(info))
+}
+
+// ---------------------------------------------------------------------------
+// Плейлисты и «Избранное» (треки + альбомы)
+// ---------------------------------------------------------------------------
+
+/// Список всех плейлистов (включая заготовленный «Избранное»).
+#[tauri::command]
+pub fn list_playlists(state: State<'_, AppState>) -> Result<Vec<PlaylistItem>, String> {
+    with_conn(&state, |conn| {
+        db::list_playlists(conn).map_err(|e| e.to_string())
+    })
+}
+
+/// Переключить статус «Избранное» для трека. Возвращает новое состояние.
+#[tauri::command]
+pub fn toggle_favorite_track(state: State<'_, AppState>, track_id: i64) -> Result<bool, String> {
+    with_conn(&state, |conn| {
+        db::toggle_favorite_track(conn, track_id).map_err(|e| e.to_string())
+    })
+}
+
+/// Список ID избранных альбомов (свежедобавленные сверху).
+#[tauri::command]
+pub fn list_favorite_albums(state: State<'_, AppState>) -> Result<Vec<i64>, String> {
+    with_conn(&state, |conn| {
+        db::list_favorite_albums(conn).map_err(|e| e.to_string())
+    })
+}
+
+/// Переключить статус «Избранное» для альбома. Возвращает новое состояние.
+#[tauri::command]
+pub fn toggle_favorite_album(state: State<'_, AppState>, album_id: i64) -> Result<bool, String> {
+    with_conn(&state, |conn| {
+        db::toggle_favorite_album(conn, album_id).map_err(|e| e.to_string())
+    })
+}
+
+/// Создать пользовательский плейлист (опционально с первым треком).
+#[tauri::command]
+pub fn create_playlist(
+    state: State<'_, AppState>,
+    name: String,
+    initial_track_id: Option<i64>,
+) -> Result<PlaylistItem, String> {
+    with_conn(&state, |conn| {
+        db::create_playlist(conn, &name, initial_track_id).map_err(|e| e.to_string())
+    })
+}
+
+/// Добавить трек в плейлист (без дубликатов).
+#[tauri::command]
+pub fn add_track_to_playlist(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+    track_id: i64,
+) -> Result<bool, String> {
+    with_conn(&state, |conn| {
+        db::add_track_to_playlist(conn, playlist_id, track_id).map_err(|e| e.to_string())
+    })
+}
+
+/// Удалить трек из плейлиста.
+#[tauri::command]
+pub fn remove_track_from_playlist(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+    track_id: i64,
+) -> Result<bool, String> {
+    with_conn(&state, |conn| {
+        db::remove_track_from_playlist(conn, playlist_id, track_id).map_err(|e| e.to_string())
+    })
 }
 
 // ---------------------------------------------------------------------------

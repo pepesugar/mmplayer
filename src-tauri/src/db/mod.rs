@@ -45,6 +45,34 @@ pub fn init(conn: &Connection) -> Result<(), rusqlite::Error> {
     // рассинхронизируется с таблицей tracks.
     conn.pragma_update(None, "recursive_triggers", true)?;
     conn.execute_batch(schema::SQL)?;
+    migrate_v2(conn)?;
+    Ok(())
+}
+
+/// Миграция до схемы v2: колонка `playlists.system_key`, таблица `favorite_albums`
+/// и гарантированное наличие заготовленного плейлиста «Избранное».
+fn migrate_v2(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let has_system_key = {
+        let mut stmt = conn.prepare("PRAGMA table_info(playlists)")?;
+        let cols: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        cols.iter().any(|c| c == "system_key")
+    };
+    if !has_system_key {
+        conn.execute("ALTER TABLE playlists ADD COLUMN system_key TEXT", [])?;
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_playlists_system_key
+             ON playlists(system_key) WHERE system_key IS NOT NULL",
+            [],
+        )?;
+    }
+    ensure_favorites_playlist(conn)?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version, applied_at)
+         VALUES (2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+        [],
+    )?;
     Ok(())
 }
 
@@ -564,6 +592,7 @@ pub enum DbError {
     Sql(rusqlite::Error),
     NotFound(String),
     InvalidFolder(String),
+    InvalidInput(String),
 }
 
 impl std::fmt::Display for DbError {
@@ -572,6 +601,7 @@ impl std::fmt::Display for DbError {
             DbError::Sql(e) => write!(f, "Ошибка БД: {e}"),
             DbError::NotFound(msg) => write!(f, "Не найдено: {msg}"),
             DbError::InvalidFolder(msg) => write!(f, "Некорректная папка: {msg}"),
+            DbError::InvalidInput(msg) => write!(f, "Некорректные данные: {msg}"),
         }
     }
 }
@@ -668,6 +698,275 @@ pub fn get_cached_lyrics(
         Ok(Some(lyrics))
     } else {
         Ok(None)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Плейлисты и «Избранное» (треки + альбомы)
+// ---------------------------------------------------------------------------
+
+pub const FAVORITES_SYSTEM_KEY: &str = "favorites";
+pub const FAVORITES_PLAYLIST_NAME: &str = "Избранное";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistItem {
+    pub id: i64,
+    pub name: String,
+    pub is_favorites: bool,
+    pub track_ids: Vec<i64>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Гарантировать наличие системного плейлиста «Избранное» в БД и вернуть его id.
+pub fn ensure_favorites_playlist(conn: &Connection) -> Result<i64, rusqlite::Error> {
+    if let Ok(id) = conn.query_row(
+        "SELECT id FROM playlists WHERE system_key = ?1",
+        [FAVORITES_SYSTEM_KEY],
+        |row| row.get::<_, i64>(0),
+    ) {
+        return Ok(id);
+    }
+
+    // Если в старой БД пользователь уже создавал плейлист «Избранное» —
+    // помечаем его системным ключом вместо ошибки UNIQUE(name).
+    if let Ok(existing_id) = conn.query_row(
+        "SELECT id FROM playlists WHERE name = ?1 COLLATE NOCASE",
+        [FAVORITES_PLAYLIST_NAME],
+        |row| row.get::<_, i64>(0),
+    ) {
+        conn.execute(
+            "UPDATE playlists SET system_key = ?1 WHERE id = ?2",
+            rusqlite::params![FAVORITES_SYSTEM_KEY, existing_id],
+        )?;
+        return Ok(existing_id);
+    }
+
+    conn.execute(
+        "INSERT INTO playlists (name, system_key, created_at, updated_at)
+         VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+        rusqlite::params![FAVORITES_PLAYLIST_NAME, FAVORITES_SYSTEM_KEY],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+fn load_playlist_track_ids(
+    conn: &Connection,
+    playlist_id: i64,
+    newest_first: bool,
+) -> Result<Vec<i64>, rusqlite::Error> {
+    let sql = if newest_first {
+        "SELECT pt.track_id
+         FROM playlist_tracks pt
+         JOIN tracks t ON t.id = pt.track_id
+         WHERE pt.playlist_id = ?1 AND t.available = 1
+         ORDER BY pt.position DESC"
+    } else {
+        "SELECT pt.track_id
+         FROM playlist_tracks pt
+         JOIN tracks t ON t.id = pt.track_id
+         WHERE pt.playlist_id = ?1 AND t.available = 1
+         ORDER BY pt.position ASC"
+    };
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map([playlist_id], |row| row.get::<_, i64>(0))?;
+    rows.collect()
+}
+
+/// Список всех плейлистов: первым всегда «Избранное», далее пользовательские по дате.
+pub fn list_playlists(conn: &Connection) -> Result<Vec<PlaylistItem>, rusqlite::Error> {
+    ensure_favorites_playlist(conn)?;
+    let mut stmt = conn.prepare(
+        "SELECT id, name, system_key, created_at, updated_at
+         FROM playlists
+         ORDER BY CASE WHEN system_key = ?1 THEN 0 ELSE 1 END, created_at DESC, id DESC",
+    )?;
+    let raw: Vec<(i64, String, Option<String>, String, String)> = stmt
+        .query_map([FAVORITES_SYSTEM_KEY], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut result = Vec::with_capacity(raw.len());
+    for (id, name, system_key, created_at, updated_at) in raw {
+        let is_favorites = system_key.as_deref() == Some(FAVORITES_SYSTEM_KEY);
+        let track_ids = load_playlist_track_ids(conn, id, is_favorites)?;
+        result.push(PlaylistItem {
+            id,
+            name,
+            is_favorites,
+            track_ids,
+            created_at,
+            updated_at,
+        });
+    }
+    Ok(result)
+}
+
+/// Переключить статус «Избранное» для трека. Возвращает новое состояние (`true` = добавлен).
+pub fn toggle_favorite_track(conn: &Connection, track_id: i64) -> Result<bool, rusqlite::Error> {
+    let fav_id = ensure_favorites_playlist(conn)?;
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM playlist_tracks WHERE playlist_id = ?1 AND track_id = ?2)",
+        rusqlite::params![fav_id, track_id],
+        |row| row.get::<_, i64>(0).map(|v| v != 0),
+    )?;
+
+    if exists {
+        conn.execute(
+            "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND track_id = ?2",
+            rusqlite::params![fav_id, track_id],
+        )?;
+        conn.execute(
+            "UPDATE playlists SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1",
+            [fav_id],
+        )?;
+        Ok(false)
+    } else {
+        let next_pos: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(position), 0) + 1 FROM playlist_tracks WHERE playlist_id = ?1",
+            [fav_id],
+            |row| row.get(0),
+        )?;
+        conn.execute(
+            "INSERT INTO playlist_tracks (playlist_id, track_id, position, added_at)
+             VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+            rusqlite::params![fav_id, track_id, next_pos],
+        )?;
+        conn.execute(
+            "UPDATE playlists SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1",
+            [fav_id],
+        )?;
+        Ok(true)
+    }
+}
+
+/// Список ID избранных альбомов (свежедобавленные сверху).
+pub fn list_favorite_albums(conn: &Connection) -> Result<Vec<i64>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT album_id FROM favorite_albums ORDER BY added_at DESC, rowid DESC",
+    )?;
+    let rows = stmt.query_map([], |row| row.get::<_, i64>(0))?;
+    rows.collect()
+}
+
+/// Переключить статус «Избранное» для альбома. Возвращает новое состояние (`true` = добавлен).
+pub fn toggle_favorite_album(conn: &Connection, album_id: i64) -> Result<bool, rusqlite::Error> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM favorite_albums WHERE album_id = ?1)",
+        [album_id],
+        |row| row.get::<_, i64>(0).map(|v| v != 0),
+    )?;
+    if exists {
+        conn.execute("DELETE FROM favorite_albums WHERE album_id = ?1", [album_id])?;
+        Ok(false)
+    } else {
+        conn.execute(
+            "INSERT INTO favorite_albums (album_id, added_at)
+             VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+            [album_id],
+        )?;
+        Ok(true)
+    }
+}
+
+/// Создать пользовательский плейлист (опционально сразу с первым треком).
+pub fn create_playlist(
+    conn: &Connection,
+    name: &str,
+    initial_track_id: Option<i64>,
+) -> Result<PlaylistItem, DbError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(DbError::InvalidInput("Название плейлиста не может быть пустым".into()));
+    }
+    conn.execute(
+        "INSERT INTO playlists (name, created_at, updated_at)
+         VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+        [trimmed],
+    )
+    .map_err(DbError::Sql)?;
+    let id = conn.last_insert_rowid();
+
+    if let Some(track_id) = initial_track_id {
+        add_track_to_playlist(conn, id, track_id).map_err(DbError::Sql)?;
+    }
+
+    let (created_at, updated_at): (String, String) = conn
+        .query_row(
+            "SELECT created_at, updated_at FROM playlists WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(DbError::Sql)?;
+    let track_ids = load_playlist_track_ids(conn, id, false).map_err(DbError::Sql)?;
+
+    Ok(PlaylistItem {
+        id,
+        name: trimmed.to_string(),
+        is_favorites: false,
+        track_ids,
+        created_at,
+        updated_at,
+    })
+}
+
+/// Добавить трек в плейлист (без дубликатов). Возвращает `true`, если трек добавлен.
+pub fn add_track_to_playlist(
+    conn: &Connection,
+    playlist_id: i64,
+    track_id: i64,
+) -> Result<bool, rusqlite::Error> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM playlist_tracks WHERE playlist_id = ?1 AND track_id = ?2)",
+        rusqlite::params![playlist_id, track_id],
+        |row| row.get::<_, i64>(0).map(|v| v != 0),
+    )?;
+    if exists {
+        return Ok(false);
+    }
+    let next_pos: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(position), 0) + 1 FROM playlist_tracks WHERE playlist_id = ?1",
+        [playlist_id],
+        |row| row.get(0),
+    )?;
+    conn.execute(
+        "INSERT INTO playlist_tracks (playlist_id, track_id, position, added_at)
+         VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+        rusqlite::params![playlist_id, track_id, next_pos],
+    )?;
+    conn.execute(
+        "UPDATE playlists SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1",
+        [playlist_id],
+    )?;
+    Ok(true)
+}
+
+/// Удалить трек из плейлиста. Возвращает `true`, если запись была удалена.
+pub fn remove_track_from_playlist(
+    conn: &Connection,
+    playlist_id: i64,
+    track_id: i64,
+) -> Result<bool, rusqlite::Error> {
+    let deleted = conn.execute(
+        "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND track_id = ?2",
+        rusqlite::params![playlist_id, track_id],
+    )?;
+    if deleted > 0 {
+        conn.execute(
+            "UPDATE playlists SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1",
+            [playlist_id],
+        )?;
+        Ok(true)
+    } else {
+        Ok(false)
     }
 }
 
@@ -1095,6 +1394,113 @@ mod tests {
         assert_eq!(row.bit_depth, Some(24));
         assert_eq!(row.channels, Some(2));
         assert!(get_track_audio_row(&conn, 999_999).unwrap().is_none());
+    }
+
+    #[test]
+    fn favorites_playlist_seeded_on_init_and_idempotent() {
+        let conn = mem_conn();
+        let playlists = list_playlists(&conn).unwrap();
+        assert_eq!(playlists.len(), 1);
+        assert!(playlists[0].is_favorites);
+        assert_eq!(playlists[0].name, FAVORITES_PLAYLIST_NAME);
+        assert!(playlists[0].track_ids.is_empty());
+
+        let fav_id = playlists[0].id;
+        init(&conn).unwrap();
+        let playlists_after = list_playlists(&conn).unwrap();
+        assert_eq!(playlists_after.len(), 1);
+        assert_eq!(playlists_after[0].id, fav_id);
+    }
+
+    #[test]
+    fn migrate_v2_upgrades_legacy_playlists_table_and_adopts_existing_favorites() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE playlists (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO playlists (name, created_at, updated_at)
+            VALUES ('Избранное', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');",
+        )
+        .unwrap();
+
+        init(&conn).unwrap();
+        let playlists = list_playlists(&conn).unwrap();
+        assert_eq!(playlists.len(), 1);
+        assert!(playlists[0].is_favorites);
+        assert_eq!(playlists[0].name, FAVORITES_PLAYLIST_NAME);
+    }
+
+    #[test]
+    fn toggle_favorite_track_orders_newest_first_and_filters_unavailable() {
+        let conn = mem_conn();
+        let t1 = insert_playable_track(&conn, "C:/music/fav1.flac", 180_000);
+        let t2 = insert_playable_track(&conn, "C:/music/fav2.flac", 200_000);
+        let t3 = insert_playable_track(&conn, "C:/music/fav3.flac", 210_000);
+
+        assert!(toggle_favorite_track(&conn, t1).unwrap());
+        assert!(toggle_favorite_track(&conn, t2).unwrap());
+        assert!(toggle_favorite_track(&conn, t3).unwrap());
+
+        // Недоступный трек не должен попадать в выдачу.
+        conn.execute("UPDATE tracks SET available = 0 WHERE id = ?1", [t2]).unwrap();
+
+        let fav = list_playlists(&conn).unwrap().remove(0);
+        assert!(fav.is_favorites);
+        assert_eq!(fav.track_ids, vec![t3, t1], "свежедобавленные сверху, недоступные скрыты");
+
+        // Повторный вызов снимает лайк.
+        assert!(!toggle_favorite_track(&conn, t3).unwrap());
+        let fav_after = list_playlists(&conn).unwrap().remove(0);
+        assert_eq!(fav_after.track_ids, vec![t1]);
+    }
+
+    #[test]
+    fn favorite_albums_toggle_and_order_newest_first() {
+        let conn = mem_conn();
+        let a1 = get_or_create_album(&conn, "Album One", None, Some(2020))
+            .unwrap()
+            .unwrap();
+        let a2 = get_or_create_album(&conn, "Album Two", None, Some(2021))
+            .unwrap()
+            .unwrap();
+
+        assert!(toggle_favorite_album(&conn, a1).unwrap());
+        assert!(toggle_favorite_album(&conn, a2).unwrap());
+        assert_eq!(list_favorite_albums(&conn).unwrap(), vec![a2, a1]);
+
+        assert!(!toggle_favorite_album(&conn, a2).unwrap());
+        assert_eq!(list_favorite_albums(&conn).unwrap(), vec![a1]);
+    }
+
+    #[test]
+    fn user_playlist_crud_and_ordering_after_favorites() {
+        let conn = mem_conn();
+        let t1 = insert_playable_track(&conn, "C:/music/pl1.flac", 120_000);
+        let t2 = insert_playable_track(&conn, "C:/music/pl2.flac", 150_000);
+
+        assert!(create_playlist(&conn, "   ", None).is_err());
+        let created = create_playlist(&conn, "В дорогу", Some(t1)).unwrap();
+        assert!(!created.is_favorites);
+        assert_eq!(created.track_ids, vec![t1]);
+
+        // Повторное добавление не создаёт дубликат.
+        assert!(!add_track_to_playlist(&conn, created.id, t1).unwrap());
+        assert!(add_track_to_playlist(&conn, created.id, t2).unwrap());
+
+        let all = list_playlists(&conn).unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(all[0].is_favorites, "Избранное всегда идёт первым");
+        assert_eq!(all[1].id, created.id);
+        assert_eq!(all[1].track_ids, vec![t1, t2]);
+
+        assert!(remove_track_from_playlist(&conn, created.id, t1).unwrap());
+        assert!(!remove_track_from_playlist(&conn, created.id, t1).unwrap());
+        let all_after = list_playlists(&conn).unwrap();
+        assert_eq!(all_after[1].track_ids, vec![t2]);
     }
 }
 

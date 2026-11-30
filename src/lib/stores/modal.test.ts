@@ -51,4 +51,26 @@ describe("ModalStore", () => {
     expect(store.stack).toHaveLength(1);
     expect(store.current).toEqual({ type: "settings", tab: "storage" });
   });
+
+  it("preserves Favorites release tab across album drill-down and back navigation", () => {
+    const store = new ModalStore();
+    store.openRelease("favorites", "playlist");
+    store.setReleaseTab("albums");
+    expect(store.current).toEqual({
+      type: "release",
+      releaseId: "favorites",
+      kind: "playlist",
+      tab: "albums",
+    });
+
+    store.openRelease("42", "album");
+    expect(store.canGoBack).toBe(true);
+    store.back();
+    expect(store.current).toEqual({
+      type: "release",
+      releaseId: "favorites",
+      kind: "playlist",
+      tab: "albums",
+    });
+  });
 });

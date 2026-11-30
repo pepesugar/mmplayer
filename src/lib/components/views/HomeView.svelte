@@ -205,9 +205,13 @@
           </div>
           <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7">
             {#each libraryStore.visiblePlaylists as playlist (playlist.id)}
+              {@const playlistSubtitle =
+                playlist.isFavorites && libraryStore.favoriteAlbums.length > 0
+                  ? `${pluralize(playlist.trackIds.length, ["трек", "трека", "треков"])} · ${pluralize(libraryStore.favoriteAlbums.length, ["альбом", "альбома", "альбомов"])}`
+                  : pluralize(playlist.trackIds.length, ["трек", "трека", "треков"])}
               <MediaCard
                 title={playlist.name}
-                subtitle={pluralize(playlist.trackIds.length, ["трек", "трека", "треков"])}
+                subtitle={playlistSubtitle}
                 coverUrl={playlist.coverUrl}
                 showShuffle
                 heroKey={`release:playlist:${playlist.id}`}

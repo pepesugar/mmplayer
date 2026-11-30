@@ -98,6 +98,15 @@ export interface QueueSnapshot {
   revision: number;
 }
 
+export interface PlaylistItem {
+  id: number;
+  name: string;
+  isFavorites: boolean;
+  trackIds: number[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 // ---------------------------------------------------------------------------
 // Frontend UI domain models
 // ---------------------------------------------------------------------------
@@ -131,6 +140,8 @@ export interface Track {
 
 export interface Album {
   id: number;
+  /** SQLite albums.id for persistent operations (e.g. favorite_albums); null/undefined in mock mode. */
+  dbAlbumId?: number | null;
   title: string;
   artistId: number;
   artistName: string;
@@ -169,12 +180,16 @@ export interface Mix {
 
 export interface Playlist {
   id: string;
+  /** SQLite playlists.id when backed by Rust DB. */
+  dbId?: number;
   name: string;
   subtitle: string;
   coverUrl: string | null;
   accentColor: string;
   trackIds: number[];
   isFavorite: boolean;
+  /** True for the pre-seeded system "Избранное" playlist. */
+  isFavorites?: boolean;
   createdAt: string;
 }
 
@@ -188,6 +203,7 @@ export interface ReleaseView {
   coverUrl: string | null;
   accentColor: string;
   isFavorite: boolean;
+  isFavorites?: boolean;
   tracks: Track[];
 }
 
@@ -268,9 +284,10 @@ export interface DspState {
 
 export type SettingsTab = "themes" | "storage";
 export type ArtistTab = "tracks" | "albums";
+export type FavoritesTab = "tracks" | "albums";
 
 export type ModalEntry =
-  | { type: "release"; releaseId: string; kind: ReleaseKind }
+  | { type: "release"; releaseId: string; kind: ReleaseKind; tab?: FavoritesTab }
   | { type: "artist"; artistId: number; tab: ArtistTab }
   | { type: "settings"; tab: SettingsTab };
 

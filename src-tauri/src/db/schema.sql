@@ -1,6 +1,6 @@
 -- ============================================================================
 -- MMPlayer — схема базы данных (SQLite 3 + FTS5)
--- Версия схемы: 1.0.0
+-- Версия схемы: 2.0.0
 -- ----------------------------------------------------------------------------
 -- Назначение: единый инициализирующий скрипт для локальной БД фонотеки.
 -- Исполняется Rust-бэкендом (rusqlite) при первом запуске и при миграциях
@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS schema_version (
 
 INSERT OR IGNORE INTO schema_version(version, applied_at)
 VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+
+INSERT OR IGNORE INTO schema_version(version, applied_at)
+VALUES (2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
 
 -- ----------------------------------------------------------------------------
 -- Папки фонотеки (мониторятся watcher'ом notify)
@@ -141,11 +144,13 @@ CREATE TABLE IF NOT EXISTS lyrics (
 );
 
 -- ----------------------------------------------------------------------------
--- Ручные плейлисты (опциональный сценарий)
+-- Плейлисты (включая заготовленный системный плейлист «Избранное»)
+--   system_key — системный идентификатор (например, 'favorites'), NULL для ручных
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS playlists (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    system_key TEXT UNIQUE,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -156,6 +161,14 @@ CREATE TABLE IF NOT EXISTS playlist_tracks (
     position    INTEGER NOT NULL,
     added_at    TEXT    NOT NULL,
     UNIQUE (playlist_id, position)
+);
+
+-- ----------------------------------------------------------------------------
+-- Избранные альбомы
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS favorite_albums (
+    album_id INTEGER PRIMARY KEY REFERENCES albums(id) ON DELETE CASCADE,
+    added_at TEXT NOT NULL
 );
 
 -- ----------------------------------------------------------------------------
@@ -307,3 +320,4 @@ CREATE INDEX IF NOT EXISTS idx_play_events_track_id   ON play_events(track_id);
 CREATE INDEX IF NOT EXISTS idx_play_events_played_at  ON play_events(played_at);
 CREATE INDEX IF NOT EXISTS idx_albums_artist_id       ON albums(artist_id);
 CREATE INDEX IF NOT EXISTS idx_playlist_tracks_track  ON playlist_tracks(track_id);
+CREATE INDEX IF NOT EXISTS idx_favorite_albums_added  ON favorite_albums(added_at);

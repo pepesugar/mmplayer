@@ -131,4 +131,39 @@ describe("LibraryStore", () => {
     expect(store.albumSortField).toBe("artist");
     expect(store.albumSortDir).toBe("asc");
   });
+
+  it("syncs favorite tracks and albums with the pre-seeded Favorites playlist", () => {
+    const store = new LibraryStore();
+    expect(store.playlists[0]?.isFavorites).toBe(true);
+    expect(store.favoritesPlaylist?.id).toBe("favorites");
+
+    // Pick a track that is not currently favorite
+    const nonFavTrack = store.tracks.find((t) => !t.isFavorite)!;
+    store.toggleTrackFavorite(nonFavTrack.id);
+    expect(store.getTrackById(nonFavTrack.id)?.isFavorite).toBe(true);
+    expect(store.favoritesPlaylist?.trackIds[0]).toBe(nonFavTrack.id);
+
+    // Unliking removes it from the Favorites playlist
+    store.toggleTrackFavorite(nonFavTrack.id);
+    expect(store.getTrackById(nonFavTrack.id)?.isFavorite).toBe(false);
+    expect(store.favoritesPlaylist?.trackIds).not.toContain(nonFavTrack.id);
+
+    // Adding via playlist menu to "favorites" also marks track as favorite
+    expect(store.addTrackToPlaylist("favorites", nonFavTrack.id)).toBe(true);
+    expect(store.getTrackById(nonFavTrack.id)?.isFavorite).toBe(true);
+    expect(store.addTrackToPlaylist("favorites", nonFavTrack.id)).toBe(false);
+
+    // Creating a new playlist keeps Favorites first
+    store.createPlaylist("После избранного");
+    expect(store.playlists[0]?.isFavorites).toBe(true);
+    expect(store.playlists[1]?.name).toBe("После избранного");
+
+    // Toggling album favorite updates favoriteAlbums (newest first)
+    const nonFavAlbum = store.albums.find((a) => !a.isFavorite)!;
+    store.toggleReleaseFavorite(String(nonFavAlbum.id), "album");
+    expect(store.favoriteAlbums[0]?.id).toBe(nonFavAlbum.id);
+
+    store.toggleReleaseFavorite(String(nonFavAlbum.id), "album");
+    expect(store.favoriteAlbums.some((a) => a.id === nonFavAlbum.id)).toBe(false);
+  });
 });
