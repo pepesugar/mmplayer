@@ -1,4 +1,5 @@
 import {
+  enqueue as ipcEnqueue,
   isTauriRuntime,
   nextTrack as ipcNextTrack,
   onPlaybackProgress,
@@ -180,6 +181,27 @@ export class PlayerStore {
 
   playLibraryShuffled(): void {
     this.playTracks(libraryStore.tracks, 0, { shuffle: true });
+  }
+
+  enqueueTrack(track: Track): void {
+    if (isTauriRuntime()) {
+      this.lastError = null;
+      this.queueIds = [...this.queueIds, track.id];
+      void ipcEnqueue([track.id]).catch((err) => {
+        this.lastError = err instanceof Error ? err.message : String(err);
+      });
+      return;
+    }
+
+    this.queueIds = [...this.queueIds, track.id];
+    if (this.activeTrackId === null) {
+      this.queueIndex = 0;
+      this.activeTrackId = track.id;
+      this.positionMs = 0;
+      this.playbackState = "playing";
+      this.onTrackActivated(track.id);
+      this.startTicker();
+    }
   }
 
   togglePlayPause(): void {

@@ -25,6 +25,19 @@ describe("LibraryStore", () => {
     const firstYear = store.filteredTracks[0].year ?? 0;
     const lastYear = store.filteredTracks[store.filteredTracks.length - 1].year ?? 0;
     expect(firstYear).toBeLessThanOrEqual(lastYear);
+
+    store.toggleTrackSort("durationMs");
+    expect(store.trackSortField).toBe("durationMs");
+    expect(store.trackSortDir).toBe("asc");
+    expect(store.filteredTracks[0].durationMs).toBeLessThanOrEqual(
+      store.filteredTracks[store.filteredTracks.length - 1].durationMs
+    );
+
+    store.toggleTrackSort("durationMs");
+    expect(store.trackSortDir).toBe("desc");
+    expect(store.filteredTracks[0].durationMs).toBeGreaterThanOrEqual(
+      store.filteredTracks[store.filteredTracks.length - 1].durationMs
+    );
   });
 
   it("toggles favorites and creates playlists with tracks", () => {
