@@ -495,9 +495,12 @@ pub fn scan_folder(
                 })
                 .or_else(|| rec.artist.clone())
         };
+        // Основной исполнитель альбома: мажоритарный TPE2 (либо fallback)
+        // делится как список, берём первое имя — согласовано с миграцией v3.
+        let album_artist_primary =
+            db::album_artist_primary(&tx, album_artist_name.as_deref().unwrap_or(""));
         let album_artist_id =
-            db::get_or_create_artist(&tx, album_artist_name.as_deref().unwrap_or(""))
-                .map_err(|e| e.to_string())?;
+            db::get_or_create_artist(&tx, &album_artist_primary).map_err(|e| e.to_string())?;
         let album_id = db::get_or_create_album(
             &tx,
             rec.album.as_deref().unwrap_or(""),
@@ -972,6 +975,53 @@ mod tests {
             items[0].album_artist_name.as_deref(),
             Some("Main Artist"),
             "TrackItem отдаёт исполнителя альбома"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_folder_splits_combined_album_artist_tag() {
+        let dir = temp_dir("combinedalbumartist");
+        let a = dir.join("01.mp3");
+        // Теггеры часто пишут в ALBUMARTIST весь склеенный список участников.
+        write_grouped_mp3(
+            &a,
+            "4D",
+            Some("Bad Computer, Ryan Coss"),
+            Some("Bad Computer, Ryan Coss"),
+            Some("4D"),
+        );
+
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::init(&conn).unwrap();
+        scan_folder(&mut conn, &dir, true, None, &|_, _| {}).unwrap();
+
+        let artist_name: String = conn
+            .query_row(
+                "SELECT ar.name FROM albums al JOIN artists ar ON ar.id = al.artist_id LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            artist_name, "Bad Computer",
+            "альбом привязан к основному имени из TPE2"
+        );
+
+        // Ни склеенный артист, ни лишние сущности в БД не остаются.
+        let combined: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM artists WHERE name LIKE '%,%')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!combined, "склеенный артист не должен создаваться");
+
+        let items = db::list_tracks(&conn, 10).unwrap();
+        assert_eq!(
+            items[0].artists,
+            vec!["Bad Computer".to_string(), "Ryan Coss".to_string()]
         );
         let _ = fs::remove_dir_all(&dir);
     }

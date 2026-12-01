@@ -536,13 +536,35 @@ pub fn track_artist_names(conn: &Connection, rec: &TrackRecord) -> Vec<String> {
         return rec.artists.clone();
     }
     let exceptions = read_artist_split_exceptions(conn);
+    // Защищаем альбомного исполнителя только если он — ОДНО неделимое имя
+    // (например «Tyler, The Creator»): запятые внутри такого префикса не режутся.
+    // Если сам ALBUMARTIST разбивается на несколько имён — теггер записал в него
+    // весь склеенный список участников (частый случай на коллаборациях),
+    // и защищать нечего: строку исполнителя трека делим обычным образом.
+    let opts_probe = SplitOptions::new(&exceptions, &[]);
     let protected: Vec<String> = rec
         .album_artist
         .as_deref()
-        .map(|aa| vec![aa.trim().to_string()])
-        .unwrap_or_default();
+        .map(str::trim)
+        .filter(|aa| !aa.is_empty() && split_artist_names(aa, &opts_probe).len() <= 1)
+        .map(|aa| aa.to_string())
+        .into_iter()
+        .collect();
     let opts = SplitOptions::new(&exceptions, &protected);
     split_artist_names(rec.artist.as_deref().unwrap_or(""), &opts)
+}
+
+/// Основной (первый) исполнитель альбома из «сырой» строки TPE2: строка делится
+/// как обычный список (пользовательские и встроенные исключения применяются,
+/// защиты нет — согласовано с миграцией v3). Если разбор пуст, возвращается
+/// исходная строка без изменений.
+pub fn album_artist_primary(conn: &Connection, raw: &str) -> String {
+    let exceptions = read_artist_split_exceptions(conn);
+    let opts = SplitOptions::new(&exceptions, &[]);
+    split_artist_names(raw, &opts)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| raw.trim().to_string())
 }
 
 /// Вставить или обновить трек. Возвращает `(id, created)`:
@@ -2139,6 +2161,73 @@ mod tests {
         );
         write_artist_split_exceptions(&conn, &[]).unwrap();
         assert!(read_artist_split_exceptions(&conn).is_empty());
+    }
+
+    #[test]
+    fn track_artist_names_ignores_protection_when_album_artist_is_combined() {
+        let conn = mem_conn();
+
+        // Теггеры часто пишут в ALBUMARTIST весь склеенный список участников:
+        // защита по такому ALBUMARTIST не должна блокировать разделение.
+        let mut rec = record("C:/music/4d.flac");
+        rec.artist = Some("Bad Computer, Ryan Coss".into());
+        rec.album_artist = Some("Bad Computer, Ryan Coss".into());
+        assert_eq!(
+            track_artist_names(&conn, &rec),
+            vec!["Bad Computer".to_string(), "Ryan Coss".to_string()]
+        );
+
+        // Дуэт через «&» внутри списка остаётся одним именем, остальное делится.
+        let mut duo = record("C:/music/tamada.flac");
+        duo.artist = Some("Miyagi & Эндшпиль, Miyagi, Эндшпиль, Al I Bo, Wooshendoo".into());
+        duo.album_artist = duo.artist.clone();
+        assert_eq!(
+            track_artist_names(&conn, &duo),
+            vec![
+                "Miyagi & Эндшпиль".to_string(),
+                "Miyagi".to_string(),
+                "Эндшпиль".to_string(),
+                "Al I Bo".to_string(),
+                "Wooshendoo".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn track_artist_names_protects_single_name_album_artist() {
+        let conn = mem_conn();
+        // Альбомный исполнитель — одно неделимое имя с запятой (пользовательское
+        // исключение): запятая внутри него не режется, хвост делится.
+        write_artist_split_exceptions(&conn, &["Zud, Ran & Mei".to_string()]).unwrap();
+        let mut rec = record("C:/music/guest.flac");
+        rec.artist = Some("Zud, Ran & Mei, Guest".into());
+        rec.album_artist = Some("Zud, Ran & Mei".into());
+        assert_eq!(
+            track_artist_names(&conn, &rec),
+            vec!["Zud, Ran & Mei".to_string(), "Guest".to_string()]
+        );
+    }
+
+    #[test]
+    fn album_artist_primary_splits_combined_tpe2() {
+        let conn = mem_conn();
+        assert_eq!(
+            album_artist_primary(&conn, "Bad Computer, Ryan Coss"),
+            "Bad Computer"
+        );
+        // Дуэт через «&» — одно имя, разделения нет.
+        assert_eq!(
+            album_artist_primary(&conn, "Miyagi & Эндшпиль"),
+            "Miyagi & Эндшпиль"
+        );
+        // Пользовательское исключение защищает имя от разделения.
+        write_artist_split_exceptions(&conn, &["Zud, Ran & Mei".to_string()]).unwrap();
+        assert_eq!(
+            album_artist_primary(&conn, "Zud, Ran & Mei, Guest"),
+            "Zud, Ran & Mei"
+        );
+        // Пустой/неразбираемый ввод возвращается как есть (после trim).
+        assert_eq!(album_artist_primary(&conn, "   "), "");
     }
 
     #[test]
