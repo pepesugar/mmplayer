@@ -211,3 +211,11 @@ mmplayer/
 * **`src/lib/components/player/QueuePanel.svelte`:** всплывающее окно очереди в стиле Material Design 3 поверх рабочей области (оставляя доступным `MiniPlayer`), скользящее окно отображения (до 3 треков истории + текущий + до 20 следующих с разделителями «История / Сейчас играет / Далее»), быстрый запуск, удаление (`×`), очистка очереди и перетаскивание треков (Drag-and-Drop через Pointer Events с линией вставки, ghost-превью, автоскроллом и мгновенным сбросом при отпускании кнопки мыши).
 * **`src/lib/utils/queueDnd.ts` (+ `queueDnd.test.ts`):** чистая логика скользящего окна очереди (`computeQueueWindow`), расчёта позиции вставки по границам строк, целевого индекса переноса, автоскролла и форматирования сводки.
 * **Интеграция:** IPC-обёртки очереди и событие `queue-changed` в `src/lib/api.ts` и `src/lib/stores/player.svelte.ts`, кнопки открытия очереди (`queue_music`) в `MiniPlayer.svelte` и `FullscreenPlayer.svelte`, закрытие по `Esc` в `src/routes/+layout.svelte`.
+
+## Разделение исполнителей коллабораций (5.0.0)
+
+* **Схема БД v3 (`src-tauri/src/db/schema.sql`, `docs/schema.md`):** junction `track_artists` (PK `(track_id, artist_id)`, `position` — порядок в строке тега, 0 = основной) — совместные треки и альбомы приписываются всем участникам. Исходная строка тега сохраняется в `tracks.artist_name`; миграция v2 → v3 разбирает «склеенные» имена без пересканирования.
+* **Разделитель `src-tauri/src/indexer/artist_split.rs`:** чистый модуль с защитой имён — встроенные исключения (Earth, Wind & Fire, Tyler, The Creator, …), пользовательский список (settings `artist_split_exceptions`), защита по `Album Artist` и «The …»; разделители `;`, `/` с пробелами, `feat./ft./featuring/vs./x`; `&` и одиночный `/` без пробелов не разделяют. Нативные многозначные теги не режутся.
+* **Чтение и UI:** `TrackItem.artists` (junction) в `list_tracks`/`search_tracks`; `libraryMapper.ts` регистрирует треки и альбомы под каждым участником коллаборации (основной — junction position 0, на строке трека — полная строка тега).
+* **Подборки (`db/mixes.rs`):** совпадение по исполнителю в «Плейлисте дня» и пул/треки «микса по исполнителю» учитывают junction-участников.
+* **Настройки:** команды `get_artist_split_exceptions` / `set_artist_split_exceptions` и редактор исключений во вкладке «Хранилище».
