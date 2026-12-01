@@ -58,6 +58,16 @@ tracks_fts                  Полнотекстовый индекс (FTS5, ext
 ### `track_genres`
 Связь трек ↔ жанр: PK (`track_id`, `genre_id`), оба FK с `ON DELETE CASCADE`.
 
+### `track_artists` (v3)
+Связь трек ↔ исполнители (многие ко многим; коллаборации из тегов «A, B», «A feat. B»):
+PK (`track_id`, `artist_id`), оба FK с `ON DELETE CASCADE`, `position` — порядок в
+исходной строке тега (0 = основной исполнитель, он же `tracks.artist_id`).
+Исходная строка для отображения хранится в `tracks.artist_name`. Миграция v3
+разбивает ранее «склеенные» имена (`tracks.artist_name`) с той же логикой защиты,
+что и индексатор: встроенный список исключений (Earth, Wind & Fire, Tyler, The
+Creator, ...) + пользовательский (settings `artist_split_exceptions`, JSON-массив)
++ защита по исполнителям альбомов.
+
 ### `lyrics`
 `track_id` (UNIQUE, FK CASCADE), `source` (`lrc|sylt|uslt|plain`), `is_synced` (0/1 — синхронный текст с автопрокруткой), `content`, `offset_ms` (пользовательское смещение), `updated_at`.
 

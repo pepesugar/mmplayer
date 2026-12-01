@@ -37,6 +37,9 @@ VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
 INSERT OR IGNORE INTO schema_version(version, applied_at)
 VALUES (2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
 
+INSERT OR IGNORE INTO schema_version(version, applied_at)
+VALUES (3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+
 -- ----------------------------------------------------------------------------
 -- Папки фонотеки (мониторятся watcher'ом notify)
 -- ----------------------------------------------------------------------------
@@ -73,6 +76,19 @@ CREATE TABLE IF NOT EXISTS albums (
     accent_color      INTEGER,
     created_at        TEXT    NOT NULL,
     UNIQUE (title, artist_id)
+);
+
+-- ----------------------------------------------------------------------------
+-- Связь трек ↔ исполнители (многие ко многим)
+--   Коллаборации из тегов («A, B», «A feat. B»): каждый участник получает свою
+--   строку в artists. position — порядок в исходной строке тега (0 = основной).
+--   Исходная строка для отображения хранится в tracks.artist_name.
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS track_artists (
+    track_id  INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    artist_id INTEGER NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
+    position  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (track_id, artist_id)
 );
 
 -- ----------------------------------------------------------------------------
@@ -316,6 +332,7 @@ CREATE INDEX IF NOT EXISTS idx_tracks_play_count      ON tracks(play_count);
 CREATE INDEX IF NOT EXISTS idx_tracks_last_played_at  ON tracks(last_played_at);
 CREATE INDEX IF NOT EXISTS idx_tracks_added_at        ON tracks(added_at);
 CREATE INDEX IF NOT EXISTS idx_track_genres_genre_id  ON track_genres(genre_id);
+CREATE INDEX IF NOT EXISTS idx_track_artists_artist_id ON track_artists(artist_id);
 CREATE INDEX IF NOT EXISTS idx_play_events_track_id   ON play_events(track_id);
 CREATE INDEX IF NOT EXISTS idx_play_events_played_at  ON play_events(played_at);
 CREATE INDEX IF NOT EXISTS idx_albums_artist_id       ON albums(artist_id);

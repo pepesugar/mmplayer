@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::Duration;
 
+use crate::indexer::artist_split::{split_artist_names, SplitOptions};
+
 /// Открыть (или создать) БД по указанному пути и применить схему.
 pub fn open_at(db_path: &Path) -> Result<Connection, rusqlite::Error> {
     let conn = Connection::open(db_path)?;
@@ -48,6 +50,7 @@ pub fn init(conn: &Connection) -> Result<(), rusqlite::Error> {
     conn.pragma_update(None, "recursive_triggers", true)?;
     conn.execute_batch(schema::SQL)?;
     migrate_v2(conn)?;
+    migrate_v3(conn)?;
     Ok(())
 }
 
@@ -75,6 +78,158 @@ fn migrate_v2(conn: &Connection) -> Result<(), rusqlite::Error> {
          VALUES (2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
         [],
     )?;
+    Ok(())
+}
+
+/// Ключ settings с пользовательским списком исключений разделения артистов
+/// (JSON-массив строк; расширяет встроенный список `BUILTIN_EXCEPTIONS`).
+pub const ARTIST_SPLIT_EXCEPTIONS_KEY: &str = "artist_split_exceptions";
+
+/// Прочитать пользовательские исключения разделения артистов из `settings`.
+pub fn read_artist_split_exceptions(conn: &Connection) -> Vec<String> {
+    match get_setting(conn, ARTIST_SPLIT_EXCEPTIONS_KEY) {
+        Ok(Some(json)) => serde_json::from_str::<Vec<String>>(&json).unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// Сохранить пользовательские исключения разделения артистов в `settings`.
+pub fn write_artist_split_exceptions(
+    conn: &Connection,
+    exceptions: &[String],
+) -> Result<(), rusqlite::Error> {
+    let json = serde_json::to_string(exceptions)
+        .unwrap_or_else(|_| "[]".to_string());
+    set_setting(conn, ARTIST_SPLIT_EXCEPTIONS_KEY, &json)
+}
+
+/// Миграция до схемы v3: разбиение «склеенных» исполнителей из тегов.
+///
+/// До v3 совместные треки («A, B») создавали одного артиста «A, B». Миграция:
+/// * разбивает `tracks.artist_name` на отдельных артистов (та же логика, что
+///   и при сканировании: встроенные + пользовательские исключения, защита
+///   по известным исполнителям альбомов);
+/// * заполняет junction `track_artists` (position — порядок в строке тега);
+/// * ставит `tracks.artist_id` первому (основному) артисту;
+/// * удаляет осиротевшие «склеенные» записи артистов (без треков и альбомов).
+///
+/// Идемпотентна: повторный вызов пропускается по `schema_version`. Пересканирование
+/// фонотеки не требуется — исходные строки уже сохранены в `artist_name`.
+fn migrate_v3(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let applied: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version = 3)",
+        [],
+        |r| r.get(0),
+    )?;
+    if applied {
+        return Ok(());
+    }
+
+    let tx = conn.unchecked_transaction()?;
+
+    // --- 1. «Склеенные» исполнители альбомов ---
+    // У альбома (albums.artist_id) оставляем ОДНОГО (основного) артиста —
+    // первый из разделения строки; остальные участники достаются альбому
+    // через связи треков. Защита здесь — только встроенные и пользовательские
+    // исключения (само имя альбомного артиста не защищает себя от разбиения).
+    let exceptions = read_artist_split_exceptions(&tx);
+    let opts_albums = SplitOptions::new(&exceptions, &[]);
+    let albums: Vec<(i64, String)> = {
+        let mut stmt = tx.prepare(
+            "SELECT a.id, ar.name FROM albums a
+             JOIN artists ar ON ar.id = a.artist_id
+             WHERE ar.name <> ''",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for (album_id, name) in albums {
+        let names = split_artist_names(&name, &opts_albums);
+        if let Some(first) = names.first() {
+            if let Some(primary_id) = get_or_create_artist(&tx, first)? {
+                tx.execute(
+                    "UPDATE albums SET artist_id = ?1 WHERE id = ?2",
+                    rusqlite::params![primary_id, album_id],
+                )?;
+            }
+        }
+    }
+
+    // --- 2. Треки: junction + основной исполнитель ---
+    // Защищённые префиксы: актуальные исполнители альбомов (после шага 1) —
+    // начало строки тега, совпадающее с ними, не разбивается.
+    let mut protected: Vec<String> = Vec::new();
+    {
+        let mut stmt = tx.prepare(
+            "SELECT DISTINCT aa.name FROM albums a
+             JOIN artists aa ON aa.id = a.artist_id
+             WHERE aa.name IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        for row in rows {
+            protected.push(row?);
+        }
+    }
+
+    let opts = SplitOptions::new(&exceptions, &protected);
+
+    let tracks: Vec<(i64, String, Option<i64>)> = {
+        let mut stmt = tx.prepare(
+            "SELECT id, artist_name, artist_id FROM tracks WHERE artist_name <> ''",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+
+    for (track_id, artist_name, _) in tracks {
+        let names =
+            crate::indexer::artist_split::split_artist_names(&artist_name, &opts);
+        if names.is_empty() {
+            continue;
+        }
+        let mut artist_ids: Vec<i64> = Vec::with_capacity(names.len());
+        for name in &names {
+            if let Some(id) = get_or_create_artist(&tx, name)? {
+                artist_ids.push(id);
+            }
+        }
+        if artist_ids.is_empty() {
+            continue;
+        }
+        tx.execute("DELETE FROM track_artists WHERE track_id = ?1", [track_id])?;
+        for (position, artist_id) in artist_ids.iter().enumerate() {
+            tx.execute(
+                "INSERT OR IGNORE INTO track_artists (track_id, artist_id, position)
+                 VALUES (?1, ?2, ?3)",
+                rusqlite::params![track_id, artist_id, position as i64],
+            )?;
+        }
+        // Основной исполнитель трека — первый из разбора строки тега.
+        tx.execute(
+            "UPDATE tracks SET artist_id = ?1 WHERE id = ?2",
+            rusqlite::params![artist_ids[0], track_id],
+        )?;
+    }
+
+    // Осиротевшие «склеенные» артисты: без треков, альбомов и junction-связей.
+    tx.execute(
+        "DELETE FROM artists WHERE NOT EXISTS (
+             SELECT 1 FROM tracks WHERE tracks.artist_id = artists.id)
+         AND NOT EXISTS (
+             SELECT 1 FROM albums WHERE albums.artist_id = artists.id)
+         AND NOT EXISTS (
+             SELECT 1 FROM track_artists WHERE track_artists.artist_id = artists.id)",
+        [],
+    )?;
+
+    tx.execute(
+        "INSERT OR IGNORE INTO schema_version(version, applied_at)
+         VALUES (3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+        [],
+    )?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -256,7 +411,12 @@ pub fn get_or_create_genres(
 pub struct TrackRecord {
     pub path: String,
     pub title: String,
+    /// Исходная строка исполнителя из тега (для отображения, денормализация).
     pub artist: Option<String>,
+    /// Отдельные артисты трека: нативные многозначные теги (TPE1 с несколькими
+    /// значениями / \0-разделённые ID3v2) или уже разделённый список.
+    /// Пустой список — разделить `artist` через [`track_artist_names`].
+    pub artists: Vec<String>,
     /// Исполнитель альбома из тегов (TPE2 / ALBUMARTIST).
     pub album_artist: Option<String>,
     pub album: Option<String>,
@@ -273,11 +433,32 @@ pub struct TrackRecord {
     pub genres: Vec<String>,
 }
 
+/// Список отдельных артистов трека по его записи: нативные многозначные теги,
+/// если есть, иначе разделение строки тега (`artist`) с учётом пользовательских
+/// исключений из `settings` и защиты по ALBUMARTIST трека.
+pub fn track_artist_names(conn: &Connection, rec: &TrackRecord) -> Vec<String> {
+    if !rec.artists.is_empty() {
+        return rec.artists.clone();
+    }
+    let exceptions = read_artist_split_exceptions(conn);
+    let protected: Vec<String> = rec
+        .album_artist
+        .as_deref()
+        .map(|aa| vec![aa.trim().to_string()])
+        .unwrap_or_default();
+    let opts = SplitOptions::new(&exceptions, &protected);
+    split_artist_names(rec.artist.as_deref().unwrap_or(""), &opts)
+}
+
 /// Вставить или обновить трек. Возвращает `(id, created)`:
 /// `created == true`, если трек добавлен впервые.
 ///
 /// Контракт денормализации (docs/schema.md): `artist_name` / `album_title`
 /// передаются в самом INSERT, чтобы FTS-триггер получил согласованные данные.
+///
+/// Связи трек ↔ артисты (`track_artists`) записываются здесь же: основной
+/// артист (`artist_id`) получает position 0, остальные — по порядку следования
+/// в строке тега.
 pub fn upsert_track(
     conn: &Connection,
     rec: &TrackRecord,
@@ -363,6 +544,28 @@ pub fn upsert_track(
         conn.execute(
             "INSERT OR IGNORE INTO track_genres (track_id, genre_id) VALUES (?1, ?2)",
             [id, gid],
+        )?;
+    }
+
+    // Артисты трека: основной (artist_id, position 0) + остальные участники
+    // из строки тега. Полная замена набора связей, как для жанров.
+    let mut artist_ids: Vec<i64> = Vec::new();
+    if let Some(pid) = artist_id {
+        artist_ids.push(pid);
+    }
+    for name in track_artist_names(conn, rec) {
+        if let Some(aid) = get_or_create_artist(conn, &name)? {
+            if !artist_ids.contains(&aid) {
+                artist_ids.push(aid);
+            }
+        }
+    }
+    conn.execute("DELETE FROM track_artists WHERE track_id = ?1", [id])?;
+    for (position, aid) in artist_ids.iter().enumerate() {
+        conn.execute(
+            "INSERT OR IGNORE INTO track_artists (track_id, artist_id, position)
+             VALUES (?1, ?2, ?3)",
+            rusqlite::params![id, aid, position as i64],
         )?;
     }
 
@@ -1166,6 +1369,7 @@ mod tests {
             path: path.to_string(),
             title: "Трек".into(),
             artist: Some("Артист".into()),
+            artists: Vec::new(),
             album_artist: None,
             album: Some("Альбом".into()),
             year: Some(2024),
@@ -1451,6 +1655,109 @@ mod tests {
         assert_eq!(playlists.len(), 1);
         assert!(playlists[0].is_favorites);
         assert_eq!(playlists[0].name, FAVORITES_PLAYLIST_NAME);
+    }
+
+    /// Трек с заданным исполнителем, вставленный напрямую (имитация БД v2
+    /// со «склеенными» артистами).
+    fn insert_legacy_track(conn: &Connection, path: &str, artist_name: &str) -> i64 {
+        let artist_id = get_or_create_artist(conn, artist_name).unwrap();
+        let album_id =
+            get_or_create_album(conn, "Альбом", artist_id, None).unwrap().unwrap();
+        conn.execute(
+            "INSERT INTO tracks (path, title, album_id, artist_id, format,
+                                 duration_ms, added_at, artist_name, album_title)
+             VALUES (?1, 'Трек', ?2, ?3, 'mp3', 1000,
+                     strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?4, 'Альбом')",
+            rusqlite::params![path, album_id, artist_id, artist_name],
+        )
+        .unwrap();
+        conn.last_insert_rowid()
+    }
+
+    fn track_artist_junction(conn: &Connection, track_id: i64) -> Vec<(String, i64)> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT ar.name, ta.position FROM track_artists ta
+                 JOIN artists ar ON ar.id = ta.artist_id
+                 WHERE ta.track_id = ?1 ORDER BY ta.position",
+            )
+            .unwrap();
+        let rows = stmt.query_map([track_id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        rows.collect::<Result<Vec<_>, _>>().unwrap()
+    }
+
+    fn track_artist_name(conn: &Connection, track_id: i64) -> Option<String> {
+        conn.query_row(
+            "SELECT ar.name FROM tracks t
+             LEFT JOIN artists ar ON ar.id = t.artist_id
+             WHERE t.id = ?1",
+            [track_id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn migrate_v3_splits_combined_artists_and_sets_primary() {
+        let conn = mem_conn();
+        // Имитация БД v2: «склеенные» имена исполнителей в треках.
+        let exception_track = insert_legacy_track(&conn, "C:/m/ewf.mp3", "Earth, Wind & Fire");
+        let collab_track = insert_legacy_track(&conn, "C:/m/collab.mp3", "Alpha, Beta");
+        // Исполнитель альбома «Earth, Wind & Fire» защищён и через albums.artist_id.
+        assert!(get_or_create_album(&conn, "EWF Live", {
+            get_or_create_artist(&conn, "Earth, Wind & Fire").unwrap()
+        }, None).unwrap().is_some());
+
+        // Сбрасываем отметку v3 и повторно применяем миграцию.
+        conn.execute("DELETE FROM schema_version WHERE version = 3", []).unwrap();
+        migrate_v3(&conn).unwrap();
+
+        // Имя-исключение не разбито: один артист, он же основной.
+        assert_eq!(
+            track_artist_junction(&conn, exception_track),
+            vec![("Earth, Wind & Fire".to_string(), 0)]
+        );
+        assert_eq!(
+            track_artist_name(&conn, exception_track).as_deref(),
+            Some("Earth, Wind & Fire")
+        );
+
+        // Коллаборация: два артиста, основной — первый, «склеенная» запись удалена.
+        assert_eq!(
+            track_artist_junction(&conn, collab_track),
+            vec![("Alpha".to_string(), 0), ("Beta".to_string(), 1)]
+        );
+        assert_eq!(track_artist_name(&conn, collab_track).as_deref(), Some("Alpha"));
+
+        let leftover: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM artists WHERE name = 'Alpha, Beta')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!leftover, "склеенный артист должен быть удалён как осиротевший");
+
+        // Идемпотентность: повторный вызов ничего не ломает.
+        migrate_v3(&conn).unwrap();
+        assert_eq!(
+            track_artist_junction(&conn, collab_track),
+            vec![("Alpha".to_string(), 0), ("Beta".to_string(), 1)]
+        );
+    }
+
+    #[test]
+    fn artist_split_exceptions_roundtrip_in_settings() {
+        let conn = mem_conn();
+        assert!(read_artist_split_exceptions(&conn).is_empty());
+        write_artist_split_exceptions(&conn, &["Gentil, Feroz & Malo".to_string()])
+            .unwrap();
+        assert_eq!(
+            read_artist_split_exceptions(&conn),
+            vec!["Gentil, Feroz & Malo".to_string()]
+        );
+        write_artist_split_exceptions(&conn, &[]).unwrap();
+        assert!(read_artist_split_exceptions(&conn).is_empty());
     }
 
     #[test]

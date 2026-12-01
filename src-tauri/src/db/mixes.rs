@@ -666,6 +666,7 @@ mod tests {
             path: path.to_string(),
             title: title.to_string(),
             artist: artist.map(str::to_string),
+            artists: Vec::new(),
             album_artist: artist.map(str::to_string),
             album: album.map(str::to_string),
             year: Some(2024),

@@ -174,9 +174,25 @@ pub fn parse_file(path: &Path) -> Result<TrackRecord, String> {
                 .unwrap_or("Без названия")
                 .to_string()
         });
-    let artist = tag
-        .and_then(|t| t.artist().map(|v| v.trim().to_string()))
-        .filter(|s| !s.is_empty());
+    // Исполнитель(и) из тега Artist (TPE1 / ARTIST).
+    // Нативные многозначные теги (несколько значений, а также \0-разделённые
+    // значения внутри одного ID3v2-фрейма) уже разбиты теггером — их не режем.
+    let mut artist_values: Vec<String> = Vec::new();
+    if let Some(tag) = tag {
+        for value in tag.get_strings(ItemKey::TrackArtist) {
+            for part in value.split('\0') {
+                let part = part.trim();
+                if !part.is_empty() && !artist_values.iter().any(|v| v.eq_ignore_ascii_case(part)) {
+                    artist_values.push(part.to_string());
+                }
+            }
+        }
+    }
+    let artist = match artist_values.len() {
+        0 => None,
+        1 => artist_values.pop(),
+        _ => Some(artist_values.join(", ")),
+    };
     // Исполнитель альбома (TPE2 в ID3v2 / ALBUMARTIST в Vorbis-комментариях).
     let album_artist = tag
         .and_then(|t| t.get_string(ItemKey::AlbumArtist).map(|v| v.trim().to_string()))
@@ -212,6 +228,13 @@ pub fn parse_file(path: &Path) -> Result<TrackRecord, String> {
         path: path.to_string_lossy().to_string(),
         title,
         artist,
+        // Пусто — разделение строки тега выполнит upsert_track с учётом
+        // настроек; непусто — нативные многозначные значения теггера.
+        artists: if artist_values.len() > 1 {
+            artist_values.clone()
+        } else {
+            Vec::new()
+        },
         album_artist,
         album,
         year,
@@ -433,8 +456,23 @@ pub fn scan_folder(
     let mut added = 0usize;
     let mut updated = 0usize;
     for rec in &records {
-        let artist_id = db::get_or_create_artist(&tx, rec.artist.as_deref().unwrap_or(""))
-            .map_err(|e| e.to_string())?;
+        // Основной исполнитель трека: первый из разделённого списка артистов
+        // (нативные многозначные теги либо разделение строки тега).
+        let primary_artist = {
+            let names = db::track_artist_names(&tx, rec);
+            names
+                .first()
+                .map(|n| db::get_or_create_artist(&tx, n).map_err(|e| e.to_string()))
+                .transpose()?
+                .flatten()
+        };
+        let artist_id = match primary_artist {
+            Some(id) => Some(id),
+            // Разбор не дал ни одного имени (пустой тег) — прежнее поведение:
+            // создать артиста из «сырой» строки, чтобы не терять информацию.
+            None => db::get_or_create_artist(&tx, rec.artist.as_deref().unwrap_or(""))
+                .map_err(|e| e.to_string())?,
+        };
         // Исполнитель альбома: мажоритарный TPE2 группы -> первый исполнитель
         // трека по папке -> исполнитель трека.
         let album_artist_name = {
@@ -537,7 +575,9 @@ pub fn scan_folder(
         "DELETE FROM artists WHERE NOT EXISTS (
              SELECT 1 FROM tracks WHERE tracks.artist_id = artists.id)
          AND NOT EXISTS (
-             SELECT 1 FROM albums WHERE albums.artist_id = artists.id)",
+             SELECT 1 FROM albums WHERE albums.artist_id = artists.id)
+         AND NOT EXISTS (
+             SELECT 1 FROM track_artists WHERE track_artists.artist_id = artists.id)",
         [],
     )
     .map_err(|e| e.to_string())?;
@@ -674,6 +714,7 @@ mod tests {
             path: dir.join("gone.mp3").to_string_lossy().to_string(),
             title: "Исчезнувший".into(),
             artist: Some("Артист".into()),
+            artists: Vec::new(),
             album_artist: None,
             album: Some("Альбом".into()),
             year: None,
@@ -775,6 +816,7 @@ mod tests {
             path: path.to_string_lossy().to_string(),
             title: "Существующий".into(),
             artist: Some("Артист".into()),
+            artists: Vec::new(),
             album_artist: None,
             album: Some("Альбом".into()),
             year: None,
@@ -1081,6 +1123,7 @@ mod tests {
                 path: path.to_string_lossy().to_string(),
                 title: "T".into(),
                 artist: Some(artist_name.into()),
+                artists: Vec::new(),
                 album_artist: None,
                 album: Some("Split Album".into()),
                 year: None,
