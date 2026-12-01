@@ -146,9 +146,16 @@ export function buildLibraryFromTrackItems(
   let nextAlbumId = 1;
 
   const tracks: Track[] = availableItems.map((item, idx) => {
-    const artistName = item.artistName.trim() || "Неизвестный исполнитель";
+    // Исходная строка тега — для отображения на строке трека (полная,
+    // включая всех участников коллаборации).
+    const artistDisplay = item.artistName.trim() || "Неизвестный исполнитель";
     const albumTitle = item.albumTitle.trim() || "Без альбома";
 
+    // Артисты трека по junction `track_artists` (position 0 = основной);
+    // fallback — строка тега (моки, старый бэкенд). Сущность исполнителя
+    // создаётся по ОСНОВНОМУ артисту, а не по «склеенной» строке.
+    const trackArtistNames = item.artists?.length ? item.artists : [artistDisplay];
+    const artistName = trackArtistNames[0].trim() || artistDisplay;
     const artistKey = artistName.toLowerCase();
     let artistId = artistIdByKey.get(artistKey);
     if (artistId === undefined) {
@@ -221,6 +228,36 @@ export function buildLibraryFromTrackItems(
     artistEntry.albumIds.add(albumId);
     artistEntry.trackCount += 1;
 
+    // Прочие артисты трека из junction `track_artists` (коллаборации):
+    // каждый участник получает собственную сущность и ссылку на альбом,
+    // чтобы совместные треки и альбомы были видны у всех артистов.
+    // Основной артист (position 0) уже зарегистрирован выше.
+    const countedArtistKeys = new Set<string>([artistKey]);
+    for (const rawName of trackArtistNames) {
+      const name = rawName.trim();
+      if (!name) continue;
+      const otherKey = name.toLowerCase();
+      if (otherKey === artistKey || countedArtistKeys.has(otherKey)) continue;
+      countedArtistKeys.add(otherKey);
+      let otherArtistId = artistIdByKey.get(otherKey);
+      if (otherArtistId === undefined) {
+        otherArtistId = nextArtistId++;
+        artistIdByKey.set(otherKey, otherArtistId);
+        const art = makeProceduralCover(`artist:${otherKey}`, name);
+        artistMap.set(otherArtistId, {
+          id: otherArtistId,
+          name,
+          coverUrl: art.coverUrl,
+          accentColor: art.accentColor,
+          albumIds: new Set(),
+          trackCount: 0,
+        });
+      }
+      const otherEntry = artistMap.get(otherArtistId)!;
+      otherEntry.albumIds.add(albumId);
+      otherEntry.trackCount += 1;
+    }
+
     const albumEntry = albumMap.get(albumId)!;
     albumEntry.trackCount += 1;
     albumEntry.totalDurationMs += item.durationMs;
@@ -246,7 +283,7 @@ export function buildLibraryFromTrackItems(
       path: item.path,
       title: item.title.trim() || item.path.split(/[\\/]/).pop() || `Трек #${item.id}`,
       artistId,
-      artistName,
+      artistName: artistDisplay,
       albumId,
       albumTitle,
       albumCoverUrl: albumEntry.coverUrl,

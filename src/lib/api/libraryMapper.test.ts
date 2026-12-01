@@ -13,7 +13,8 @@ function makeItem(
   albumTitle: string,
   coverPath: string | null = null,
   albumId: number | null = null,
-  albumArtistName: string | null = null
+  albumArtistName: string | null = null,
+  artists?: string[]
 ): TrackItem {
   return {
     id,
@@ -30,6 +31,7 @@ function makeItem(
     year: null,
     available: true,
     coverPath,
+    artists,
   };
 }
 
@@ -198,6 +200,42 @@ describe("buildLibraryFromTrackItems cover resolution", () => {
     const albumArtist = built.artists.find((a) => a.name === "Main Artist");
     expect(albumArtist).toBeDefined();
     expect(albumArtist!.albumCount).toBe(2);
+  });
+
+  it("attributes collab tracks and albums to every junction artist", () => {
+    const items: TrackItem[] = [
+      // Коллаборация: junction-артисты Alpha и Beta, основной — Alpha.
+      makeItem(1, "Alpha, Beta", "Collab", null, 101, "Alpha", ["Alpha", "Beta"]),
+      // Второй трек коллаб-альбома: только Beta в junction.
+      makeItem(2, "Beta", "Collab", null, 101, "Alpha", ["Beta"]),
+      // Обычный трек: fallback на artistName (artists нет, как в моках).
+      makeItem(3, "Кино", "Группа крови"),
+    ];
+
+    const built = buildLibraryFromTrackItems(items, new Set(), new Set());
+
+    const alpha = built.artists.find((a) => a.name === "Alpha");
+    const beta = built.artists.find((a) => a.name === "Beta");
+    const kino = built.artists.find((a) => a.name === "Кино");
+    expect(alpha).toBeDefined();
+    expect(beta).toBeDefined();
+    expect(kino).toBeDefined();
+
+    // «Склеенное» имя Alpha, Beta как отдельная сущность не создаётся.
+    expect(built.artists.find((a) => a.name === "Alpha, Beta")).toBeUndefined();
+
+    // Оба участника получили коллаб-альбом (id 101) и свои треки.
+    expect(alpha!.albumCount).toBe(1);
+    expect(alpha!.trackCount).toBe(1);
+    expect(beta!.albumCount).toBe(1);
+    expect(beta!.trackCount).toBe(2);
+
+    // Обычный трек не расширил счётчики коллаб-артистов.
+    expect(kino!.trackCount).toBe(1);
+    expect(kino!.albumCount).toBe(1);
+
+    // Основной артист трека (position 0) сохраняется на треке.
+    expect(built.tracks[0].artistName).toBe("Alpha, Beta");
   });
 
   it("keeps album identity by albumId over the artist+title key", () => {
