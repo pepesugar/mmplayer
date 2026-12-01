@@ -186,9 +186,7 @@
                     type="button"
                     data-lyric-index={idx}
                     class="origin-left text-left font-bold transition-all duration-200 hover:opacity-85"
-                    style="font-size: clamp(1.5rem, 2.1vw, 2rem); line-height: 1.4; color: {isCurrent
-                      ? '#ffffff'
-                      : 'var(--md-sys-color-on-surface)'}; opacity: {isCurrent
+                    style="font-size: clamp(1.5rem, 2.1vw, 2rem); line-height: 1.4; color: var(--md-sys-color-on-surface); opacity: {isCurrent
                       ? 1
                       : 0.45}; transform: scale({isCurrent ? 1.02 : 1});"
                     onclick={() => playerStore.seek(line.timeMs!)}

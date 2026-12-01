@@ -140,4 +140,21 @@ describe("PlayerStore queue management", () => {
       store.destroy();
     }
   });
+
+  it("restarts playback from 0 when toggling play after reaching end of single/album", () => {
+    const store = new PlayerStore();
+    try {
+      const single = [INITIAL_TRACKS[0]];
+      store.playTracks(single, 0);
+      store.next(); // reaches end of queue with repeat=off -> stopped at durationMs
+      expect(store.playbackState).toBe("stopped");
+      expect(store.positionMs).toBe(single[0].durationMs);
+
+      store.togglePlayPause();
+      expect(store.playbackState).toBe("playing");
+      expect(store.positionMs).toBe(0);
+    } finally {
+      store.destroy();
+    }
+  });
 });

@@ -757,7 +757,14 @@ fn emitter_loop(
         if snapshot.track_id != last_track_id {
             last_track_id = snapshot.track_id;
             if let Some(track_id) = snapshot.track_id {
-                let _ = app.emit("track-started", serde_json::json!({ "trackId": track_id }));
+                let _ = app.emit(
+                    "track-started",
+                    serde_json::json!({
+                        "trackId": track_id,
+                        "positionMs": snapshot.position_ms,
+                        "durationMs": snapshot.duration_ms,
+                    }),
+                );
             }
         }
         if snapshot.state != last_state {

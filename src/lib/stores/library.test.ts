@@ -166,4 +166,46 @@ describe("LibraryStore", () => {
     store.toggleReleaseFavorite(String(nonFavAlbum.id), "album");
     expect(store.favoriteAlbums.some((a) => a.id === nonFavAlbum.id)).toBe(false);
   });
+
+  it("updates 4-track collage covers when adding and removing tracks in custom playlists", () => {
+    const store = new LibraryStore();
+    // Give first 5 tracks distinct real cover URLs so collage covers populate
+    store.tracks = store.tracks.map((t, i) =>
+      i < 5
+        ? { ...t, albumCoverUrl: `http://asset.localhost/covers/c${i + 1}.jpg` }
+        : t
+    );
+
+    const [t1, t2, t3, t4, t5] = store.tracks;
+    const pl = store.createPlaylist("Коллаж", t1.id)!;
+    expect(pl.coverUrls).toEqual(["http://asset.localhost/covers/c1.jpg"]);
+
+    expect(store.addTrackToPlaylist(pl.id, t2.id)).toBe(true);
+    expect(store.addTrackToPlaylist(pl.id, t3.id)).toBe(true);
+    expect(store.addTrackToPlaylist(pl.id, t4.id)).toBe(true);
+    expect(store.addTrackToPlaylist(pl.id, t5.id)).toBe(true);
+
+    const updated = store.playlists.find((p) => p.id === pl.id)!;
+    expect(updated.coverUrls).toEqual([
+      "http://asset.localhost/covers/c1.jpg",
+      "http://asset.localhost/covers/c2.jpg",
+      "http://asset.localhost/covers/c3.jpg",
+      "http://asset.localhost/covers/c4.jpg",
+    ]);
+    expect(store.getReleaseView(pl.id, "playlist")?.coverUrls).toEqual(
+      updated.coverUrls
+    );
+
+    // Removing the first track shifts the 5th track's cover into the 4-tile collage
+    expect(store.removeTrackFromPlaylist(pl.id, t1.id)).toBe(true);
+    expect(store.removeTrackFromPlaylist(pl.id, t1.id)).toBe(false);
+    const afterRemove = store.playlists.find((p) => p.id === pl.id)!;
+    expect(afterRemove.trackIds).toEqual([t2.id, t3.id, t4.id, t5.id]);
+    expect(afterRemove.coverUrls).toEqual([
+      "http://asset.localhost/covers/c2.jpg",
+      "http://asset.localhost/covers/c3.jpg",
+      "http://asset.localhost/covers/c4.jpg",
+      "http://asset.localhost/covers/c5.jpg",
+    ]);
+  });
 });

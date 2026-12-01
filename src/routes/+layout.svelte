@@ -5,6 +5,10 @@
   import { playerStore } from "$lib/stores/player.svelte";
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
   import { themeStore } from "$lib/stores/theme.svelte";
+  import {
+    shouldAllowNativeContextMenu,
+    trackMenuStore,
+  } from "$lib/stores/trackMenu.svelte";
   import type { Snippet } from "svelte";
 
   interface Props {
@@ -35,7 +39,9 @@
 
   function handleKeydown(event: KeyboardEvent) {
     if (event.key === "Escape") {
-      if (playlistMenuStore.isOpen) {
+      if (trackMenuStore.isOpen) {
+        trackMenuStore.close();
+      } else if (playlistMenuStore.isOpen) {
         playlistMenuStore.close();
       } else if (playerStore.audioPanelOpen) {
         playerStore.closeAudioPanel();
@@ -61,8 +67,14 @@
       playerStore.togglePlayPause();
     }
   }
+
+  function handleContextMenu(event: MouseEvent) {
+    if (!shouldAllowNativeContextMenu(event.target)) {
+      event.preventDefault();
+    }
+  }
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
+<svelte:window onkeydown={handleKeydown} oncontextmenu={handleContextMenu} />
 
 {@render children()}

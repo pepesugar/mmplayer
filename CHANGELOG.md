@@ -2,6 +2,36 @@
 
 Все значимые изменения проекта MMPlayer документируются в этом файле.
 
+## 4.2.0 — 2026-12-01
+
+### Исправлено
+- **Критический баг зависания воспроизведения после окончания альбома или сингла (`src-tauri/src/audio/queue.rs`, `player.rs`, `commands.rs`, `src/lib/stores/player.svelte.ts`, `src/lib/types/index.ts`):**
+  - Причина: после естественного EOS последнего трека (`finish_queue`) декодер закрывался (`decoder = None`), состояние переходило в `Stopped`, но очередь и отображаемый трек оставались прежними; последующие команды `Resume`, `Seek` и `Prev` (на сингле) молча возвращались без действия, из-за чего трек невозможно было запустить или перемотать до переключения на другой альбом.
+  - Исправление: добавлен `PlayerQueue::restart_or_start()`; `handle_resume()` при `Stopped` перезапускает текущий (или первый) трек; `handle_seek()` при `Stopped` заново открывает трек на паузе на выбранной позиции (`begin_track_paused_at`) без сброса watermark (событие `TrackEnded` прошлого прослушивания не теряется); `handle_prev()` учитывает финальную позицию из snapshot (без дублирования partial-событий); событие `track-started` передаёт `positionMs` и `durationMs`, а в mock-режиме `togglePlayPause()` сбрасывает позицию при старте с конца трека.
+- **Цвет слов текста песни в светлой теме (`FullscreenPlayer.svelte`):**
+  - В активной строке синхронизированного текста заменён хардкод `#ffffff` на токен `var(--md-sys-color-on-surface)`, обеспечивающий читаемый контраст как в тёмной, так и в светлой теме.
+- **Двойное переключение цвета темы при смене трека (`theme.svelte.ts`):**
+  - В `ThemeStore.setSeedFromCover` убрано преждевременное применение промежуточного `fallback`-цвета до завершения асинхронного извлечения акцента из реальной обложки — палитра теперь переключается ровно один раз напрямую на цвет обложки нового альбома.
+
+### Добавлено
+- **Коллаж-обложки из 4 первых треков для пользовательских плейлистов (`types/index.ts`, `libraryMapper.ts`, `library.svelte.ts`, `HomeView.svelte`):**
+  - Добавлены `Playlist.coverUrls` и хелпер `resolvePlaylistCover` на базе `collectCollageCovers(..., 4)` (та же сетка 2×2 / 1+2 / 2 / 1, что у миксов) с автоматическим пересчётом при создании плейлиста, добавлении и удалении треков. Системный плейлист «Избранное» сохранил фирменную обложку с сердцем.
+- **Удаление треков из плейлистов (`library.svelte.ts`, `ReleaseModalContent.svelte`):**
+  - Добавлен метод `LibraryStore.removeTrackFromPlaylist` с оптимистичным обновлением, пересчётом коллаж-обложки и откатом при ошибке Tauri-команды `remove_track_from_playlist`.
+  - В строках треков пользовательских плейлистов рядом с сердечком и плюсом добавлена кнопка удаления (`delete`).
+- **Плавающая кнопка перехода к текущему треку во вкладке «Треки» (`TracksView.svelte`, `virtualTracks.ts`):**
+  - По макету `track-button.png` добавлена плавающая M3-кнопка «Перейти к текущ.» в правом нижнем углу вкладки «Треки» (для режима списка и карточек), показывающая направление прокрутки (`arrow_upward` / `arrow_downward`), когда играющий трек скрыт за пределами области просмотра, и плавно прокручивающая к нему по нажатию.
+- **Контекстное меню трека по ПКМ и отключение стандартного меню браузера (`trackMenu.svelte.ts`, `TrackContextMenu.svelte`, `MediaCard.svelte`, `TracksView.svelte`, `ReleaseModalContent.svelte`, `ArtistModalContent.svelte`, `HomeView.svelte`, `QueuePanel.svelte`, `+page.svelte`, `+layout.svelte`):**
+  - Вынесен глобальный стор `trackMenuStore` и оверлей `TrackContextMenu.svelte`, открывающийся по ПКМ и кнопке троеточия (`...`) с тем же набором действий (плюс «Удалить из плейлиста» внутри пользовательского плейлиста) и защитой от выхода за границы экрана.
+  - В `+layout.svelte` подавлено стандартное контекстное меню браузера WebView2 везде, кроме текстовых полей ввода.
+
+### Изменено
+- Версия проекта 4.1.0 → 4.2.0 (`package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`).
+
+### Тесты
+- Rust: добавлены 4 юнит-теста в `src-tauri/src/audio/queue.rs` и `src-tauri/src/audio/player.rs` (`restart_or_start`, `resume` после EOS, `seek` + `resume` после EOS с проверкой доставки `TrackEnded`, `prev` после завершения сингла).
+- Frontend (Vitest): добавлены тесты в `player.test.ts`, `theme.test.ts`, `libraryMapper.test.ts`, `library.test.ts`, `virtualTracks.test.ts` и новый набор `src/lib/stores/trackMenu.test.ts`.
+
 ## 4.1.0 — 2026-11-30
 
 ### Добавлено

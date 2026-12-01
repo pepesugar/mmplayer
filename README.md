@@ -83,9 +83,9 @@ mmplayer/
 │   │   │   ├── layout/         # Header, Sidebar (свёрнутый/развёрнутый), MiniPlayer
 │   │   │   ├── modals/         # Единый ModalHost (Релиз / Избранное с вкладками Треки·Альбомы, Артист, Настройки) со стеком
 │   │   │   ├── player/         # FullscreenPlayer и AudioPanel (Crossfade + 10-band EQ)
-│   │   │   ├── ui/             # Icon (морфинг play/pause), CoverArt (коллаж 2×2), MediaCard, HeroCoverOverlay, ViewModeMenu, AddToPlaylistMenu
-│   │   │   └── views/          # HomeView, TracksView (виртуализация), AlbumsView, ArtistsView
-│   │   ├── stores/             # Реактивные сторы (Svelte 5 runes): library, player, theme, modal, dsp, hero
+│   │   │   ├── ui/             # Icon (морфинг play/pause), CoverArt (коллаж 2×2), MediaCard, HeroCoverOverlay, ViewModeMenu, AddToPlaylistMenu, TrackContextMenu
+│   │   │   └── views/          # HomeView, TracksView (виртуализация + переход к текущему треку), AlbumsView, ArtistsView
+│   │   ├── stores/             # Реактивные сторы (Svelte 5 runes): library, player, theme, modal, dsp, hero, playlistMenu, trackMenu
 │   │   ├── theme/              # Генератор M3 HCT-палитры (@material/material-color-utilities) и извлечение акцента из обложек (coverAccent)
 │   │   ├── types/              # Строгие TypeScript-модели фонотеки, плеера и DSP
 │   │   └── utils/              # Форматирование длительности, склонения, синхронизация текста, M3-анимации (motion), хелперы виртуализации (virtualTracks)
