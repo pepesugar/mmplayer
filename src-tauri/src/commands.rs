@@ -16,7 +16,7 @@ use crate::db::{self, Folder, PlayEvent, PlaylistItem, TrackItem};
 use crate::dsp::DspState;
 use crate::indexer::{self, ScanResult};
 use crate::lyrics;
-use crate::state::AppState;
+use crate::state::{AppState, ScanGuard};
 use rusqlite::Connection;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -83,12 +83,62 @@ pub fn add_folder(state: State<'_, AppState>, path: String) -> Result<Folder, St
     })
 }
 
-/// Удалить папку из списка (треки остаются в БД).
+/// Удалить папку из списка вместе с её индексом: треки папки (включая
+/// недоступные), осиротевшие альбомы и исполнители, кэш обложек.
 #[tauri::command]
 pub fn remove_folder(state: State<'_, AppState>, folder_id: i64) -> Result<(), String> {
-    with_conn(&state, |conn| {
-        db::remove_folder(conn, folder_id).map_err(|e| e.to_string())
-    })
+    state.check_not_scanning()?;
+    let cover_paths = with_conn(&state, |conn| {
+        db::remove_folder(conn, folder_id)
+            .map(|covers| {
+                covers
+                    .into_iter()
+                    .map(std::path::PathBuf::from)
+                    .collect::<Vec<_>>()
+            })
+            .map_err(|e| e.to_string())
+    })?;
+    delete_cover_files(cover_paths);
+    Ok(())
+}
+
+/// Полный сброс фонотеки: треки, альбомы, исполнители, жанры, избранное,
+/// история прослушиваний, папки и состояние плеера. Плейлисты остаются
+/// пустыми оболочками, настройки и EQ-пресеты не трогаются.
+#[tauri::command]
+pub fn reset_library(state: State<'_, AppState>, app: AppHandle) -> Result<(), String> {
+    state.check_not_scanning()?;
+    // cover_path хранится как абсолютный путь в каталоге covers (см. indexer):
+    // каталог нужен только как проверка согласованности.
+    let covers_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("не удалось получить каталог данных: {e}"))?
+        .join("covers");
+    let cover_paths = with_conn(&state, |conn| {
+        db::reset_library(conn)
+            .map(|covers| {
+                covers
+                    .into_iter()
+                    .filter(|p| std::path::Path::new(p).starts_with(&covers_dir))
+                    .map(std::path::PathBuf::from)
+                    .collect::<Vec<_>>()
+            })
+            .map_err(|e| e.to_string())
+    })?;
+    delete_cover_files(cover_paths);
+    Ok(())
+}
+
+/// Удалить файлы кэша обложек (best effort: пропуски не прерывают сброс).
+fn delete_cover_files(paths: Vec<PathBuf>) {
+    for path in paths {
+        if let Err(e) = std::fs::remove_file(&path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("не удалось удалить обложку {}: {e}", path.display());
+            }
+        }
+    }
 }
 
 /// Просканировать одну папку фонотеки и обновить БД.
@@ -113,6 +163,10 @@ pub async fn scan_folder(
     let folder = with_conn(&state, |conn| db::get_folder(conn, folder_id).map_err(|e| e.to_string()))?;
     let root = std::path::PathBuf::from(&folder.path);
     let recursive = folder.recursive;
+
+    // Страж сканирования: на время скана запрещает сброс фонотеки и удаление
+    // папок (иначе скан вернул бы только что удалённые треки).
+    let _scan_guard = ScanGuard::new(state.scan_in_progress.clone());
 
     let covers_dir = app
         .path()
