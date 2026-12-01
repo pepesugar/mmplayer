@@ -293,12 +293,6 @@ pub fn list_folders(conn: &Connection) -> Result<Vec<Folder>, rusqlite::Error> {
     rows.collect()
 }
 
-/// Удалить папку из списка фонотеки. Треки при этом остаются в БД.
-pub fn remove_folder(conn: &Connection, id: i64) -> Result<(), rusqlite::Error> {
-    conn.execute("DELETE FROM folders WHERE id = ?1", [id])?;
-    Ok(())
-}
-
 /// Отметить время последнего сканирования папки.
 pub fn set_folder_last_scan(conn: &Connection, id: i64) -> Result<(), rusqlite::Error> {
     conn.execute(
@@ -306,6 +300,107 @@ pub fn set_folder_last_scan(conn: &Connection, id: i64) -> Result<(), rusqlite::
         [id],
     )?;
     Ok(())
+}
+
+/// Экранировать литерал для LIKE с `ESCAPE '\'` (обратный слэш — escape-символ,
+/// поэтому в путях Windows его надо удваивать в первую очередь).
+fn escape_like_literal(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for ch in s.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Удалить папку из списка фонотеки и вычистить её индекс: все треки, пути
+/// которых лежат внутри папки (включая недоступные), удаляются, а осиротевшие
+/// альбомы (без доступных треков) и исполнители (без треков, альбомов и связей
+/// track_artists) подчищаются — та же семантика, что и при сканировании.
+/// Плейлисты остаются, но ссылки на удалённые треки уходят по CASCADE.
+/// Возвращает пути кэшированных обложек удалённых альбомов (файлы удаляет
+/// вызывающая сторона, БД не занимается файловой системой).
+pub fn remove_folder(conn: &Connection, id: i64) -> Result<Vec<String>, rusqlite::Error> {
+    let path: String = conn.query_row(
+        "SELECT path FROM folders WHERE id = ?1",
+        [id],
+        |row| row.get(0),
+    )?;
+
+    let tx = conn.unchecked_transaction()?;
+
+    // Префикс «папка + разделитель»: треки самой папки (path == folder.path)
+    // не встречаются (это директория), но LIKE покрывает и вложенные уровни.
+    let base = path.trim_end_matches(['\\', '/']);
+    let pattern = format!("{}\\\\%", escape_like_literal(base));
+
+    tx.execute(
+        "DELETE FROM tracks WHERE path LIKE ?1 ESCAPE '\\'",
+        [&pattern],
+    )?;
+
+    // Обложки альбомов, которые сейчас исчезнут (используем их ниже при удалении).
+    let mut stmt = tx.prepare(
+        "SELECT cover_path FROM albums
+         WHERE cover_path IS NOT NULL AND NOT EXISTS (
+             SELECT 1 FROM tracks WHERE tracks.album_id = albums.id AND tracks.available = 1)",
+    )?;
+    let cover_paths = stmt
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(stmt);
+
+    tx.execute(
+        "DELETE FROM albums WHERE NOT EXISTS (
+             SELECT 1 FROM tracks WHERE tracks.album_id = albums.id AND tracks.available = 1)",
+        [],
+    )?;
+    tx.execute(
+        "DELETE FROM artists WHERE NOT EXISTS (
+             SELECT 1 FROM tracks WHERE tracks.artist_id = artists.id)
+         AND NOT EXISTS (
+             SELECT 1 FROM albums WHERE albums.artist_id = artists.id)
+         AND NOT EXISTS (
+             SELECT 1 FROM track_artists WHERE track_artists.artist_id = artists.id)",
+        [],
+    )?;
+
+    tx.execute("DELETE FROM folders WHERE id = ?1", [id])?;
+    tx.commit()?;
+    Ok(cover_paths)
+}
+
+/// Полный сброс фонотеки: удаляет все треки, альбомы, исполнителей, жанры,
+/// избранные альбомы, папки и состояние плеера. FTS-индекс чистится
+/// триггерами tracks_fts_delete. Сознательно сохраняются:
+/// * плейлисты (в том числе «Избранное») — остаются пустыми оболочками;
+/// * настройки (settings) и EQ-пресеты (eq_presets).
+/// Возвращает пути кэшированных обложек удалённых альбомов (файлы удаляет
+/// вызывающая сторона).
+pub fn reset_library(conn: &Connection) -> Result<Vec<String>, rusqlite::Error> {
+    // Пути обложек собираем ДО удаления альбомов.
+    let mut stmt = conn.prepare(
+        "SELECT cover_path FROM albums WHERE cover_path IS NOT NULL",
+    )?;
+    let cover_paths = stmt
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(stmt);
+
+    let tx = conn.unchecked_transaction()?;
+    // Сначала треки: CASCADE уносит track_artists, track_genres, lyrics,
+    // playlist_tracks и play_events.
+    tx.execute("DELETE FROM tracks", [])?;
+    tx.execute("DELETE FROM favorite_albums", [])?;
+    tx.execute("DELETE FROM albums", [])?;
+    tx.execute("DELETE FROM artists", [])?;
+    tx.execute("DELETE FROM genres", [])?;
+    tx.execute("DELETE FROM folders", [])?;
+    tx.execute("DELETE FROM playback_state", [])?;
+    tx.commit()?;
+    Ok(cover_paths)
 }
 
 /// Пометить недоступными треки, чьи файлы исчезли с диска (запуск при старте
@@ -1276,6 +1371,242 @@ mod tests {
         let conn = mem_conn();
         let err = add_folder(&conn, "Z:/точно/нет/такой/папки", true).unwrap_err();
         assert!(matches!(err, DbError::InvalidFolder(_)));
+    }
+
+    /// Вставить трек с минимально валидным набором колонок.
+    fn insert_track(conn: &Connection, path: &str, album_id: i64, artist_id: i64) -> i64 {
+        conn.execute(
+            "INSERT INTO tracks (path, title, album_id, artist_id, format, duration_ms,
+                 added_at, artist_name, album_title)
+             VALUES (?1, ?2, ?3, ?4, 'flac', 1000,
+                 '2026-01-01T00:00:00Z', 'artist', 'album')",
+            rusqlite::params![path, path, album_id, artist_id],
+        )
+        .unwrap();
+        conn.last_insert_rowid()
+    }
+
+    fn temp_subdir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("mmplayer-lib-reset-{name}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn reset_library_clears_library_and_keeps_playlists_settings_eq() {
+        let conn = mem_conn();
+        let dir = temp_subdir("reset");
+        let folder = add_folder(&conn, dir.to_str().unwrap(), true).unwrap();
+
+        conn.execute("INSERT INTO artists (name) VALUES ('Artist')", []).unwrap();
+        let artist_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO albums (title, artist_id, cover_path, created_at)
+             VALUES ('Album', ?1, 'C:/covers/x.jpg', '2026-01-01T00:00:00Z')",
+            [artist_id],
+        )
+        .unwrap();
+        let album_id = conn.last_insert_rowid();
+        let track_id = insert_track(&conn, "C:/music/a.flac", album_id, artist_id);
+
+        conn.execute("INSERT INTO genres (name) VALUES ('Rock')", []).unwrap();
+        let genre_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO track_genres (track_id, genre_id) VALUES (?1, ?2)",
+            [track_id, genre_id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO track_artists (track_id, artist_id, position) VALUES (?1, ?2, 0)",
+            [track_id, artist_id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO play_events (track_id, played_at, played_ms, completed)
+             VALUES (?1, '2026-01-01T00:00:00Z', 1000, 1)",
+            [track_id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO lyrics (track_id, source, content, updated_at)
+             VALUES (?1, 'plain', 'text', '2026-01-01T00:00:00Z')",
+            [track_id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO favorite_albums (album_id, added_at)
+             VALUES (?1, '2026-01-01T00:00:00Z')",
+            [album_id],
+        )
+        .unwrap();
+        // «Избранное» уже создано init-ом — берём его и добавляем трек.
+        let playlist_id: i64 = conn
+            .query_row(
+                "SELECT id FROM playlists WHERE system_key = 'favorites'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO playlist_tracks (playlist_id, track_id, position, added_at)
+             VALUES (?1, ?2, 0, '2026-01-01T00:00:00Z')",
+            [playlist_id, track_id],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO settings (key, value) VALUES ('k', 'v')", []).unwrap();
+        conn.execute(
+            "INSERT INTO playback_state (id, updated_at)
+             VALUES (1, '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+        let covers = reset_library(&conn).unwrap();
+        assert_eq!(covers, vec!["C:/covers/x.jpg".to_string()]);
+
+        for table in [
+            "tracks", "albums", "artists", "genres", "track_artists", "track_genres",
+            "play_events", "lyrics", "favorite_albums", "folders", "playback_state",
+        ] {
+            let n: i64 = conn
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 0, "таблица {table} должна быть пуста после сброса");
+        }
+        // FTS-индекс чистится триггером tracks_fts_delete.
+        let fts: i64 = conn
+            .query_row("SELECT count(*) FROM tracks_fts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(fts, 0);
+
+        // Плейлист остаётся, но без треков.
+        let playlists: i64 = conn
+            .query_row("SELECT count(*) FROM playlists", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(playlists, 1);
+        let playlist_tracks: i64 = conn
+            .query_row("SELECT count(*) FROM playlist_tracks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(playlist_tracks, 0);
+
+        // Настройки и EQ-пресеты не трогаются.
+        let settings: i64 = conn
+            .query_row("SELECT count(*) FROM settings", [], |r| r.get(0))
+            .unwrap();
+        assert!(settings >= 1);
+        let presets: i64 = conn
+            .query_row("SELECT count(*) FROM eq_presets", [], |r| r.get(0))
+            .unwrap();
+        assert!(presets >= 1);
+    }
+
+    #[test]
+    fn remove_folder_clears_only_that_folder_index() {
+        let conn = mem_conn();
+        let dir_a = temp_subdir("folder-a");
+        let dir_b = temp_subdir("folder-b");
+        let folder_a = add_folder(&conn, dir_a.to_str().unwrap(), true).unwrap();
+        let folder_b = add_folder(&conn, dir_b.to_str().unwrap(), true).unwrap();
+        assert_ne!(folder_a.id, folder_b.id);
+
+        conn.execute("INSERT INTO artists (name) VALUES ('Artist')", []).unwrap();
+        let artist_id = conn.last_insert_rowid();
+        // Альбом общий для двух папок: должен выжить вместе с треком из B.
+        conn.execute(
+            "INSERT INTO albums (title, artist_id, created_at)
+             VALUES ('Shared', ?1, '2026-01-01T00:00:00Z')",
+            [artist_id],
+        )
+        .unwrap();
+        let shared_album = conn.last_insert_rowid();
+        // Альбом целиком в папке A: должен исчезнуть.
+        conn.execute(
+            "INSERT INTO albums (title, artist_id, created_at)
+             VALUES ('OnlyA', ?1, '2026-01-01T00:00:00Z')",
+            [artist_id],
+        )
+        .unwrap();
+        let only_a_album = conn.last_insert_rowid();
+
+        let path = |dir: &std::path::Path, name: &str| {
+            dir.join(name).to_string_lossy().into_owned()
+        };
+        let t1 = insert_track(&conn, &path(&dir_a, "a1.flac"), shared_album, artist_id);
+        let _t2 = insert_track(&conn, &path(&dir_a, "sub/a2.flac"), only_a_album, artist_id);
+        let _t3 = insert_track(&conn, &path(&dir_b, "b1.flac"), shared_album, artist_id);
+        let _t4 = insert_track(
+            &conn,
+            &path(&dir_b, "b2.flac"),
+            shared_album,
+            artist_id,
+        );
+        // Недоступный трек папки A тоже должен быть удалён.
+        conn.execute(
+            "UPDATE tracks SET available = 0 WHERE id = ?1",
+            [t1],
+        )
+        .unwrap();
+
+        let covers = remove_folder(&conn, folder_a.id).unwrap();
+        assert!(covers.is_empty());
+
+        let remaining: Vec<String> = {
+            let mut stmt = conn.prepare("SELECT path FROM tracks ORDER BY path").unwrap();
+            let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(remaining.len(), 2, "должны остаться только треки папки B");
+        assert!(remaining.iter().all(|p| p.starts_with(dir_b.to_str().unwrap())));
+
+        // Общий альбом выжил (есть доступный трек из B), альбом только из A удалён.
+        let albums: Vec<String> = {
+            let mut stmt = conn.prepare("SELECT title FROM albums ORDER BY title").unwrap();
+            let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        assert_eq!(albums, vec!["Shared".to_string()]);
+
+        // Исполнитель держится за треки папки B и альбом Shared.
+        let artists: i64 = conn
+            .query_row("SELECT count(*) FROM artists", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(artists, 1);
+
+        // Папка A удалена, папка B на месте.
+        assert_eq!(list_folders(&conn).unwrap().len(), 1);
+        assert!(get_folder(&conn, folder_b.id).is_ok());
+    }
+
+    #[test]
+    fn remove_folder_is_case_insensitive_on_windows_paths() {
+        let conn = mem_conn();
+        let dir = temp_subdir("case");
+        let folder = add_folder(&conn, dir.to_str().unwrap(), true).unwrap();
+
+        conn.execute("INSERT INTO artists (name) VALUES ('A')", []).unwrap();
+        let artist_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO albums (title, artist_id, created_at)
+             VALUES ('X', ?1, '2026-01-01T00:00:00Z')",
+            [artist_id],
+        )
+        .unwrap();
+        let album_id = conn.last_insert_rowid();
+        // Путь в другом регистре, чем ключ папки: на Windows это та же папка.
+        let lower = dir.to_string_lossy().to_lowercase();
+        insert_track(&conn, &format!("{lower}\\track.flac"), album_id, artist_id);
+
+        remove_folder(&conn, folder.id).unwrap();
+        let n: i64 = conn
+            .query_row("SELECT count(*) FROM tracks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0, "треки папки удаляются независимо от регистра пути");
+    }
+
+    #[test]
+    fn remove_folder_unknown_id_is_error() {
+        let conn = mem_conn();
+        assert!(remove_folder(&conn, 9999).is_err());
     }
 
     #[test]
