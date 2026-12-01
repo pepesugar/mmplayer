@@ -700,6 +700,10 @@ pub struct TrackItem {
     /// Отдельные артисты трека по junction `track_artists` (position 0 = основной,
     /// совпадает с artist_name при отсутствии коллабораций).
     pub artists: Vec<String>,
+    /// Все исполнители альбома трека — объединение артистов всех треков альбома
+    /// по junction `track_artists` (порядок следования треков и позиций).
+    /// Пусто, если у треков альбома нет junction-связей (старый бэкенд/моки).
+    pub album_artists: Vec<String>,
     pub album_title: String,
     /// id альбома в БД (группировка альбомов, отличная от исполнителя трека).
     pub album_id: Option<i64>,
@@ -729,6 +733,8 @@ fn track_from_row(row: &rusqlite::Row<'_>) -> Result<TrackItem, rusqlite::Error>
         artist_name: row.get(3)?,
         // Заполняется пакетно через attach_track_artists.
         artists: Vec::new(),
+        // Заполняется пакетно через attach_track_artists.
+        album_artists: Vec::new(),
         album_title: row.get(4)?,
         format: row.get(5)?,
         duration_ms: row.get(6)?,
@@ -801,9 +807,12 @@ pub fn list_tracks(conn: &Connection, limit: i64) -> Result<Vec<TrackItem>, rusq
     Ok(items)
 }
 
-/// Пакетно дозаполнить `TrackItem.artists` по junction `track_artists`
-/// (один запрос на все треки выборки). Треки без связей получают
-/// `[artist_name]` (если он непуст), чтобы фронтенд не терял основного артиста.
+/// Пакетно дозаполнить `TrackItem.artists` и `TrackItem.album_artists` по
+/// junction `track_artists` (один запрос на все треки выборки). Треки без
+/// связей получают `[artist_name]` (если он непуст), чтобы фронтенд не терял
+/// основного артиста. `album_artists` — упорядоченное объединение артистов
+/// всех треков одного альбома (порядок треков выборки, затем позиция в треке),
+/// чтобы совместный альбом отображал всех участников.
 fn attach_track_artists(
     conn: &Connection,
     items: &mut [TrackItem],
@@ -815,20 +824,28 @@ fn attach_track_artists(
     let ids: Vec<i64> = items.iter().map(|t| t.id).collect();
     let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
     let sql = format!(
-        "SELECT ta.track_id, ar.name FROM track_artists ta
+        "SELECT ta.track_id, ar.name, t.album_id FROM track_artists ta
          JOIN artists ar ON ar.id = ta.artist_id
+         JOIN tracks t ON t.id = ta.track_id
          WHERE ta.track_id IN ({placeholders})
          ORDER BY ta.track_id, ta.position"
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(ids.iter()), |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Option<i64>>(2)?,
+        ))
     })?;
     let mut by_track: HashMap<i64, Vec<String>> = HashMap::new();
     for row in rows {
-        let (track_id, name) = row?;
+        let (track_id, name, _) = row?;
         by_track.entry(track_id).or_default().push(name);
     }
+    // Объединение артистов по альбомам: первый проход по трекам выборки
+    // (они уже упорядочены запросом), внутри трека — по позициям junction.
+    let mut by_album: HashMap<i64, Vec<String>> = HashMap::new();
     for item in items.iter_mut() {
         item.artists = by_track.remove(&item.id).unwrap_or_else(|| {
             if item.artist_name.is_empty() {
@@ -837,6 +854,22 @@ fn attach_track_artists(
                 vec![item.artist_name.clone()]
             }
         });
+        if let Some(album_id) = item.album_id {
+            let album_names = by_album.entry(album_id).or_default();
+            for name in &item.artists {
+                if !album_names.iter().any(|existing| existing == name) {
+                    album_names.push(name.clone());
+                }
+            }
+        }
+    }
+    for item in items.iter_mut() {
+        if let Some(album_id) = item.album_id {
+            item.album_artists = by_album
+                .get(&album_id)
+                .cloned()
+                .unwrap_or_default();
+        }
     }
     Ok(())
 }
@@ -2257,6 +2290,57 @@ mod tests {
         };
         assert_eq!(artists_of("collab.flac"), vec!["Alpha", "Beta"]);
         assert_eq!(artists_of("solo.flac"), vec!["Solo Artist".to_string()]);
+    }
+
+    #[test]
+    fn list_tracks_collects_all_album_artists_across_album_tracks() {
+        let conn = mem_conn();
+        // Совместный альбом: треки с разными наборами артистов —
+        // album_artists должен объединить всех участников альбома.
+        let alpha_id = get_or_create_artist(&conn, "Alpha")
+            .unwrap()
+            .unwrap();
+        let album_id = get_or_create_album(&conn, "Collab LP", Some(alpha_id), None)
+            .unwrap()
+            .unwrap();
+
+        let mut t1 = record("C:/music/lp1.flac");
+        t1.title = "Song One".into();
+        t1.artist = Some("Alpha, Beta".into());
+        t1.album_artist = Some("Alpha".into());
+        t1.track_number = Some(1);
+        upsert_track(&conn, &t1, Some(alpha_id), Some(album_id)).unwrap();
+
+        let mut t2 = record("C:/music/lp2.flac");
+        t2.title = "Song Two".into();
+        t2.artist = Some("Alpha, Gamma".into());
+        t2.album_artist = Some("Alpha".into());
+        t2.track_number = Some(2);
+        upsert_track(&conn, &t2, Some(alpha_id), Some(album_id)).unwrap();
+
+        // Трек без альбома: album_artists остаётся пустым.
+        let mut stray = record("C:/music/stray.flac");
+        stray.title = "Stray".into();
+        stray.artist = Some("Stray Artist".into());
+        upsert_track(&conn, &stray, None, None).unwrap();
+
+        let items = list_tracks(&conn, 10).unwrap();
+        let album_artists_of = |suffix: &str| -> Vec<String> {
+            items
+                .iter()
+                .find(|t| t.path.ends_with(suffix))
+                .map(|t| t.album_artists.clone())
+                .expect("трек должен найтись")
+        };
+        assert_eq!(
+            album_artists_of("lp1.flac"),
+            vec!["Alpha".to_string(), "Beta".to_string(), "Gamma".to_string()]
+        );
+        assert_eq!(
+            album_artists_of("lp2.flac"),
+            vec!["Alpha".to_string(), "Beta".to_string(), "Gamma".to_string()]
+        );
+        assert!(album_artists_of("stray.flac").is_empty());
     }
 
     #[test]
