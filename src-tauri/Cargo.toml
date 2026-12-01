@@ -1,6 +1,6 @@
 [package]
 name = "mmplayer"
-version = "5.1.1"
+version = "6.0.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2024"

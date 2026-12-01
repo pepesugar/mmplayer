@@ -659,17 +659,6 @@ pub fn track_artist_names(conn: &Connection, rec: &TrackRecord) -> Vec<String> {
     split_artist_names(rec.artist.as_deref().unwrap_or(""), &opts)
 }
 
-/// Основной (первый) исполнитель альбома из «сырой» строки TPE2: строка делится
-/// как обычный список (пользовательские и встроенные исключения применяются,
-/// защиты нет — согласовано с миграцией v3). Если разбор пуст, возвращается
-/// исходная строка без изменений.
-pub fn album_artist_primary(conn: &Connection, raw: &str) -> String {
-    album_artist_names(conn, raw)
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| raw.trim().to_string())
-}
-
 /// Все исполнители альбома из «сырой» строки TPE2: строка делится как обычный
 /// список (пользовательские и встроенные исключения применяются, защиты нет —
 /// согласовано с миграцией v3).
@@ -1599,7 +1588,7 @@ mod tests {
     fn reset_library_clears_library_and_keeps_playlists_settings_eq() {
         let conn = mem_conn();
         let dir = temp_subdir("reset");
-        let folder = add_folder(&conn, dir.to_str().unwrap(), true).unwrap();
+        let _folder = add_folder(&conn, dir.to_str().unwrap(), true).unwrap();
 
         conn.execute("INSERT INTO artists (name) VALUES ('Artist')", []).unwrap();
         let artist_id = conn.last_insert_rowid();
@@ -2433,28 +2422,6 @@ mod tests {
             track_artist_names(&conn, &rec),
             vec!["Zud, Ran & Mei".to_string(), "Guest".to_string()]
         );
-    }
-
-    #[test]
-    fn album_artist_primary_splits_combined_tpe2() {
-        let conn = mem_conn();
-        assert_eq!(
-            album_artist_primary(&conn, "Bad Computer, Ryan Coss"),
-            "Bad Computer"
-        );
-        // Дуэт через «&» — одно имя, разделения нет.
-        assert_eq!(
-            album_artist_primary(&conn, "Miyagi & Эндшпиль"),
-            "Miyagi & Эндшпиль"
-        );
-        // Пользовательское исключение защищает имя от разделения.
-        write_artist_split_exceptions(&conn, &["Zud, Ran & Mei".to_string()]).unwrap();
-        assert_eq!(
-            album_artist_primary(&conn, "Zud, Ran & Mei, Guest"),
-            "Zud, Ran & Mei"
-        );
-        // Пустой/неразбираемый ввод возвращается как есть (после trim).
-        assert_eq!(album_artist_primary(&conn, "   "), "");
     }
 
     #[test]
