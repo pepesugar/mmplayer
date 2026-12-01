@@ -16,7 +16,7 @@ use crate::db::{self, Folder, PlayEvent, PlaylistItem, TrackItem};
 use crate::dsp::DspState;
 use crate::indexer::{self, ScanResult};
 use crate::lyrics;
-use crate::state::AppState;
+use crate::state::{AppState, ScanGuard};
 use rusqlite::Connection;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -83,12 +83,62 @@ pub fn add_folder(state: State<'_, AppState>, path: String) -> Result<Folder, St
     })
 }
 
-/// Удалить папку из списка (треки остаются в БД).
+/// Удалить папку из списка вместе с её индексом: треки папки (включая
+/// недоступные), осиротевшие альбомы и исполнители, кэш обложек.
 #[tauri::command]
 pub fn remove_folder(state: State<'_, AppState>, folder_id: i64) -> Result<(), String> {
-    with_conn(&state, |conn| {
-        db::remove_folder(conn, folder_id).map_err(|e| e.to_string())
-    })
+    state.check_not_scanning()?;
+    let cover_paths = with_conn(&state, |conn| {
+        db::remove_folder(conn, folder_id)
+            .map(|covers| {
+                covers
+                    .into_iter()
+                    .map(std::path::PathBuf::from)
+                    .collect::<Vec<_>>()
+            })
+            .map_err(|e| e.to_string())
+    })?;
+    delete_cover_files(cover_paths);
+    Ok(())
+}
+
+/// Полный сброс фонотеки: треки, альбомы, исполнители, жанры, избранное,
+/// история прослушиваний, папки и состояние плеера. Плейлисты остаются
+/// пустыми оболочками, настройки и EQ-пресеты не трогаются.
+#[tauri::command]
+pub fn reset_library(state: State<'_, AppState>, app: AppHandle) -> Result<(), String> {
+    state.check_not_scanning()?;
+    // cover_path хранится как абсолютный путь в каталоге covers (см. indexer):
+    // каталог нужен только как проверка согласованности.
+    let covers_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("не удалось получить каталог данных: {e}"))?
+        .join("covers");
+    let cover_paths = with_conn(&state, |conn| {
+        db::reset_library(conn)
+            .map(|covers| {
+                covers
+                    .into_iter()
+                    .filter(|p| std::path::Path::new(p).starts_with(&covers_dir))
+                    .map(std::path::PathBuf::from)
+                    .collect::<Vec<_>>()
+            })
+            .map_err(|e| e.to_string())
+    })?;
+    delete_cover_files(cover_paths);
+    Ok(())
+}
+
+/// Удалить файлы кэша обложек (best effort: пропуски не прерывают сброс).
+fn delete_cover_files(paths: Vec<PathBuf>) {
+    for path in paths {
+        if let Err(e) = std::fs::remove_file(&path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("не удалось удалить обложку {}: {e}", path.display());
+            }
+        }
+    }
 }
 
 /// Просканировать одну папку фонотеки и обновить БД.
@@ -113,6 +163,10 @@ pub async fn scan_folder(
     let folder = with_conn(&state, |conn| db::get_folder(conn, folder_id).map_err(|e| e.to_string()))?;
     let root = std::path::PathBuf::from(&folder.path);
     let recursive = folder.recursive;
+
+    // Страж сканирования: на время скана запрещает сброс фонотеки и удаление
+    // папок (иначе скан вернул бы только что удалённые треки).
+    let _scan_guard = ScanGuard::new(state.scan_in_progress.clone());
 
     let covers_dir = app
         .path()
@@ -159,6 +213,46 @@ pub fn search_tracks(state: State<'_, AppState>, query: String) -> Result<Vec<Tr
     with_conn(&state, |conn| {
         db::search_tracks(conn, &query, TRACKS_LIMIT).map_err(|e| e.to_string())
     })
+}
+
+/// Пользовательский список исключений разделения исполнителей
+/// (settings, ключ `artist_split_exceptions`; расширяет встроенный список).
+#[tauri::command]
+pub fn get_artist_split_exceptions(
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    with_conn(&state, |conn| Ok(db::read_artist_split_exceptions(conn)))
+}
+
+/// Сохранить пользовательский список исключений разделения исполнителей.
+/// Возвращает нормализованный список (без пустых и дублей, без учёта регистра).
+#[tauri::command]
+pub fn set_artist_split_exceptions(
+    state: State<'_, AppState>,
+    exceptions: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let normalized = normalize_artist_split_exceptions(exceptions);
+    with_conn(&state, |conn| {
+        db::write_artist_split_exceptions(conn, &normalized)
+            .map(|_| normalized.clone())
+            .map_err(|e| e.to_string())
+    })
+}
+
+/// Нормализация списка исключений: trim, удаление пустых и повторов
+/// (сравнение без учёта регистра).
+pub fn normalize_artist_split_exceptions(exceptions: Vec<String>) -> Vec<String> {
+    let mut normalized: Vec<String> = Vec::new();
+    for e in exceptions {
+        let e = e.trim();
+        if e.is_empty()
+            || normalized.iter().any(|v| v.eq_ignore_ascii_case(e))
+        {
+            continue;
+        }
+        normalized.push(e.to_string());
+    }
+    normalized
 }
 
 /// Число треков в библиотеке (для статистики на экране настроек).
@@ -968,6 +1062,22 @@ mod tests {
         )
         .expect("трек должен вставляться");
         conn.last_insert_rowid()
+    }
+
+    #[test]
+    fn normalize_artist_split_exceptions_trims_dedups_keeps_order() {
+        let normalized = normalize_artist_split_exceptions(vec![
+            "  Gentil, Feroz & Malo  ".to_string(),
+            "Gentil, Feroz & Malo".to_string(),
+            "   ".to_string(),
+            "Tyler, The Creator".to_string(),
+            "tyler, the creator".to_string(),
+        ]);
+        assert_eq!(
+            normalized,
+            vec!["Gentil, Feroz & Malo".to_string(), "Tyler, The Creator".to_string()]
+        );
+        assert!(normalize_artist_split_exceptions(Vec::new()).is_empty());
     }
 
     #[test]

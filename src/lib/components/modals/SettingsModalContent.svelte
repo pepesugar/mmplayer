@@ -1,5 +1,9 @@
 <script lang="ts">
   import Icon from "$lib/components/ui/Icon.svelte";
+  import {
+    getArtistSplitExceptions,
+    setArtistSplitExceptions,
+  } from "$lib/api";
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { themeStore } from "$lib/stores/theme.svelte";
@@ -13,6 +17,73 @@
   let { activeTab }: Props = $props();
 
   let search = $state("");
+
+  // Пользовательские исключения разделения исполнителей: имена с запятой,
+  // которые нельзя разбивать (дополняют встроенный список, см. artist_split.rs).
+  let exceptions = $state<string[]>([]);
+  let exceptionInput = $state("");
+  let exceptionsError = $state("");
+  let exceptionsLoaded = $state(false);
+
+  $effect(() => {
+    if (activeTab !== "storage" || exceptionsLoaded) return;
+    getArtistSplitExceptions()
+      .then((list) => {
+        exceptions = list;
+        exceptionsLoaded = true;
+      })
+      .catch((e) => (exceptionsError = String(e)));
+  });
+
+  async function addException() {
+    const name = exceptionInput.trim();
+    if (!name) return;
+    if (exceptions.some((v) => v.toLowerCase() === name.toLowerCase())) {
+      exceptionInput = "";
+      return;
+    }
+    try {
+      exceptions = await setArtistSplitExceptions([...exceptions, name]);
+      exceptionInput = "";
+      exceptionsError = "";
+    } catch (e) {
+      exceptionsError = String(e);
+    }
+  }
+
+  async function removeException(name: string) {
+    try {
+      exceptions = await setArtistSplitExceptions(
+        exceptions.filter((v) => v !== name)
+      );
+      exceptionsError = "";
+    } catch (e) {
+      exceptionsError = String(e);
+    }
+  }
+
+  // Полный сброс фонотеки: двухшаговое подтверждение (первый клик —
+  // «взводится» кнопка, второй — выполняется; уход с таба снимает взвод).
+  let resetArmed = $state(false);
+  let resetBusy = $state(false);
+
+  $effect(() => {
+    if (activeTab !== "storage") resetArmed = false;
+  });
+
+  async function onResetLibraryClick() {
+    if (!resetArmed) {
+      resetArmed = true;
+      return;
+    }
+    resetBusy = true;
+    try {
+      await libraryStore.resetLibrary();
+      resetArmed = false;
+    } finally {
+      resetBusy = false;
+    }
+  }
 
   const tabs: Array<{ id: SettingsTab; label: string; icon: string; keywords: string }> = [
     { id: "themes", label: "Темы", icon: "palette", keywords: "темы цвет светлый темный по умол палитра акцент альбом динамическая" },
@@ -295,6 +366,7 @@
                     type="button"
                     class="rounded-full border px-4 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
                     style="border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-error);"
+                    title="Удаляет папку из списка и вычищает её треки из БД (включая историю прослушиваний)"
                     onclick={() => libraryStore.removeFolder(folder.id)}
                   >
                     Удалить
@@ -305,6 +377,123 @@
           </div>
         </div>
       {/if}
+
+      <!-- Исключения разделения исполнителей (коллаборации) -->
+      <div
+        class="mt-6 rounded-2xl border p-4"
+        style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
+      >
+        <div class="text-sm font-medium" style="color: var(--md-sys-color-on-surface);">
+          Исполнители с запятой в названии
+        </div>
+        <p class="mt-1 text-xs" style="color: var(--md-sys-color-on-surface-variant);">
+          Имена из этого списка не разбиваются по запятой при индексации
+          (дополняют встроенный список: «Earth, Wind &amp; Fire», «Tyler, The Creator» и др.).
+          Применяется к новым трекам при сканировании.
+        </p>
+
+        {#if exceptionsError}
+          <div
+            class="mt-3 rounded-xl px-3 py-2 text-xs font-medium"
+            style="background-color: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container);"
+          >
+            {exceptionsError}
+          </div>
+        {/if}
+
+        <div class="mt-3 flex gap-2">
+          <input
+            type="text"
+            bind:value={exceptionInput}
+            placeholder="Например: Crosby, Stills, Nash &amp; Young"
+            class="h-9 min-w-0 flex-1 rounded-full border px-4 text-sm outline-none"
+            style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
+            onkeydown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addException();
+              }
+            }}
+          />
+          <button
+            type="button"
+            class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-xs font-medium transition-opacity hover:opacity-90"
+            style="background-color: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);"
+            onclick={() => addException()}
+          >
+            <Icon name="add" size={17} />
+            <span>Добавить</span>
+          </button>
+        </div>
+
+        {#if exceptions.length > 0}
+          <div class="mt-3 flex flex-wrap gap-2">
+            {#each exceptions as name (name)}
+              <span
+                class="inline-flex items-center gap-1.5 rounded-full border py-1 pl-3 pr-1.5 text-xs"
+                style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
+              >
+                <span class="max-w-[280px] truncate">{name}</span>
+                <button
+                  type="button"
+                  aria-label="Удалить {name}"
+                  class="rounded-full p-0.5 transition-colors hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
+                  onclick={() => removeException(name)}
+                >
+                  <Icon name="close" size={14} />
+                </button>
+              </span>
+            {/each}
+          </div>
+        {/if}
+      </div>
+
+      <!-- Опасная зона: полный сброс фонотеки -->
+      <div
+        class="mt-6 rounded-2xl border p-4"
+        style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
+      >
+        <div class="text-sm font-medium" style="color: var(--md-sys-color-error);">
+          Полный сброс фонотеки
+        </div>
+        <p class="mt-1 text-xs" style="color: var(--md-sys-color-on-surface-variant);">
+          Удаляет все треки, альбомы, исполнителей, жанры, историю прослушиваний,
+          избранное альбомов и список папок. Плейлисты останутся пустыми,
+          настройки и эквалайзер не изменятся.
+        </p>
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+          {#if resetArmed}
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium transition-opacity disabled:opacity-50"
+              style="background-color: var(--md-sys-color-error); color: var(--md-sys-color-on-error);"
+              disabled={resetBusy}
+              onclick={() => onResetLibraryClick()}
+            >
+              <Icon name="delete" size={16} />
+              <span>{resetBusy ? "Сброс..." : "Сбросить всё безвозвратно"}</span>
+            </button>
+            <button
+              type="button"
+              class="rounded-full border px-4 py-1.5 text-xs font-medium"
+              style="border-color: var(--md-sys-color-outline); color: var(--md-sys-color-on-surface);"
+              onclick={() => (resetArmed = false)}
+            >
+              Отмена
+            </button>
+          {:else}
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
+              style="border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-error);"
+              onclick={() => onResetLibraryClick()}
+            >
+              <Icon name="delete" size={16} />
+              <span>Сбросить фонотеку</span>
+            </button>
+          {/if}
+        </div>
+      </div>
     {/if}
   </div>
 </div>

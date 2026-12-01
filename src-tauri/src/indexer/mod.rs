@@ -24,6 +24,7 @@ use std::time::UNIX_EPOCH;
 use walkdir::WalkDir;
 
 mod covers;
+pub mod artist_split;
 
 /// Расширения аудиофайлов, поддерживаемые декодером (symphonia).
 pub const SUPPORTED_EXTENSIONS: [&str; 4] = ["flac", "mp3", "opus", "ogg"];
@@ -173,9 +174,25 @@ pub fn parse_file(path: &Path) -> Result<TrackRecord, String> {
                 .unwrap_or("Без названия")
                 .to_string()
         });
-    let artist = tag
-        .and_then(|t| t.artist().map(|v| v.trim().to_string()))
-        .filter(|s| !s.is_empty());
+    // Исполнитель(и) из тега Artist (TPE1 / ARTIST).
+    // Нативные многозначные теги (несколько значений, а также \0-разделённые
+    // значения внутри одного ID3v2-фрейма) уже разбиты теггером — их не режем.
+    let mut artist_values: Vec<String> = Vec::new();
+    if let Some(tag) = tag {
+        for value in tag.get_strings(ItemKey::TrackArtist) {
+            for part in value.split('\0') {
+                let part = part.trim();
+                if !part.is_empty() && !artist_values.iter().any(|v| v.eq_ignore_ascii_case(part)) {
+                    artist_values.push(part.to_string());
+                }
+            }
+        }
+    }
+    let artist = match artist_values.len() {
+        0 => None,
+        1 => artist_values.pop(),
+        _ => Some(artist_values.join(", ")),
+    };
     // Исполнитель альбома (TPE2 в ID3v2 / ALBUMARTIST в Vorbis-комментариях).
     let album_artist = tag
         .and_then(|t| t.get_string(ItemKey::AlbumArtist).map(|v| v.trim().to_string()))
@@ -211,6 +228,13 @@ pub fn parse_file(path: &Path) -> Result<TrackRecord, String> {
         path: path.to_string_lossy().to_string(),
         title,
         artist,
+        // Пусто — разделение строки тега выполнит upsert_track с учётом
+        // настроек; непусто — нативные многозначные значения теггера.
+        artists: if artist_values.len() > 1 {
+            artist_values.clone()
+        } else {
+            Vec::new()
+        },
         album_artist,
         album,
         year,
@@ -432,8 +456,23 @@ pub fn scan_folder(
     let mut added = 0usize;
     let mut updated = 0usize;
     for rec in &records {
-        let artist_id = db::get_or_create_artist(&tx, rec.artist.as_deref().unwrap_or(""))
-            .map_err(|e| e.to_string())?;
+        // Основной исполнитель трека: первый из разделённого списка артистов
+        // (нативные многозначные теги либо разделение строки тега).
+        let primary_artist = {
+            let names = db::track_artist_names(&tx, rec);
+            names
+                .first()
+                .map(|n| db::get_or_create_artist(&tx, n).map_err(|e| e.to_string()))
+                .transpose()?
+                .flatten()
+        };
+        let artist_id = match primary_artist {
+            Some(id) => Some(id),
+            // Разбор не дал ни одного имени (пустой тег) — прежнее поведение:
+            // создать артиста из «сырой» строки, чтобы не терять информацию.
+            None => db::get_or_create_artist(&tx, rec.artist.as_deref().unwrap_or(""))
+                .map_err(|e| e.to_string())?,
+        };
         // Исполнитель альбома: мажоритарный TPE2 группы -> первый исполнитель
         // трека по папке -> исполнитель трека.
         let album_artist_name = {
@@ -456,9 +495,16 @@ pub fn scan_folder(
                 })
                 .or_else(|| rec.artist.clone())
         };
+        // Основной исполнитель альбома: мажоритарный TPE2 (либо fallback)
+        // делится как список, берём первое имя — согласовано с миграцией v3.
+        let album_artist_names =
+            db::album_artist_names(&tx, album_artist_name.as_deref().unwrap_or(""));
+        let album_artist_primary = album_artist_names
+            .first()
+            .cloned()
+            .unwrap_or_else(|| album_artist_name.clone().unwrap_or_default());
         let album_artist_id =
-            db::get_or_create_artist(&tx, album_artist_name.as_deref().unwrap_or(""))
-                .map_err(|e| e.to_string())?;
+            db::get_or_create_artist(&tx, &album_artist_primary).map_err(|e| e.to_string())?;
         let album_id = db::get_or_create_album(
             &tx,
             rec.album.as_deref().unwrap_or(""),
@@ -466,6 +512,11 @@ pub fn scan_folder(
             rec.year,
         )
         .map_err(|e| e.to_string())?;
+        // Полный список исполнителей альбома (порядок тега ALBUMARTIST) —
+        // для отображения совместного альбома всеми участниками.
+        if let Some(aid) = album_id {
+            db::update_album_artists(&tx, aid, &album_artist_names).map_err(|e| e.to_string())?;
+        }
         let (_, created) = db::upsert_track(&tx, rec, artist_id, album_id)
             .map_err(|e| e.to_string())?;
         if created {
@@ -536,7 +587,9 @@ pub fn scan_folder(
         "DELETE FROM artists WHERE NOT EXISTS (
              SELECT 1 FROM tracks WHERE tracks.artist_id = artists.id)
          AND NOT EXISTS (
-             SELECT 1 FROM albums WHERE albums.artist_id = artists.id)",
+             SELECT 1 FROM albums WHERE albums.artist_id = artists.id)
+         AND NOT EXISTS (
+             SELECT 1 FROM track_artists WHERE track_artists.artist_id = artists.id)",
         [],
     )
     .map_err(|e| e.to_string())?;
@@ -673,6 +726,7 @@ mod tests {
             path: dir.join("gone.mp3").to_string_lossy().to_string(),
             title: "Исчезнувший".into(),
             artist: Some("Артист".into()),
+            artists: Vec::new(),
             album_artist: None,
             album: Some("Альбом".into()),
             year: None,
@@ -774,6 +828,7 @@ mod tests {
             path: path.to_string_lossy().to_string(),
             title: "Существующий".into(),
             artist: Some("Артист".into()),
+            artists: Vec::new(),
             album_artist: None,
             album: Some("Альбом".into()),
             year: None,
@@ -934,6 +989,59 @@ mod tests {
     }
 
     #[test]
+    fn scan_folder_splits_combined_album_artist_tag() {
+        let dir = temp_dir("combinedalbumartist");
+        let a = dir.join("01.mp3");
+        // Теггеры часто пишут в ALBUMARTIST весь склеенный список участников.
+        write_grouped_mp3(
+            &a,
+            "4D",
+            Some("Bad Computer, Ryan Coss"),
+            Some("Bad Computer, Ryan Coss"),
+            Some("4D"),
+        );
+
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::init(&conn).unwrap();
+        scan_folder(&mut conn, &dir, true, None, &|_, _| {}).unwrap();
+
+        let artist_name: String = conn
+            .query_row(
+                "SELECT ar.name FROM albums al JOIN artists ar ON ar.id = al.artist_id LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            artist_name, "Bad Computer",
+            "альбом привязан к основному имени из TPE2"
+        );
+
+        // Ни склеенный артист, ни лишние сущности в БД не остаются.
+        let combined: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM artists WHERE name LIKE '%,%')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!combined, "склеенный артист не должен создаваться");
+
+        let items = db::list_tracks(&conn, 10).unwrap();
+        assert_eq!(
+            items[0].artists,
+            vec!["Bad Computer".to_string(), "Ryan Coss".to_string()]
+        );
+        // Полный список исполнителей альбома сохранён в albums.album_artists
+        // (порядок тега ALBUMARTIST) — для отображения совместного альбома.
+        assert_eq!(
+            items[0].album_artists,
+            vec!["Bad Computer".to_string(), "Ryan Coss".to_string()]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn scan_folder_falls_back_to_first_artist_in_folder() {
         let dir = temp_dir("albumfallback");
         let a = dir.join("01.mp3");
@@ -1080,6 +1188,7 @@ mod tests {
                 path: path.to_string_lossy().to_string(),
                 title: "T".into(),
                 artist: Some(artist_name.into()),
+                artists: Vec::new(),
                 album_artist: None,
                 album: Some("Split Album".into()),
                 year: None,

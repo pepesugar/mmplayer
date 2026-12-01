@@ -43,6 +43,13 @@ export async function scanFolder(folderId: number): Promise<ScanResult> {
   return invoke<ScanResult>("scan_folder", { folderId });
 }
 
+/// Полный сброс фонотеки: треки, альбомы, исполнители, жанры, избранное,
+/// история прослушиваний, папки и состояние плеера. Плейлисты остаются
+/// пустыми, настройки и EQ-пресеты не трогаются.
+export async function resetLibrary(): Promise<void> {
+  return invoke<void>("reset_library");
+}
+
 export async function listTracks(): Promise<TrackItem[]> {
   return invoke<TrackItem[]>("list_tracks");
 }
@@ -53,6 +60,20 @@ export async function searchTracks(query: string): Promise<TrackItem[]> {
 
 export async function libraryStats(): Promise<LibraryStats> {
   return invoke<LibraryStats>("library_stats");
+}
+
+// ---------------------------------------------------------------------------
+// Исключения разделения исполнителей (коллаборации)
+// ---------------------------------------------------------------------------
+
+export async function getArtistSplitExceptions(): Promise<string[]> {
+  return invoke<string[]>("get_artist_split_exceptions");
+}
+
+export async function setArtistSplitExceptions(
+  exceptions: string[]
+): Promise<string[]> {
+  return invoke<string[]>("set_artist_split_exceptions", { exceptions });
 }
 
 // ---------------------------------------------------------------------------

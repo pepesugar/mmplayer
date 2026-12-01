@@ -12,6 +12,7 @@ import {
   onScanProgress,
   removeFolder as ipcRemoveFolder,
   removeTrackFromPlaylist as ipcRemoveTrackFromPlaylist,
+  resetLibrary as ipcResetLibrary,
   scanFolder as ipcScanFolder,
   searchTracks as ipcSearchTracks,
   toggleFavoriteAlbum as ipcToggleFavoriteAlbum,
@@ -484,8 +485,15 @@ export class LibraryStore {
   }
 
   getArtistAlbums(artistId: number): Album[] {
+    // Альбомы, где артист — основной исполнитель альбома ИЛИ участник
+    // коллаборации (junction track_artists → artist.albumIds).
+    const artist = this.artists.find((a) => a.id === artistId);
+    const collabAlbumIds =
+      artist?.albumIds !== undefined ? new Set(artist.albumIds) : null;
     return this.albums
-      .filter((a) => a.artistId === artistId)
+      .filter(
+        (a) => a.artistId === artistId || (collabAlbumIds?.has(a.id) ?? false),
+      )
       .sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
   }
 
@@ -900,6 +908,22 @@ export class LibraryStore {
       return;
     }
     this.folders = this.folders.filter((f) => f.id !== folderId);
+  }
+
+  /// Полный сброс фонотеки: очистка треков/альбомов/исполнителей/жанров,
+  /// истории, избранного и папок (плейлисты остаются пустыми).
+  async resetLibrary(): Promise<void> {
+    this.error = null;
+    if (isTauriRuntime()) {
+      try {
+        await ipcResetLibrary();
+      } catch (err) {
+        this.error = err instanceof Error ? err.message : String(err);
+        return;
+      }
+    }
+    this.folders = [];
+    await this.refreshFromBackend();
   }
 }
 
