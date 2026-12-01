@@ -40,6 +40,9 @@ VALUES (2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
 INSERT OR IGNORE INTO schema_version(version, applied_at)
 VALUES (3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
 
+INSERT OR IGNORE INTO schema_version(version, applied_at)
+VALUES (4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+
 -- ----------------------------------------------------------------------------
 -- Папки фонотеки (мониторятся watcher'ом notify)
 -- ----------------------------------------------------------------------------
@@ -75,6 +78,9 @@ CREATE TABLE IF NOT EXISTS albums (
     cover_source_hash TEXT,
     accent_color      INTEGER,
     created_at        TEXT    NOT NULL,
+    -- Все исполнители альбома: JSON-массив имён в порядке тега ALBUMARTIST
+    -- (TPE2). NULL = не задано (старые записи до миграции/пересканирования).
+    album_artists     TEXT,
     UNIQUE (title, artist_id)
 );
 

@@ -497,8 +497,12 @@ pub fn scan_folder(
         };
         // Основной исполнитель альбома: мажоритарный TPE2 (либо fallback)
         // делится как список, берём первое имя — согласовано с миграцией v3.
-        let album_artist_primary =
-            db::album_artist_primary(&tx, album_artist_name.as_deref().unwrap_or(""));
+        let album_artist_names =
+            db::album_artist_names(&tx, album_artist_name.as_deref().unwrap_or(""));
+        let album_artist_primary = album_artist_names
+            .first()
+            .cloned()
+            .unwrap_or_else(|| album_artist_name.clone().unwrap_or_default());
         let album_artist_id =
             db::get_or_create_artist(&tx, &album_artist_primary).map_err(|e| e.to_string())?;
         let album_id = db::get_or_create_album(
@@ -508,6 +512,11 @@ pub fn scan_folder(
             rec.year,
         )
         .map_err(|e| e.to_string())?;
+        // Полный список исполнителей альбома (порядок тега ALBUMARTIST) —
+        // для отображения совместного альбома всеми участниками.
+        if let Some(aid) = album_id {
+            db::update_album_artists(&tx, aid, &album_artist_names).map_err(|e| e.to_string())?;
+        }
         let (_, created) = db::upsert_track(&tx, rec, artist_id, album_id)
             .map_err(|e| e.to_string())?;
         if created {
@@ -1021,6 +1030,12 @@ mod tests {
         let items = db::list_tracks(&conn, 10).unwrap();
         assert_eq!(
             items[0].artists,
+            vec!["Bad Computer".to_string(), "Ryan Coss".to_string()]
+        );
+        // Полный список исполнителей альбома сохранён в albums.album_artists
+        // (порядок тега ALBUMARTIST) — для отображения совместного альбома.
+        assert_eq!(
+            items[0].album_artists,
             vec!["Bad Computer".to_string(), "Ryan Coss".to_string()]
         );
         let _ = fs::remove_dir_all(&dir);
