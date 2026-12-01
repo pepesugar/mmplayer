@@ -12,6 +12,7 @@ import {
   onScanProgress,
   removeFolder as ipcRemoveFolder,
   removeTrackFromPlaylist as ipcRemoveTrackFromPlaylist,
+  resetLibrary as ipcResetLibrary,
   scanFolder as ipcScanFolder,
   searchTracks as ipcSearchTracks,
   toggleFavoriteAlbum as ipcToggleFavoriteAlbum,
@@ -900,6 +901,22 @@ export class LibraryStore {
       return;
     }
     this.folders = this.folders.filter((f) => f.id !== folderId);
+  }
+
+  /// Полный сброс фонотеки: очистка треков/альбомов/исполнителей/жанров,
+  /// истории, избранного и папок (плейлисты остаются пустыми).
+  async resetLibrary(): Promise<void> {
+    this.error = null;
+    if (isTauriRuntime()) {
+      try {
+        await ipcResetLibrary();
+      } catch (err) {
+        this.error = err instanceof Error ? err.message : String(err);
+        return;
+      }
+    }
+    this.folders = [];
+    await this.refreshFromBackend();
   }
 }
 

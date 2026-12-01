@@ -62,6 +62,29 @@
     }
   }
 
+  // Полный сброс фонотеки: двухшаговое подтверждение (первый клик —
+  // «взводится» кнопка, второй — выполняется; уход с таба снимает взвод).
+  let resetArmed = $state(false);
+  let resetBusy = $state(false);
+
+  $effect(() => {
+    if (activeTab !== "storage") resetArmed = false;
+  });
+
+  async function onResetLibraryClick() {
+    if (!resetArmed) {
+      resetArmed = true;
+      return;
+    }
+    resetBusy = true;
+    try {
+      await libraryStore.resetLibrary();
+      resetArmed = false;
+    } finally {
+      resetBusy = false;
+    }
+  }
+
   const tabs: Array<{ id: SettingsTab; label: string; icon: string; keywords: string }> = [
     { id: "themes", label: "Темы", icon: "palette", keywords: "темы цвет светлый темный по умол палитра акцент альбом динамическая" },
     { id: "storage", label: "Хранилище", icon: "folder", keywords: "хранилище медиатека папка сканирование переиндексация" },
@@ -343,6 +366,7 @@
                     type="button"
                     class="rounded-full border px-4 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
                     style="border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-error);"
+                    title="Удаляет папку из списка и вычищает её треки из БД (включая историю прослушиваний)"
                     onclick={() => libraryStore.removeFolder(folder.id)}
                   >
                     Удалить
@@ -422,6 +446,53 @@
             {/each}
           </div>
         {/if}
+      </div>
+
+      <!-- Опасная зона: полный сброс фонотеки -->
+      <div
+        class="mt-6 rounded-2xl border p-4"
+        style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
+      >
+        <div class="text-sm font-medium" style="color: var(--md-sys-color-error);">
+          Полный сброс фонотеки
+        </div>
+        <p class="mt-1 text-xs" style="color: var(--md-sys-color-on-surface-variant);">
+          Удаляет все треки, альбомы, исполнителей, жанры, историю прослушиваний,
+          избранное альбомов и список папок. Плейлисты останутся пустыми,
+          настройки и эквалайзер не изменятся.
+        </p>
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+          {#if resetArmed}
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium transition-opacity disabled:opacity-50"
+              style="background-color: var(--md-sys-color-error); color: var(--md-sys-color-on-error);"
+              disabled={resetBusy}
+              onclick={() => onResetLibraryClick()}
+            >
+              <Icon name="delete" size={16} />
+              <span>{resetBusy ? "Сброс..." : "Сбросить всё безвозвратно"}</span>
+            </button>
+            <button
+              type="button"
+              class="rounded-full border px-4 py-1.5 text-xs font-medium"
+              style="border-color: var(--md-sys-color-outline); color: var(--md-sys-color-on-surface);"
+              onclick={() => (resetArmed = false)}
+            >
+              Отмена
+            </button>
+          {:else}
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
+              style="border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-error);"
+              onclick={() => onResetLibraryClick()}
+            >
+              <Icon name="delete" size={16} />
+              <span>Сбросить фонотеку</span>
+            </button>
+          {/if}
+        </div>
       </div>
     {/if}
   </div>

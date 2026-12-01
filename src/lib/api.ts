@@ -43,6 +43,13 @@ export async function scanFolder(folderId: number): Promise<ScanResult> {
   return invoke<ScanResult>("scan_folder", { folderId });
 }
 
+/// Полный сброс фонотеки: треки, альбомы, исполнители, жанры, избранное,
+/// история прослушиваний, папки и состояние плеера. Плейлисты остаются
+/// пустыми, настройки и EQ-пресеты не трогаются.
+export async function resetLibrary(): Promise<void> {
+  return invoke<void>("reset_library");
+}
+
 export async function listTracks(): Promise<TrackItem[]> {
   return invoke<TrackItem[]>("list_tracks");
 }
