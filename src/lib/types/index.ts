@@ -30,6 +30,8 @@ export interface TrackItem {
   path: string;
   title: string;
   artistName: string;
+  /** Individual track artists from the track_artists junction (position 0 = primary). */
+  artists?: string[];
   albumTitle: string;
   /** Album row id in the DB — stable album identity independent of track artists. */
   albumId: number | null;

@@ -580,6 +580,9 @@ pub struct TrackItem {
     pub path: String,
     pub title: String,
     pub artist_name: String,
+    /// Отдельные артисты трека по junction `track_artists` (position 0 = основной,
+    /// совпадает с artist_name при отсутствии коллабораций).
+    pub artists: Vec<String>,
     pub album_title: String,
     /// id альбома в БД (группировка альбомов, отличная от исполнителя трека).
     pub album_id: Option<i64>,
@@ -607,6 +610,8 @@ fn track_from_row(row: &rusqlite::Row<'_>) -> Result<TrackItem, rusqlite::Error>
         path: row.get(1)?,
         title: row.get(2)?,
         artist_name: row.get(3)?,
+        // Заполняется пакетно через attach_track_artists.
+        artists: Vec::new(),
         album_title: row.get(4)?,
         format: row.get(5)?,
         duration_ms: row.get(6)?,
@@ -674,7 +679,49 @@ pub fn list_tracks(conn: &Connection, limit: i64) -> Result<Vec<TrackItem>, rusq
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([limit], track_from_row)?;
-    rows.collect()
+    let mut items: Vec<TrackItem> = rows.collect::<Result<Vec<_>, _>>()?;
+    attach_track_artists(conn, &mut items)?;
+    Ok(items)
+}
+
+/// Пакетно дозаполнить `TrackItem.artists` по junction `track_artists`
+/// (один запрос на все треки выборки). Треки без связей получают
+/// `[artist_name]` (если он непуст), чтобы фронтенд не терял основного артиста.
+fn attach_track_artists(
+    conn: &Connection,
+    items: &mut [TrackItem],
+) -> Result<(), rusqlite::Error> {
+    use std::collections::HashMap;
+    if items.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<i64> = items.iter().map(|t| t.id).collect();
+    let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+    let sql = format!(
+        "SELECT ta.track_id, ar.name FROM track_artists ta
+         JOIN artists ar ON ar.id = ta.artist_id
+         WHERE ta.track_id IN ({placeholders})
+         ORDER BY ta.track_id, ta.position"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(ids.iter()), |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+    })?;
+    let mut by_track: HashMap<i64, Vec<String>> = HashMap::new();
+    for row in rows {
+        let (track_id, name) = row?;
+        by_track.entry(track_id).or_default().push(name);
+    }
+    for item in items.iter_mut() {
+        item.artists = by_track.remove(&item.id).unwrap_or_else(|| {
+            if item.artist_name.is_empty() {
+                Vec::new()
+            } else {
+                vec![item.artist_name.clone()]
+            }
+        });
+    }
+    Ok(())
 }
 
 /// Минимальный снимок доступного трека для формирования очереди воспроизведения
@@ -729,7 +776,10 @@ pub fn search_tracks(conn: &Connection, query: &str, limit: i64) -> Result<Vec<T
     let rows = stmt.query_map(rusqlite::params![sanitized, limit], track_from_row)?;
     let result: Result<Vec<_>, _> = rows.collect();
     match result {
-        Ok(items) => Ok(items),
+        Ok(mut items) => {
+            attach_track_artists(conn, &mut items)?;
+            Ok(items)
+        }
         // Некорректный запрос FTS — не откатываемся к полной библиотеке.
         Err(_) => Ok(Vec::new()),
     }
@@ -1758,6 +1808,35 @@ mod tests {
         );
         write_artist_split_exceptions(&conn, &[]).unwrap();
         assert!(read_artist_split_exceptions(&conn).is_empty());
+    }
+
+    #[test]
+    fn list_tracks_fills_artists_from_junction_and_falls_back_to_artist_name() {
+        let conn = mem_conn();
+        // Коллаборация через запись трека: junction = [основной, второй].
+        let mut collab = record("C:/music/collab.flac");
+        collab.artist = Some("Alpha, Beta".into());
+        upsert_track(&conn, &collab, None, None).unwrap();
+        // Трек без junction-строк (артист отсутствует в artists из-за ручного
+        // удаления): fallback на artist_name.
+        let mut solo = record("C:/music/solo.flac");
+        solo.artist = Some("Solo Artist".into());
+        let (solo_id, _) = upsert_track(&conn, &solo, None, None).unwrap();
+
+        // Симуляция трека без junction: убираем связи вручную.
+        conn.execute("DELETE FROM track_artists WHERE track_id = ?1", [solo_id])
+            .unwrap();
+
+        let items = list_tracks(&conn, 10).unwrap();
+        let artists_of = |suffix: &str| -> Vec<String> {
+            items
+                .iter()
+                .find(|t| t.path.ends_with(suffix))
+                .map(|t| t.artists.clone())
+                .expect("трек должен найтись")
+        };
+        assert_eq!(artists_of("collab.flac"), vec!["Alpha", "Beta"]);
+        assert_eq!(artists_of("solo.flac"), vec!["Solo Artist".to_string()]);
     }
 
     #[test]
