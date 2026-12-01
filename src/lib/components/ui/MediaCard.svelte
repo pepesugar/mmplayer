@@ -16,6 +16,7 @@
     onPlay: () => void;
     onShuffle?: () => void;
     onSubtitleClick?: () => void;
+    onContextMenu?: (event: MouseEvent) => void;
   }
 
   let {
@@ -31,6 +32,7 @@
     onPlay,
     onShuffle,
     onSubtitleClick,
+    onContextMenu,
   }: Props = $props();
 
   let coverEl = $state<HTMLDivElement | null>(null);
@@ -55,6 +57,7 @@
 <div
   class="m3-card group flex cursor-pointer flex-col gap-2.5 rounded-2xl border p-3 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg"
   onclick={handleOpen}
+  oncontextmenu={onContextMenu}
 >
   <div
     bind:this={coverEl}

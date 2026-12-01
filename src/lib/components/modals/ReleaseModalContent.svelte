@@ -7,6 +7,7 @@
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
+  import { trackMenuStore } from "$lib/stores/trackMenu.svelte";
   import type { FavoritesTab, ReleaseKind } from "$lib/types";
   import { formatDuration, pluralize } from "$lib/utils/format";
 
@@ -236,6 +237,19 @@
                   : 'var(--md-sys-color-on-surface)'};"
                 class:hover:bg-[var(--md-sys-color-surface-container-high)]={!isActive}
                 onclick={() => playerStore.playTracks(release.tracks, idx, { shuffle: false })}
+                oncontextmenu={(e) =>
+                  trackMenuStore.openAtCursor(
+                    {
+                      track,
+                      tracks: release.tracks,
+                      index: idx,
+                      playlistId:
+                        release.kind === "playlist" && !isFavorites
+                          ? release.id
+                          : null,
+                    },
+                    e
+                  )}
               >
                 <div class="flex w-8 shrink-0 items-center justify-center">
                   {#if isActive && playerStore.isPlaying}
@@ -288,10 +302,25 @@
                       e.stopPropagation();
                       playlistMenuStore.open(track.id, e);
                     }}
+                    title="Добавить в плейлист"
                     aria-label="Добавить в плейлист"
                   >
                     <Icon name="add" size={19} />
                   </button>
+                  {#if release.kind === "playlist" && !isFavorites}
+                    <button
+                      type="button"
+                      class="flex h-8 w-8 items-center justify-center rounded-full opacity-80 transition-colors hover:bg-white/10 hover:opacity-100"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        libraryStore.removeTrackFromPlaylist(release.id, track.id);
+                      }}
+                      title="Удалить из плейлиста"
+                      aria-label="Удалить из плейлиста"
+                    >
+                      <Icon name="delete" size={18} />
+                    </button>
+                  {/if}
                 </div>
 
                 <span class="tabular-nums w-11 text-right text-xs opacity-80">

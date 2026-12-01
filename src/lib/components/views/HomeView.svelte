@@ -4,6 +4,7 @@
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
+  import { trackMenuStore } from "$lib/stores/trackMenu.svelte";
   import { formatDuration, pluralize } from "$lib/utils/format";
   import { coverFallback } from "$lib/utils/coverFallback";
 
@@ -63,6 +64,11 @@
                   ? "background-color: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);"
                   : ""}
                 onclick={() => playerStore.playTracks(libraryStore.filteredTracks, idx)}
+                oncontextmenu={(e) =>
+                  trackMenuStore.openAtCursor(
+                    { track, tracks: libraryStore.filteredTracks, index: idx },
+                    e
+                  )}
               >
                 <div class="h-10 w-10 shrink-0 overflow-hidden rounded-lg">
                   {#if track.albumCoverUrl}
@@ -214,6 +220,7 @@
                 title={playlist.name}
                 subtitle={playlistSubtitle}
                 coverUrl={playlist.coverUrl}
+                coverUrls={playlist.coverUrls}
                 showShuffle
                 heroKey={`release:playlist:${playlist.id}`}
                 onOpen={() => modalStore.openRelease(playlist.id, "playlist")}

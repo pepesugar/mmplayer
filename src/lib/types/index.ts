@@ -73,6 +73,8 @@ export interface PlaybackProgressPayload {
 
 export interface TrackStartedPayload {
   trackId: number;
+  positionMs?: number;
+  durationMs?: number;
 }
 
 export interface TrackEndedPayload {
@@ -196,6 +198,8 @@ export interface Playlist {
   name: string;
   subtitle: string;
   coverUrl: string | null;
+  /** Up to 4 unique real track cover URLs for 2×2 collage rendering. */
+  coverUrls?: string[];
   accentColor: string;
   trackIds: number[];
   isFavorite: boolean;
@@ -212,7 +216,7 @@ export interface ReleaseView {
   artistId: number | null;
   year: number | null;
   coverUrl: string | null;
-  /** Up to 4 unique real track cover URLs for collage covers (mixes). */
+  /** Up to 4 unique real track cover URLs for collage covers (mixes & playlists). */
   coverUrls?: string[];
   accentColor: string;
   isFavorite: boolean;

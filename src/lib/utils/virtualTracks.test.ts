@@ -3,6 +3,8 @@ import { get } from "svelte/store";
 import { describe, expect, it } from "vitest";
 import { INITIAL_TRACKS } from "$lib/api/mockData";
 import {
+  computeCenteredScrollTop,
+  computeJumpToCurrentDirection,
   resolveVirtualTrackRows,
   shouldResetScrollTop,
   TRACK_ROW_HEIGHT,
@@ -103,5 +105,24 @@ describe("virtualTracks", () => {
     } finally {
       unsub();
     }
+  });
+
+  it("computes jump-to-current direction (up, down, or hidden when visible)", () => {
+    // Viewport: [500, 900] (height 400), row height 52
+    // Row 0 -> [0, 52] <= 500 -> above viewport -> "up"
+    expect(computeJumpToCurrentDirection(0, 500, 400, 52)).toBe("up");
+    // Row 10 -> [520, 572] -> inside [500, 900] -> null (visible)
+    expect(computeJumpToCurrentDirection(10, 500, 400, 52)).toBeNull();
+    // Row 20 -> [1040, 1092] >= 900 -> below viewport -> "down"
+    expect(computeJumpToCurrentDirection(20, 500, 400, 52)).toBe("down");
+    // Missing track or invalid viewport -> null
+    expect(computeJumpToCurrentDirection(-1, 500, 400, 52)).toBeNull();
+    expect(computeJumpToCurrentDirection(5, 0, 0, 52)).toBeNull();
+  });
+
+  it("computes centered scroll offset clamped to 0", () => {
+    expect(computeCenteredScrollTop(0, 400, 52, 6)).toBe(0);
+    // Row 20 center = 6 + 20 * 52 + 26 = 1072; minus 200 = 872
+    expect(computeCenteredScrollTop(20, 400, 52, 6)).toBe(872);
   });
 });

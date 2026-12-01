@@ -4,6 +4,7 @@ import {
   buildLibraryFromTrackItems,
   collectCollageCovers,
   mapMixItemsToMixes,
+  resolvePlaylistCover,
 } from "./libraryMapper";
 
 function makeItem(
@@ -331,5 +332,36 @@ describe("mix collage covers (collectCollageCovers & mapMixItemsToMixes)", () =>
 
     expect(mapped[1].coverUrls).toEqual([]);
     expect(mapped[1].coverUrl).toContain("data:image/svg+xml");
+  });
+
+  it("resolves playlist 4-cover collage and falls back to procedural SVG when empty", () => {
+    const items: TrackItem[] = [
+      makeItem(1, "A1", "Alb1", "C:\\Covers\\p1.png", 1),
+      makeItem(2, "A1", "Alb1", "C:\\Covers\\p1.png", 1), // duplicate album cover
+      makeItem(3, "A2", "Alb2", "C:\\Covers\\p2.png", 2),
+      makeItem(4, "A3", "Alb3", "C:\\Covers\\p3.png", 3),
+      makeItem(5, "A4", "Alb4", "C:\\Covers\\p4.png", 4),
+      makeItem(6, "A5", "Alb5", "C:\\Covers\\p5.png", 5),
+    ];
+    const built = buildLibraryFromTrackItems(
+      items,
+      new Set(),
+      new Set(),
+      (path) => `asset://${path}`
+    );
+    const trackById = new Map(built.tracks.map((t) => [t.id, t]));
+
+    const resolved = resolvePlaylistCover("42", "Мой плейлист", [1, 2, 3, 4, 5, 6], trackById);
+    expect(resolved.coverUrls).toEqual([
+      "asset://C:\\Covers\\p1.png",
+      "asset://C:\\Covers\\p2.png",
+      "asset://C:\\Covers\\p3.png",
+      "asset://C:\\Covers\\p4.png",
+    ]);
+    expect(resolved.coverUrl).toBe("asset://C:\\Covers\\p1.png");
+
+    const empty = resolvePlaylistCover("43", "Пустой", [], trackById);
+    expect(empty.coverUrls).toEqual([]);
+    expect(empty.coverUrl).toContain("data:image/svg+xml");
   });
 });

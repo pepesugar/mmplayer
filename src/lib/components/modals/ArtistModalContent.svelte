@@ -6,6 +6,7 @@
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
+  import { trackMenuStore } from "$lib/stores/trackMenu.svelte";
   import type { ArtistTab } from "$lib/types";
   import { formatDuration, pluralize } from "$lib/utils/format";
 
@@ -153,6 +154,8 @@
                   : 'var(--md-sys-color-on-surface)'};"
                 class:hover:bg-[var(--md-sys-color-surface-container-high)]={!isActive}
                 onclick={() => playerStore.playTracks(tracks, idx, { shuffle: false })}
+                oncontextmenu={(e) =>
+                  trackMenuStore.openAtCursor({ track, tracks, index: idx }, e)}
               >
                 <div class="flex w-8 shrink-0 items-center justify-center">
                   {#if isActive && playerStore.isPlaying}

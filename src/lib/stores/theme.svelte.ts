@@ -36,7 +36,6 @@ export class ThemeStore {
 
   private mediaCleanup: (() => void) | null = null;
   private seedRequestSeq = 0;
-  private activeCoverUrl: string | null = null;
 
   init(): () => void {
     this.apply();
@@ -70,7 +69,6 @@ export class ThemeStore {
 
   setSeedHex(hex: string | null | undefined): void {
     this.seedRequestSeq += 1;
-    this.activeCoverUrl = null;
     this.applySeedHex(hex);
   }
 
@@ -92,7 +90,6 @@ export class ThemeStore {
         : DEFAULT_SEED_HEX;
 
     if (!isRealAlbumCoverUrl(coverUrl)) {
-      this.activeCoverUrl = null;
       this.applySeedHex(fallback);
       return fallback;
     }
@@ -100,17 +97,10 @@ export class ThemeStore {
     if (extractor === extractAccentFromCoverUrl) {
       const cached = getCachedCoverAccent(coverUrl);
       if (cached !== undefined) {
-        this.activeCoverUrl = coverUrl;
         const resolved = cached ?? fallback;
         this.applySeedHex(resolved);
         return resolved;
       }
-    }
-
-    const isSameCover = this.activeCoverUrl === coverUrl;
-    this.activeCoverUrl = coverUrl;
-    if (!isSameCover) {
-      this.applySeedHex(fallback);
     }
 
     const extracted = await extractor(coverUrl);

@@ -9,24 +9,34 @@
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
+  import { trackMenuStore } from "$lib/stores/trackMenu.svelte";
   import type { Track, TrackSortField } from "$lib/types";
   import { formatDuration } from "$lib/utils/format";
   import { m3Popover } from "$lib/utils/motion";
   import {
+    computeCenteredScrollTop,
+    computeJumpToCurrentDirection,
     resolveVirtualTrackRows,
     shouldResetScrollTop,
     TRACK_ROW_HEIGHT,
+    type JumpDirection,
   } from "$lib/utils/virtualTracks";
 
+  const LIST_PADDING_TOP = 6;
+
   let scrollEl = $state<HTMLDivElement | null>(null);
-  let actionMenu = $state<{
-    track: Track;
-    index: number;
-    anchorX: number;
-    anchorY: number;
-  } | null>(null);
+  let gridScrollEl = $state<HTMLDivElement | null>(null);
+  let listScrollTop = $state(0);
+  let listViewportHeight = $state(0);
+  let gridJumpDirection = $state<JumpDirection>(null);
 
   const tracks = $derived(libraryStore.filteredTracks);
+
+  const currentTrackIndex = $derived.by(() => {
+    const activeId = playerStore.currentTrackId;
+    if (activeId === null) return -1;
+    return tracks.findIndex((t) => t.id === activeId);
+  });
 
   const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: 0,
@@ -40,6 +50,7 @@
     const count = tracks.length;
     if (el && shouldResetScrollTop(el.scrollTop, count, TRACK_ROW_HEIGHT)) {
       el.scrollTop = 0;
+      listScrollTop = 0;
     }
     untrack(() => {
       $virtualizer.setOptions({
@@ -48,6 +59,76 @@
       });
     });
   });
+
+  $effect(() => {
+    const el = scrollEl;
+    if (!el) {
+      listViewportHeight = 0;
+      return;
+    }
+    const syncMetrics = () => {
+      listScrollTop = el.scrollTop;
+      listViewportHeight = el.clientHeight;
+    };
+    syncMetrics();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(syncMetrics);
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
+
+  function updateGridJumpDirection() {
+    const el = gridScrollEl;
+    const activeId = playerStore.currentTrackId;
+    if (!el || activeId === null || currentTrackIndex < 0) {
+      gridJumpDirection = null;
+      return;
+    }
+    const card = el.querySelector<HTMLElement>(`[data-track-card-id="${activeId}"]`);
+    if (!card) {
+      gridJumpDirection = null;
+      return;
+    }
+    const containerRect = el.getBoundingClientRect();
+    const cardRect = card.getBoundingClientRect();
+    if (cardRect.bottom <= containerRect.top) {
+      gridJumpDirection = "up";
+    } else if (cardRect.top >= containerRect.bottom) {
+      gridJumpDirection = "down";
+    } else {
+      gridJumpDirection = null;
+    }
+  }
+
+  $effect(() => {
+    const el = gridScrollEl;
+    // Re-evaluate whenever active track, tracks list, or view mode changes
+    void playerStore.currentTrackId;
+    void tracks.length;
+    if (!el || libraryStore.tracksViewMode !== "grid") {
+      gridJumpDirection = null;
+      return;
+    }
+    updateGridJumpDirection();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateGridJumpDirection);
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
+
+  const listJumpDirection = $derived<JumpDirection>(
+    computeJumpToCurrentDirection(
+      currentTrackIndex,
+      listScrollTop,
+      listViewportHeight,
+      TRACK_ROW_HEIGHT,
+      LIST_PADDING_TOP
+    )
+  );
+
+  const jumpDirection = $derived<JumpDirection>(
+    libraryStore.tracksViewMode === "list" ? listJumpDirection : gridJumpDirection
+  );
 
   const visibleRows = $derived(
     resolveVirtualTrackRows($virtualizer.getVirtualItems(), tracks)
@@ -70,54 +151,48 @@
     },
   ];
 
-  const actionMenuPosStyle = $derived.by(() => {
-    if (!actionMenu) return "";
-    if (typeof window === "undefined") {
-      return `left: ${actionMenu.anchorX}px; top: ${actionMenu.anchorY}px;`;
-    }
-    const width = 224;
-    const height = 256;
-    const left = Math.max(
-      12,
-      Math.min(actionMenu.anchorX - width + 32, window.innerWidth - width - 12)
-    );
-    const top =
-      actionMenu.anchorY + height > window.innerHeight - 12
-        ? Math.max(12, actionMenu.anchorY - height - 40)
-        : actionMenu.anchorY;
-    return `left: ${left}px; top: ${top}px;`;
-  });
-
   function sortIcon(field: TrackSortField): string | null {
     if (libraryStore.trackSortField !== field) return null;
     return libraryStore.trackSortDir === "asc" ? "arrow_upward" : "arrow_downward";
   }
 
-  function openActionMenu(track: Track, index: number, event: MouseEvent) {
-    event.stopPropagation();
-    const rect = (event.currentTarget as HTMLElement | null)?.getBoundingClientRect();
-    actionMenu = {
-      track,
-      index,
-      anchorX: rect ? rect.left : event.clientX,
-      anchorY: rect ? rect.bottom + 6 : event.clientY + 6,
-    };
+  function handleListScroll(event: Event) {
+    const el = event.currentTarget as HTMLDivElement;
+    listScrollTop = el.scrollTop;
+    listViewportHeight = el.clientHeight;
   }
 
-  function closeActionMenu() {
-    actionMenu = null;
-  }
-
-  function handleWindowKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape" && actionMenu) {
-      closeActionMenu();
+  function scrollToCurrentTrack() {
+    if (currentTrackIndex < 0) return;
+    if (libraryStore.tracksViewMode === "list" && scrollEl) {
+      const targetTop = computeCenteredScrollTop(
+        currentTrackIndex,
+        scrollEl.clientHeight,
+        TRACK_ROW_HEIGHT,
+        LIST_PADDING_TOP
+      );
+      scrollEl.scrollTo({ top: targetTop, behavior: "smooth" });
+      return;
     }
+    const activeId = playerStore.currentTrackId;
+    if (gridScrollEl && activeId !== null) {
+      const card = gridScrollEl.querySelector<HTMLElement>(
+        `[data-track-card-id="${activeId}"]`
+      );
+      card?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  function openTrackMenuFromButton(track: Track, index: number, event: MouseEvent) {
+    trackMenuStore.openFromButton({ track, tracks, index }, event);
+  }
+
+  function openTrackMenuAtCursor(track: Track, index: number, event: MouseEvent) {
+    trackMenuStore.openAtCursor({ track, tracks, index }, event);
   }
 </script>
 
-<svelte:window onkeydown={handleWindowKeydown} />
-
-<div class="flex h-full flex-col overflow-hidden">
+<div class="relative flex h-full flex-col overflow-hidden">
   <!-- Section Header -->
   <div
     class="flex shrink-0 items-center justify-between border-b px-6 py-3.5"
@@ -171,6 +246,7 @@
     <!-- Virtualized Table Body -->
     <div
       bind:this={scrollEl}
+      onscroll={handleListScroll}
       class="min-h-0 flex-1 overflow-y-scroll px-4 py-1.5"
     >
       <div class="relative w-full" style="height: {$virtualizer.getTotalSize()}px;">
@@ -187,6 +263,7 @@
               : 'var(--md-sys-color-on-surface)'};"
             class:hover:bg-[var(--md-sys-color-surface-container-high)]={!isActive}
             onclick={() => playerStore.playTracks(tracks, vRow.index)}
+            oncontextmenu={(e) => openTrackMenuAtCursor(track, vRow.index, e)}
           >
             <!-- Index / Play icon -->
             <div class="flex items-center justify-center">
@@ -286,7 +363,7 @@
               <button
                 type="button"
                 class="flex h-8 w-8 items-center justify-center rounded-full opacity-80 transition-colors hover:bg-white/10 hover:opacity-100"
-                onclick={(e) => openActionMenu(track, vRow.index, e)}
+                onclick={(e) => openTrackMenuFromButton(track, vRow.index, e)}
                 title="Ещё"
                 aria-label="Действия с треком"
               >
@@ -299,126 +376,46 @@
     </div>
   {:else}
     <!-- Grid View (Карточки) -->
-    <div class="flex-1 overflow-y-auto px-6 py-5">
+    <div
+      bind:this={gridScrollEl}
+      onscroll={updateGridJumpDirection}
+      class="flex-1 overflow-y-auto px-6 py-5"
+    >
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
         {#each tracks as track, idx (track.id)}
-          <MediaCard
-            title={track.title}
-            subtitle={track.artistName}
-            coverUrl={track.albumCoverUrl}
-            placeholderIcon="music_note"
-            onOpen={() => playerStore.playTracks(tracks, idx)}
-            onPlay={() => playerStore.playTracks(tracks, idx)}
-            onSubtitleClick={() => modalStore.openArtist(track.artistId, "tracks")}
-          />
+          <div data-track-card-id={track.id}>
+            <MediaCard
+              title={track.title}
+              subtitle={track.artistName}
+              coverUrl={track.albumCoverUrl}
+              placeholderIcon="music_note"
+              onOpen={() => playerStore.playTracks(tracks, idx)}
+              onPlay={() => playerStore.playTracks(tracks, idx)}
+              onSubtitleClick={() => modalStore.openArtist(track.artistId, "tracks")}
+              onContextMenu={(e) => openTrackMenuAtCursor(track, idx, e)}
+            />
+          </div>
         {/each}
       </div>
     </div>
   {/if}
-</div>
 
-{#if actionMenu}
-  {@const menu = actionMenu}
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
-    class="fixed inset-0 z-50"
-    in:fade={{ duration: 120 }}
-    out:fade={{ duration: 100 }}
-    onclick={closeActionMenu}
-  >
-    <div
-      class="fixed w-56 origin-top-right rounded-2xl border p-1.5 shadow-xl"
-      style="{actionMenuPosStyle} background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
-      in:m3Popover={{ duration: 180, startScale: 0.94, y: -6 }}
-      out:m3Popover={{ duration: 120, startScale: 0.96, y: -4 }}
-      onclick={(e) => e.stopPropagation()}
-      role="menu"
-      aria-label="Действия с треком"
-      tabindex="-1"
+  {#if jumpDirection}
+    <button
+      type="button"
+      class="absolute bottom-5 right-6 z-20 flex items-center gap-2 rounded-2xl border px-4 py-2.5 text-sm font-medium shadow-xl transition-transform hover:scale-[1.02] active:scale-95"
+      style="background-color: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); border-color: color-mix(in srgb, var(--md-sys-color-primary) 32%, var(--md-sys-color-outline-variant));"
+      in:m3Popover={{ duration: 180, startScale: 0.92, y: 8 }}
+      out:fade={{ duration: 130 }}
+      onclick={scrollToCurrentTrack}
+      title="Перейти к текущему треку"
+      aria-label="Перейти к текущему треку"
     >
-      <button
-        type="button"
-        role="menuitem"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-white/8"
-        onclick={() => {
-          playerStore.playTracks(tracks, menu.index);
-          closeActionMenu();
-        }}
-      >
-        <Icon name="play_arrow" filled size={18} />
-        <span>Воспроизвести</span>
-      </button>
-
-      <button
-        type="button"
-        role="menuitem"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-white/8"
-        onclick={() => {
-          playerStore.enqueueTrack(menu.track);
-          closeActionMenu();
-        }}
-      >
-        <Icon name="queue_music" size={18} />
-        <span>Добавить в очередь</span>
-      </button>
-
-      <div class="my-1 border-t" style="border-color: var(--md-sys-color-outline-variant);"></div>
-
-      <button
-        type="button"
-        role="menuitem"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-white/8"
-        onclick={() => {
-          modalStore.openArtist(menu.track.artistId, "tracks");
-          closeActionMenu();
-        }}
-      >
-        <Icon name="person" size={18} />
-        <span>Перейти к исполнителю</span>
-      </button>
-
-      <button
-        type="button"
-        role="menuitem"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-white/8"
-        onclick={() => {
-          modalStore.openRelease(String(menu.track.albumId), "album");
-          closeActionMenu();
-        }}
-      >
-        <Icon name="album" size={18} />
-        <span>Перейти к альбому</span>
-      </button>
-
-      <div class="my-1 border-t" style="border-color: var(--md-sys-color-outline-variant);"></div>
-
-      <button
-        type="button"
-        role="menuitem"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-white/8"
-        onclick={(e) => {
-          const trackId = menu.track.id;
-          closeActionMenu();
-          playlistMenuStore.open(trackId, e);
-        }}
-      >
-        <Icon name="playlist_add" size={18} />
-        <span>Добавить в плейлист</span>
-      </button>
-
-      <button
-        type="button"
-        role="menuitem"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-white/8"
-        onclick={() => {
-          libraryStore.toggleTrackFavorite(menu.track.id);
-          closeActionMenu();
-        }}
-      >
-        <Icon name="favorite" filled={menu.track.isFavorite} size={18} />
-        <span>{menu.track.isFavorite ? "Убрать из избранного" : "В избранное"}</span>
-      </button>
-    </div>
-  </div>
-{/if}
+      <span>Перейти к текущ.</span>
+      <Icon
+        name={jumpDirection === "up" ? "arrow_upward" : "arrow_downward"}
+        size={18}
+      />
+    </button>
+  {/if}
+</div>
