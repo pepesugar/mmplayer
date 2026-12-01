@@ -4,7 +4,7 @@
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
-  import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
+  import { trackMenuStore } from "$lib/stores/trackMenu.svelte";
   import type { Track } from "$lib/types";
   import { coverFallback } from "$lib/utils/coverFallback";
   import { formatDuration } from "$lib/utils/format";
@@ -284,6 +284,16 @@
           : 1}; cursor: {drag?.active ? 'grabbing' : 'grab'};"
     onpointerdown={(e) => handleRowPointerDown(e, entry)}
     ondblclick={() => playerStore.playQueueIndex(idx)}
+    oncontextmenu={(e) => {
+      if (!track) return;
+      trackMenuStore.openAtCursor(
+        {
+          track,
+          onPlay: () => playerStore.playQueueIndex(idx),
+        },
+        e
+      );
+    }}
     role="listitem"
   >
     <!-- 1. Track index -->
@@ -409,9 +419,16 @@
           type="button"
           class="flex h-8 w-8 items-center justify-center rounded-full opacity-0 transition-opacity duration-100 hover:bg-white/10 group-hover:opacity-100"
           style="color: var(--md-sys-color-on-surface-variant);"
-          onclick={(e) => playlistMenuStore.open(track.id, e)}
-          title="Добавить в плейлист"
-          aria-label="Добавить в плейлист"
+          onclick={(e) =>
+            trackMenuStore.openFromButton(
+              {
+                track,
+                onPlay: () => playerStore.playQueueIndex(idx),
+              },
+              e
+            )}
+          title="Ещё"
+          aria-label="Действия с треком"
         >
           <Icon name="more_horiz" size={18} />
         </button>

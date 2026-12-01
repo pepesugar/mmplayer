@@ -318,6 +318,36 @@ export function collectCollageCovers(
   return covers;
 }
 
+/**
+ * Resolves playlist cover art (up to 4 unique real track covers for a 2×2 collage,
+ * single coverUrl fallback, and accent color) from the playlist's ordered tracks.
+ */
+export function resolvePlaylistCover(
+  playlistKey: string,
+  playlistName: string,
+  trackIds: readonly number[],
+  trackById: ReadonlyMap<number, Track>
+): { coverUrl: string; coverUrls: string[]; accentColor: string } {
+  const coverUrls = collectCollageCovers(trackIds, trackById, 4);
+  const firstTrack =
+    trackIds.length > 0 ? trackById.get(trackIds[0]) : undefined;
+  const firstCoveredTrack = trackIds
+    .map((id) => trackById.get(id))
+    .find((t) => t && isRealAlbumCoverUrl(t.albumCoverUrl));
+
+  return {
+    coverUrls,
+    coverUrl:
+      coverUrls[0] ??
+      firstTrack?.albumCoverUrl ??
+      proceduralCoverUrl(playlistName, `playlist:${playlistKey}`),
+    accentColor:
+      firstCoveredTrack?.albumAccentColor ??
+      firstTrack?.albumAccentColor ??
+      "#8C7AE6",
+  };
+}
+
 function makeMixFallbackArt(item: Pick<MixItem, "id" | "kind" | "title" | "genre">): {
   coverUrl: string;
   accentColor: string;

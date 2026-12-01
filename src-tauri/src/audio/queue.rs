@@ -271,6 +271,20 @@ impl PlayerQueue {
         self.jump_to(order_pos)
     }
 
+    /// Перезапускает текущий трек (если `pos` установлен) или стартует с первого
+    /// трека очереди (если `pos == None`, но очередь не пуста). Всегда bump'ает
+    /// `epoch`, т.к. начинает новое прослушивание после остановки/конца очереди.
+    pub fn restart_or_start(&mut self) -> Option<QueueItem> {
+        if self.items.is_empty() {
+            return None;
+        }
+        if self.pos.is_some() {
+            self.restart_current()
+        } else {
+            self.jump_to(0)
+        }
+    }
+
     /// Удаляет трек на позиции `order_pos` в текущем порядке воспроизведения.
     /// Сохраняет инвариант: `order` всегда остаётся перестановкой `0..items.len()`.
     pub fn remove_at(&mut self, order_pos: usize) -> RemoveOutcome {
@@ -1289,5 +1303,29 @@ mod tests {
         // Перемещение трека на позицию сразу после текущего.
         assert!(q.move_item(2, 1));
         assert_eq!(q.peek_next().map(|i| i.track_id), Some(2));
+    }
+
+    #[test]
+    fn restart_or_start_restarts_current_or_starts_from_zero() {
+        let mut q = PlayerQueue::with_seed(Lcg::DEFAULT_TEST_SEED);
+        assert_eq!(q.restart_or_start(), None);
+
+        // Очередь с pos == None стартует с первого трека.
+        q.enqueue(items(3));
+        let epoch0 = q.epoch();
+        let started = q.restart_or_start().expect("должен стартовать первый трек");
+        assert_eq!(started.track_id, 0);
+        assert_eq!(q.position(), Some(0));
+        assert_eq!(q.epoch(), epoch0 + 1);
+
+        // На последнем треке restart_or_start перезапускает именно его с бампом epoch.
+        q.next();
+        q.next();
+        assert_eq!(q.position(), Some(2));
+        let epoch_last = q.epoch();
+        let restarted = q.restart_or_start().expect("должен перезапустить текущий трек");
+        assert_eq!(restarted.track_id, 2);
+        assert_eq!(q.position(), Some(2));
+        assert_eq!(q.epoch(), epoch_last + 1);
     }
 }

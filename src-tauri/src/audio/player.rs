@@ -742,11 +742,20 @@ impl PlayerWorker {
     }
 
     fn handle_resume(&mut self) {
-        if self.state != PlaybackState::Paused || self.decoder.is_none() {
+        if self.state == PlaybackState::Paused && self.decoder.is_some() {
+            self.resume_consumer(true);
+            self.set_state(PlaybackState::Playing);
             return;
         }
-        self.resume_consumer(true);
-        self.set_state(PlaybackState::Playing);
+        // После естественного окончания очереди (`finish_queue`) или `stop()`
+        // декодер закрыт, но очередь сохранена: повторный Play перезапускает
+        // текущий (или первый) трек вместо тихого no-op.
+        if self.state == PlaybackState::Stopped && self.decoder.is_none() {
+            if let Some(item) = self.queue.restart_or_start() {
+                self.sync_queue_state();
+                self.begin_track(item);
+            }
+        }
     }
 
     fn handle_stop(&mut self) {
@@ -781,7 +790,17 @@ impl PlayerWorker {
 
     fn handle_seek(&mut self, requested_ms: i64) {
         if self.decoder.is_none() {
-            return; // нет активного трека — seek не имеет смысла
+            // После завершения очереди (Stopped) декодер закрыт, но очередь
+            // сохранена: перемотка/клик по строке текста заново открывает
+            // текущий трек в состоянии Paused на нужной позиции (без bump
+            // watermark, чтобы не потерять TrackEnded только что доигравшего трека).
+            if self.state == PlaybackState::Stopped {
+                if let Some(item) = self.queue.restart_or_start() {
+                    self.sync_queue_state();
+                    self.begin_track_paused_at(item, requested_ms);
+                }
+            }
+            return;
         }
         let target_ms = if self.duration_ms > 0 {
             requested_ms.clamp(0, self.duration_ms)
@@ -864,8 +883,10 @@ impl PlayerWorker {
     }
 
     fn handle_next(&mut self) {
-        let played_ms = self.current_position_ms();
-        self.send_partial_on_switch(played_ms);
+        if self.decoder.is_some() {
+            let played_ms = self.current_position_ms();
+            self.send_partial_on_switch(played_ms);
+        }
         let next_item = self.queue.next();
         self.sync_queue_state();
         match next_item {
@@ -875,10 +896,22 @@ impl PlayerWorker {
     }
 
     fn handle_prev(&mut self) {
-        let current_ms = self.current_position_ms();
-        // Рестарт (позиция > 3000 мс) — тоже завершившееся прослушивание:
-        // partial-событие шлётся до queue.prev независимо от его исхода.
-        self.send_partial_on_switch(current_ms);
+        let current_ms = if self.decoder.is_some() {
+            let ms = self.current_position_ms();
+            // Рестарт (позиция > 3000 мс) — тоже завершившееся прослушивание:
+            // partial-событие шлётся до queue.prev независимо от его исхода.
+            self.send_partial_on_switch(ms);
+            ms
+        } else {
+            // После finish_queue (Stopped) счётчики обнулены, но snapshot
+            // хранит финальную позицию — по ней Prev перезапустит доигравший
+            // сингл/последний трек вместо тихого no-op.
+            self.shared
+                .snap
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .position_ms
+        };
         let prev_item = self.queue.prev(current_ms);
         self.sync_queue_state();
         if let Some(item) = prev_item {
@@ -960,6 +993,101 @@ impl PlayerWorker {
                 self.finish_queue(played_ms);
             }
         }
+    }
+
+    /// Открывает трек в состоянии `Paused` на позиции `requested_ms` (используется
+    /// при перемотке из `Stopped` после завершения очереди). Не двигает
+    /// `stale_below_epoch`, чтобы не отбросить `TrackEnded` прошлого трека.
+    fn begin_track_paused_at(&mut self, item: QueueItem, requested_ms: i64) {
+        if let Err(err) = self.ensure_stream() {
+            let epoch = self.queue.epoch();
+            self.send_event(PlayerEvent::TrackError {
+                epoch,
+                track_id: item.track_id,
+                message: err.to_string(),
+            });
+            self.finish_queue(0);
+            return;
+        }
+
+        self.quiesce_consumer();
+        self.shared.ring.clear();
+        self.shared.dsp.request_reset();
+        self.crossfade = None;
+        self.crossfade_failed_epoch = None;
+        self.decoded_output_frames = 0;
+        self.pending_input.clear();
+        self.pending_output.clear();
+        self.shared.eos.store(false, Ordering::Release);
+        self.handled_eos_epoch = None;
+
+        let mut decoder = match Decoder::open(&item.path) {
+            Ok(decoder) => decoder,
+            Err(err) => {
+                let epoch = self.queue.epoch();
+                self.send_event(PlayerEvent::TrackError {
+                    epoch,
+                    track_id: item.track_id,
+                    message: err.to_string(),
+                });
+                self.finish_queue(0);
+                return;
+            }
+        };
+
+        let duration_ms = if item.duration_ms > 0 {
+            item.duration_ms
+        } else {
+            decoder.duration_ms()
+        };
+        let target_ms = if duration_ms > 0 {
+            requested_ms.clamp(0, duration_ms)
+        } else {
+            requested_ms.max(0)
+        };
+
+        let (seek_base_ms, effective_pos) = match decoder.seek(target_ms) {
+            Ok(actual_ts) => (
+                actual_ts_to_ms(actual_ts, target_ms, decoder.time_base()),
+                target_ms,
+            ),
+            Err(_) => (0, 0),
+        };
+
+        let track_rate = decoder.sample_rate();
+        let resampler = Resampler::new(track_rate, self.device_rate, RESAMPLER_CHANNELS)
+            .ok()
+            .flatten();
+        let delay_frames = resampler
+            .as_ref()
+            .map(|resampler| resampler.output_delay() as u64)
+            .unwrap_or(0);
+
+        self.decoder = Some(decoder);
+        self.resampler = resampler;
+        self.shared
+            .output_delay_frames
+            .store(delay_frames, Ordering::Release);
+        self.shared
+            .seek_base_ms
+            .store(seek_base_ms, Ordering::Release);
+        self.shared.played_frames.store(0, Ordering::Release);
+        self.shared.eos.store(false, Ordering::Release);
+        self.duration_ms = duration_ms;
+        self.current_track_id = Some(item.track_id);
+        self.set_state(PlaybackState::Paused);
+
+        let queue_len = self.queue.len();
+        let queue_pos = self.queue.position();
+        self.write_snapshot(|snapshot| {
+            snapshot.track_id = Some(item.track_id);
+            snapshot.duration_ms = duration_ms;
+            snapshot.position_ms = effective_pos;
+            snapshot.queue_len = queue_len;
+            snapshot.queue_pos = queue_pos;
+        });
+
+        self.sync_preload();
     }
 
     /// Активирует предзагруженный трек: выставляет готовый декодер/ресемплер,
@@ -3088,5 +3216,139 @@ mod tests {
         );
 
         handle.shutdown();
+    }
+
+    /// Регрессия бага завершения сингла/альбома: после естественного EOS
+    /// (очередь перешла в `Stopped`, декодер закрыт) повторный `resume()`
+    /// обязан заново запустить текущий трек, а не оставаться в `Stopped`.
+    #[test]
+    fn resume_after_natural_eos_restarts_finished_track() {
+        let path = write_wav_fixture("mmplayer_eos_resume.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        let drain_stop = Arc::new(AtomicBool::new(false));
+        let drainer = {
+            let shared = Arc::clone(&handle.inner.shared);
+            let stop = Arc::clone(&drain_stop);
+            thread::spawn(move || {
+                let mut buffer = [0f32; 2048];
+                while !stop.load(Ordering::Acquire) {
+                    if !shared.callback_enabled.load(Ordering::Acquire) {
+                        thread::sleep(WAIT_STEP);
+                        continue;
+                    }
+                    if shared.ring.pop_slice(&mut buffer) == 0 {
+                        thread::sleep(WAIT_STEP);
+                    }
+                }
+            })
+        };
+
+        handle.play(vec![good_item(77, path.clone())], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+        wait_for_state(&handle, PlaybackState::Stopped);
+
+        drain_stop.store(true, Ordering::Release);
+        drainer.join().expect("drainer не должен паниковать");
+
+        // Забираем TrackEnded первого прослушивания.
+        assert!(matches!(
+            handle.take_event(),
+            Some(PlayerEvent::TrackEnded { track_id: 77, completed: true, .. })
+        ));
+
+        // Нажатие Play после окончания сингла перезапускает трек с начала.
+        handle.resume();
+        let resumed = wait_for_state(&handle, PlaybackState::Playing);
+        assert_eq!(resumed.track_id, Some(77));
+        assert_eq!(resumed.queue_pos, Some(0));
+        assert_eq!(resumed.duration_ms, 1000);
+
+        handle.shutdown();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Регрессия бага завершения сингла/альбома: после естественного EOS
+    /// перемотка `seek()` открывает трек на паузе в выбранной позиции (не теряя
+    /// событие `TrackEnded` прошлого прослушивания), а затем `resume()` запускает
+    /// воспроизведение с этой позиции.
+    #[test]
+    fn seek_then_resume_after_natural_eos_reopens_track_and_preserves_eos_event() {
+        let path = write_wav_fixture("mmplayer_eos_seek_resume.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        let drain_stop = Arc::new(AtomicBool::new(false));
+        let drainer = {
+            let shared = Arc::clone(&handle.inner.shared);
+            let stop = Arc::clone(&drain_stop);
+            thread::spawn(move || {
+                let mut buffer = [0f32; 2048];
+                while !stop.load(Ordering::Acquire) {
+                    if !shared.callback_enabled.load(Ordering::Acquire) {
+                        thread::sleep(WAIT_STEP);
+                        continue;
+                    }
+                    if shared.ring.pop_slice(&mut buffer) == 0 {
+                        thread::sleep(WAIT_STEP);
+                    }
+                }
+            })
+        };
+
+        handle.play(vec![good_item(88, path.clone())], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+        wait_for_state(&handle, PlaybackState::Stopped);
+
+        drain_stop.store(true, Ordering::Release);
+        drainer.join().expect("drainer не должен паниковать");
+
+        // Не забирая TrackEnded, сразу делаем seek в середину трека.
+        handle.seek(450);
+        let paused = wait_for_state(&handle, PlaybackState::Paused);
+        assert_eq!(paused.track_id, Some(88));
+        assert_eq!(paused.position_ms, 450);
+
+        // TrackEnded прошлого прослушивания НЕ должен быть отброшен watermark'ом.
+        assert!(matches!(
+            handle.take_event(),
+            Some(PlayerEvent::TrackEnded { track_id: 88, completed: true, .. })
+        ));
+
+        // Теперь Play продолжает с выбранной позиции.
+        handle.resume();
+        let playing = wait_for_state(&handle, PlaybackState::Playing);
+        assert_eq!(playing.track_id, Some(88));
+        assert!(playing.position_ms >= 400);
+
+        handle.shutdown();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// После остановки сингла на позиции > 3 с нажатие Prev перезапускает трек.
+    #[test]
+    fn prev_after_finished_single_restarts_track() {
+        let path = write_wav_fixture("mmplayer_eos_prev.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        handle.play(vec![long_item(91, path.clone())], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+        // Эмулируем окончание трека после 60 с и переход в Stopped через finish_queue.
+        handle.stop();
+        wait_for_state(&handle, PlaybackState::Stopped);
+        handle
+            .inner
+            .shared
+            .snap
+            .write()
+            .unwrap()
+            .position_ms = 60_000;
+
+        handle.prev_track();
+        let playing = wait_for_state(&handle, PlaybackState::Playing);
+        assert_eq!(playing.track_id, Some(91));
+        assert_eq!(playing.position_ms, 0);
+
+        handle.shutdown();
+        let _ = std::fs::remove_file(&path);
     }
 }

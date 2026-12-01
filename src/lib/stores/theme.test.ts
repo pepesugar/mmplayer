@@ -112,4 +112,32 @@ describe("ThemeStore.setSeedFromCover", () => {
     expect(result).toBe(DEFAULT_SEED_HEX);
     expect(store.seedHex).toBe(DEFAULT_SEED_HEX);
   });
+
+  it("switches theme color only once (without flashing intermediate fallback) when changing to a real cover", async () => {
+    const store = new ThemeStore();
+    store.setSeedHex("#111111");
+
+    const applySpy = vi.spyOn(store, "apply");
+    let resolveAccent!: (value: string | null) => void;
+    const pendingAccent = new Promise<string | null>((resolve) => {
+      resolveAccent = resolve;
+    });
+
+    const promise = store.setSeedFromCover(
+      "http://asset.localhost/covers/next-album.jpg",
+      "#D85C5C",
+      () => pendingAccent
+    );
+
+    // While extraction is in flight, theme MUST keep previous seed and NOT flash fallback
+    expect(store.seedHex).toBe("#111111");
+    expect(applySpy).not.toHaveBeenCalled();
+
+    resolveAccent("#2E9E6B");
+    const result = await promise;
+
+    expect(result).toBe("#2E9E6B");
+    expect(store.seedHex).toBe("#2E9E6B");
+    expect(applySpy).toHaveBeenCalledTimes(1);
+  });
 });

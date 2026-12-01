@@ -124,7 +124,10 @@ export class PlayerStore {
         }),
         onTrackStarted((p) => {
           this.activeTrackId = p.trackId;
-          this.positionMs = 0;
+          this.positionMs = p.positionMs ?? 0;
+          if (p.durationMs !== undefined && p.durationMs > 0) {
+            this.backendDurationMs = p.durationMs;
+          }
           this.lastError = null;
           this.onTrackActivated(p.trackId);
         }),
@@ -258,6 +261,14 @@ export class PlayerStore {
         this.lastError = err instanceof Error ? err.message : String(err);
       });
       return;
+    }
+
+    if (
+      this.playbackState === "stopped" &&
+      this.currentTrack &&
+      this.positionMs >= this.currentTrack.durationMs
+    ) {
+      this.positionMs = 0;
     }
 
     this.playbackState =

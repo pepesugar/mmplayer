@@ -11,6 +11,7 @@ import {
   listTracks as ipcListTracks,
   onScanProgress,
   removeFolder as ipcRemoveFolder,
+  removeTrackFromPlaylist as ipcRemoveTrackFromPlaylist,
   scanFolder as ipcScanFolder,
   searchTracks as ipcSearchTracks,
   toggleFavoriteAlbum as ipcToggleFavoriteAlbum,
@@ -21,7 +22,7 @@ import {
   buildLibraryFromTrackItems,
   makeFavoritesCover,
   mapMixItemsToMixes,
-  proceduralCoverUrl,
+  resolvePlaylistCover,
 } from "$lib/api/libraryMapper";
 import {
   INITIAL_ALBUMS,
@@ -113,6 +114,7 @@ function defaultCoverUrlResolver(): ((path: string) => string | null) | null {
 function buildInitialMockPlaylists(): Playlist[] {
   const favCover = makeFavoritesCover();
   const favTrackIds = INITIAL_TRACKS.filter((t) => t.isFavorite).map((t) => t.id);
+  const trackById = new Map(INITIAL_TRACKS.map((t) => [t.id, t]));
   const favorites: Playlist = {
     id: "favorites",
     name: "Избранное",
@@ -124,7 +126,16 @@ function buildInitialMockPlaylists(): Playlist[] {
     isFavorites: true,
     createdAt: "2026-01-01T00:00:00.000Z",
   };
-  return [favorites, ...INITIAL_PLAYLISTS];
+  const custom = INITIAL_PLAYLISTS.map((p) => {
+    const visuals = resolvePlaylistCover(p.id, p.name, p.trackIds, trackById);
+    return {
+      ...p,
+      coverUrl: visuals.coverUrl,
+      coverUrls: visuals.coverUrls,
+      accentColor: visuals.accentColor,
+    };
+  });
+  return [favorites, ...custom];
 }
 
 export class LibraryStore {
@@ -264,14 +275,20 @@ export class LibraryStore {
             createdAt: p.createdAt,
           };
         }
-        const firstTrack = p.trackIds.length > 0 ? trackById.get(p.trackIds[0]) : undefined;
+        const visuals = resolvePlaylistCover(
+          String(p.id),
+          p.name,
+          p.trackIds,
+          trackById
+        );
         return {
           id: `pl-${p.id}`,
           dbId: p.id,
           name: p.name,
           subtitle: "Локальный плейлист",
-          coverUrl: firstTrack?.albumCoverUrl ?? proceduralCoverUrl(p.name, `playlist:${p.id}`),
-          accentColor: firstTrack?.albumAccentColor ?? "#8C7AE6",
+          coverUrl: visuals.coverUrl,
+          coverUrls: visuals.coverUrls,
+          accentColor: visuals.accentColor,
           trackIds: p.trackIds,
           isFavorite: false,
           isFavorites: false,
@@ -518,6 +535,7 @@ export class LibraryStore {
       artistId: null,
       year: null,
       coverUrl: playlist.coverUrl,
+      coverUrls: playlist.coverUrls,
       accentColor: playlist.accentColor,
       isFavorite: playlist.isFavorite,
       isFavorites: playlist.isFavorites ?? false,
@@ -601,6 +619,29 @@ export class LibraryStore {
     }
   }
 
+  private withUpdatedPlaylistTracks(
+    playlist: Playlist,
+    nextTrackIds: number[]
+  ): Playlist {
+    if (playlist.isFavorites) {
+      return { ...playlist, trackIds: nextTrackIds };
+    }
+    const trackById = new Map(this.tracks.map((t) => [t.id, t]));
+    const visuals = resolvePlaylistCover(
+      playlist.dbId !== undefined ? String(playlist.dbId) : playlist.id,
+      playlist.name,
+      nextTrackIds,
+      trackById
+    );
+    return {
+      ...playlist,
+      trackIds: nextTrackIds,
+      coverUrl: visuals.coverUrl,
+      coverUrls: visuals.coverUrls,
+      accentColor: visuals.accentColor,
+    };
+  }
+
   addTrackToPlaylist(playlistId: string, trackId: number): boolean {
     const target = this.playlists.find((p) => p.id === playlistId);
     if (!target) return false;
@@ -611,17 +652,48 @@ export class LibraryStore {
       return true;
     }
 
+    const prevPlaylist = target;
     this.playlists = this.playlists.map((p) =>
-      p.id === playlistId ? { ...p, trackIds: [...p.trackIds, trackId] } : p
+      p.id === playlistId
+        ? this.withUpdatedPlaylistTracks(p, [...p.trackIds, trackId])
+        : p
     );
 
     if (isTauriRuntime() && target.dbId !== undefined) {
       const dbId = target.dbId;
       void ipcAddTrackToPlaylist(dbId, trackId).catch((err) => {
         this.playlists = this.playlists.map((p) =>
-          p.id === playlistId
-            ? { ...p, trackIds: p.trackIds.filter((id) => id !== trackId) }
-            : p
+          p.id === playlistId ? prevPlaylist : p
+        );
+        this.error = err instanceof Error ? err.message : String(err);
+      });
+    }
+    return true;
+  }
+
+  removeTrackFromPlaylist(playlistId: string, trackId: number): boolean {
+    const target = this.playlists.find((p) => p.id === playlistId);
+    if (!target) return false;
+    if (!target.trackIds.includes(trackId)) return false;
+
+    if (target.isFavorites) {
+      this.toggleTrackFavorite(trackId);
+      return true;
+    }
+
+    const prevPlaylist = target;
+    const nextTrackIds = target.trackIds.filter((id) => id !== trackId);
+    this.playlists = this.playlists.map((p) =>
+      p.id === playlistId
+        ? this.withUpdatedPlaylistTracks(p, nextTrackIds)
+        : p
+    );
+
+    if (isTauriRuntime() && target.dbId !== undefined) {
+      const dbId = target.dbId;
+      void ipcRemoveTrackFromPlaylist(dbId, trackId).catch((err) => {
+        this.playlists = this.playlists.map((p) =>
+          p.id === playlistId ? prevPlaylist : p
         );
         this.error = err instanceof Error ? err.message : String(err);
       });
@@ -633,14 +705,17 @@ export class LibraryStore {
     const trimmed = name.trim();
     if (!trimmed) return null;
     const tempId = `pl-${Date.now()}`;
-    const track = initialTrackId ? this.getTrackById(initialTrackId) : undefined;
+    const initialIds = initialTrackId ? [initialTrackId] : [];
+    const trackById = new Map(this.tracks.map((t) => [t.id, t]));
+    const visuals = resolvePlaylistCover(tempId, trimmed, initialIds, trackById);
     const created: Playlist = {
       id: tempId,
       name: trimmed,
       subtitle: "Локальный плейлист",
-      coverUrl: track?.albumCoverUrl ?? proceduralCoverUrl(trimmed, `playlist:${tempId}`),
-      accentColor: track?.albumAccentColor ?? "#8C7AE6",
-      trackIds: initialTrackId ? [initialTrackId] : [],
+      coverUrl: visuals.coverUrl,
+      coverUrls: visuals.coverUrls,
+      accentColor: visuals.accentColor,
+      trackIds: initialIds,
       isFavorite: false,
       isFavorites: false,
       createdAt: new Date().toISOString(),
