@@ -56,6 +56,20 @@ export async function libraryStats(): Promise<LibraryStats> {
 }
 
 // ---------------------------------------------------------------------------
+// Исключения разделения исполнителей (коллаборации)
+// ---------------------------------------------------------------------------
+
+export async function getArtistSplitExceptions(): Promise<string[]> {
+  return invoke<string[]>("get_artist_split_exceptions");
+}
+
+export async function setArtistSplitExceptions(
+  exceptions: string[]
+): Promise<string[]> {
+  return invoke<string[]>("set_artist_split_exceptions", { exceptions });
+}
+
+// ---------------------------------------------------------------------------
 // Плейлисты и «Избранное» (треки + альбомы)
 // ---------------------------------------------------------------------------
 

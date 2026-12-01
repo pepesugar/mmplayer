@@ -65,6 +65,8 @@ pub fn run() {
             commands::scan_folder,
             commands::list_tracks,
             commands::search_tracks,
+            commands::get_artist_split_exceptions,
+            commands::set_artist_split_exceptions,
             commands::library_stats,
             commands::get_track_lyrics,
             commands::get_track_audio_info,

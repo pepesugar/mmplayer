@@ -161,6 +161,46 @@ pub fn search_tracks(state: State<'_, AppState>, query: String) -> Result<Vec<Tr
     })
 }
 
+/// Пользовательский список исключений разделения исполнителей
+/// (settings, ключ `artist_split_exceptions`; расширяет встроенный список).
+#[tauri::command]
+pub fn get_artist_split_exceptions(
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    with_conn(&state, |conn| Ok(db::read_artist_split_exceptions(conn)))
+}
+
+/// Сохранить пользовательский список исключений разделения исполнителей.
+/// Возвращает нормализованный список (без пустых и дублей, без учёта регистра).
+#[tauri::command]
+pub fn set_artist_split_exceptions(
+    state: State<'_, AppState>,
+    exceptions: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let normalized = normalize_artist_split_exceptions(exceptions);
+    with_conn(&state, |conn| {
+        db::write_artist_split_exceptions(conn, &normalized)
+            .map(|_| normalized.clone())
+            .map_err(|e| e.to_string())
+    })
+}
+
+/// Нормализация списка исключений: trim, удаление пустых и повторов
+/// (сравнение без учёта регистра).
+pub fn normalize_artist_split_exceptions(exceptions: Vec<String>) -> Vec<String> {
+    let mut normalized: Vec<String> = Vec::new();
+    for e in exceptions {
+        let e = e.trim();
+        if e.is_empty()
+            || normalized.iter().any(|v| v.eq_ignore_ascii_case(e))
+        {
+            continue;
+        }
+        normalized.push(e.to_string());
+    }
+    normalized
+}
+
 /// Число треков в библиотеке (для статистики на экране настроек).
 #[tauri::command]
 pub fn library_stats(state: State<'_, AppState>) -> Result<u64, String> {
@@ -968,6 +1008,22 @@ mod tests {
         )
         .expect("трек должен вставляться");
         conn.last_insert_rowid()
+    }
+
+    #[test]
+    fn normalize_artist_split_exceptions_trims_dedups_keeps_order() {
+        let normalized = normalize_artist_split_exceptions(vec![
+            "  Gentil, Feroz & Malo  ".to_string(),
+            "Gentil, Feroz & Malo".to_string(),
+            "   ".to_string(),
+            "Tyler, The Creator".to_string(),
+            "tyler, the creator".to_string(),
+        ]);
+        assert_eq!(
+            normalized,
+            vec!["Gentil, Feroz & Malo".to_string(), "Tyler, The Creator".to_string()]
+        );
+        assert!(normalize_artist_split_exceptions(Vec::new()).is_empty());
     }
 
     #[test]
