@@ -485,8 +485,15 @@ export class LibraryStore {
   }
 
   getArtistAlbums(artistId: number): Album[] {
+    // Альбомы, где артист — основной исполнитель альбома ИЛИ участник
+    // коллаборации (junction track_artists → artist.albumIds).
+    const artist = this.artists.find((a) => a.id === artistId);
+    const collabAlbumIds =
+      artist?.albumIds !== undefined ? new Set(artist.albumIds) : null;
     return this.albums
-      .filter((a) => a.artistId === artistId)
+      .filter(
+        (a) => a.artistId === artistId || (collabAlbumIds?.has(a.id) ?? false),
+      )
       .sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
   }
 

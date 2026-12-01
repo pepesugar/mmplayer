@@ -14,7 +14,8 @@ function makeItem(
   coverPath: string | null = null,
   albumId: number | null = null,
   albumArtistName: string | null = null,
-  artists?: string[]
+  artists?: string[],
+  albumArtists?: string[]
 ): TrackItem {
   return {
     id,
@@ -32,6 +33,7 @@ function makeItem(
     available: true,
     coverPath,
     artists,
+    albumArtists,
   };
 }
 
@@ -236,6 +238,57 @@ describe("buildLibraryFromTrackItems cover resolution", () => {
 
     // Основной артист трека (position 0) сохраняется на треке.
     expect(built.tracks[0].artistName).toBe("Alpha, Beta");
+  });
+
+  it("shows all album artists on a collab album and shares it with every participant", () => {
+    const items: TrackItem[] = [
+      // Коллаб-альбом: список исполнителей альбома приходит из БД
+      // (albums.album_artists, порядок тега ALBUMARTIST).
+      makeItem(
+        1,
+        "ROSÉ, Bruno Mars",
+        "APT",
+        null,
+        500,
+        "ROSÉ",
+        ["ROSÉ", "Bruno Mars"],
+        ["ROSÉ", "Bruno Mars"]
+      ),
+      makeItem(2, "ROSÉ", "APT", null, 500, "ROSÉ", ["ROSÉ"], ["ROSÉ", "Bruno Mars"]),
+      // Сольный альбом сохраняет одного исполнителя.
+      makeItem(3, "Кино", "Группа крови", null, 501, "Кино", ["Кино"], ["Кино"]),
+    ];
+
+    const built = buildLibraryFromTrackItems(items, new Set(), new Set());
+
+    const apt = built.albums.find((a) => a.title === "APT");
+    expect(apt).toBeDefined();
+    expect(apt!.artistName).toBe("ROSÉ, Bruno Mars");
+
+    // Оба участника получили ссылку на коллаб-альбом (страница исполнителя).
+    const rose = built.artists.find((a) => a.name === "ROSÉ");
+    const mars = built.artists.find((a) => a.name === "Bruno Mars");
+    expect(mars).toBeDefined();
+    expect(rose!.albumIds).toContain(apt!.id);
+    expect(mars!.albumIds).toContain(apt!.id);
+
+    // Сольный альбом не расширяет display-имя.
+    const kino = built.albums.find((a) => a.title === "Группа крови");
+    expect(kino!.artistName).toBe("Кино");
+  });
+
+  it("keeps the primary album artist display when backend album artists are absent", () => {
+    // Моки/старый бэкенд без albumArtists: у альбома с гостевым треком
+    // (feat./сборники) display-имя не собирается из артистов треков.
+    const items: TrackItem[] = [
+      makeItem(1, "Guest A", "Split Album", null, 90, "Main Artist", ["Guest A"]),
+      makeItem(2, "Main Artist", "Split Album", null, 90, "Main Artist", ["Main Artist"]),
+    ];
+
+    const built = buildLibraryFromTrackItems(items, new Set(), new Set());
+
+    const album = built.albums.find((a) => a.title === "Split Album");
+    expect(album!.artistName).toBe("Main Artist");
   });
 
   it("keeps album identity by albumId over the artist+title key", () => {

@@ -141,6 +141,8 @@ export function buildLibraryFromTrackItems(
   const albumMap = new Map<number, Album>();
   /** Album ids whose cover has already been decided from a track coverPath (first input wins). */
   const albumCoverDecided = new Set<number>();
+  /** Упорядоченный union исполнителей треков каждого альбома (для display-имени). */
+  const albumArtistNamesByAlbum = new Map<number, string[]>();
 
   let nextArtistId = 1;
   let nextAlbumId = 1;
@@ -258,6 +260,24 @@ export function buildLibraryFromTrackItems(
       otherEntry.trackCount += 1;
     }
 
+    // Union исполнителей альбома: приоритет — точный список из БД
+    // (albums.album_artists, порядок тега ALBUMARTIST). Items без него
+    // (моки/старый бэкенд) не расширяют display-имя альбома: у альбома с
+    // гостевыми треками (feat./сборники) исполнителем остаётся primary.
+    if (item.albumArtists?.length) {
+      const albumNames = albumArtistNamesByAlbum.get(albumId) ?? [];
+      for (const rawName of item.albumArtists) {
+        const name = rawName.trim();
+        if (
+          name &&
+          !albumNames.some((existing) => existing.toLowerCase() === name.toLowerCase())
+        ) {
+          albumNames.push(name);
+        }
+      }
+      albumArtistNamesByAlbum.set(albumId, albumNames);
+    }
+
     const albumEntry = albumMap.get(albumId)!;
     albumEntry.trackCount += 1;
     albumEntry.totalDurationMs += item.durationMs;
@@ -316,6 +336,16 @@ export function buildLibraryFromTrackItems(
     }
   }
 
+  // Совместный альбом отображает всех своих исполнителей (union по junction
+  // track_artists); сольный альбом сохраняет имя основного исполнителя.
+  // artistId остаётся привязан к primary-сущности (группировка/переход к артисту).
+  for (const album of albumMap.values()) {
+    const names = albumArtistNamesByAlbum.get(album.id);
+    if (names && names.length > 1) {
+      album.artistName = names.join(", ");
+    }
+  }
+
   const artists: Artist[] = Array.from(artistMap.values()).map((a) => ({
     id: a.id,
     name: a.name,
@@ -323,6 +353,7 @@ export function buildLibraryFromTrackItems(
     accentColor: a.accentColor,
     albumCount: a.albumIds.size,
     trackCount: a.trackCount,
+    albumIds: Array.from(a.albumIds),
   }));
 
   const albums: Album[] = Array.from(albumMap.values());

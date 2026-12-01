@@ -1,8 +1,64 @@
 import { describe, expect, it } from "vitest";
-import type { Album } from "$lib/types";
+import type { Album, TrackItem } from "$lib/types";
+import { buildLibraryFromTrackItems } from "$lib/api/libraryMapper";
 import { LibraryStore, sortAlbums } from "./library.svelte";
 
+function makeCollabItem(
+  id: number,
+  artistName: string,
+  albumTitle: string,
+  albumId: number,
+  albumArtistName: string,
+  artists: string[]
+): TrackItem {
+  return {
+    id,
+    path: `C:\\Music\\${id}.flac`,
+    title: `Track ${id}`,
+    artistName,
+    albumTitle,
+    albumId,
+    albumArtistName,
+    format: "flac",
+    durationMs: 200_000,
+    fileSize: 1_000_000,
+    trackNumber: null,
+    year: null,
+    available: true,
+    coverPath: null,
+    artists,
+  };
+}
+
 describe("LibraryStore", () => {
+  it("lists collab albums for every participating artist", () => {
+    const store = new LibraryStore();
+    const built = buildLibraryFromTrackItems(
+      [
+        makeCollabItem(1, "ROSÉ, Bruno Mars", "APT", 500, "ROSÉ", ["ROSÉ", "Bruno Mars"]),
+        makeCollabItem(2, "ROSÉ", "APT", 500, "ROSÉ", ["ROSÉ"]),
+        makeCollabItem(3, "Кино", "Группа крови", 501, "Кино", ["Кино"]),
+      ],
+      new Set(),
+      new Set()
+    );
+    store.tracks = built.tracks;
+    store.albums = built.albums;
+    store.artists = built.artists;
+
+    const apt = built.albums.find((a) => a.title === "APT")!;
+    const rose = built.artists.find((a) => a.name === "ROSÉ")!;
+    const mars = built.artists.find((a) => a.name === "Bruno Mars")!;
+
+    // Совместный альбом виден и у ROSÉ, и у Bruno Mars.
+    expect(store.getArtistAlbums(rose.id).map((a) => a.id)).toContain(apt.id);
+    expect(store.getArtistAlbums(mars.id).map((a) => a.id)).toContain(apt.id);
+    // Сольный альбом остаётся только у своего исполнителя.
+    expect(
+      store.getArtistAlbums(mars.id).some((a) => a.title === "Группа крови")
+    ).toBe(false);
+  });
+
   it("limits recent albums to 7 sorted by addedAt descending", () => {
     const store = new LibraryStore();
     expect(store.recentAlbums.length).toBeLessThanOrEqual(7);

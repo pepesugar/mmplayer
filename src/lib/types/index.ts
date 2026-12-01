@@ -32,6 +32,8 @@ export interface TrackItem {
   artistName: string;
   /** Individual track artists from the track_artists junction (position 0 = primary). */
   artists?: string[];
+  /** All artists of the album (union of track_artists across the album's tracks). */
+  albumArtists?: string[];
   albumTitle: string;
   /** Album row id in the DB — stable album identity independent of track artists. */
   albumId: number | null;
@@ -157,6 +159,7 @@ export interface Album {
   dbAlbumId?: number | null;
   title: string;
   artistId: number;
+  /** Display name: primary album artist, or all album artists joined for collab albums. */
   artistName: string;
   year: number | null;
   coverUrl: string | null;
@@ -174,6 +177,8 @@ export interface Artist {
   accentColor: string;
   albumCount: number;
   trackCount: number;
+  /** Ids of albums the artist participates in (incl. collabs via track_artists). */
+  albumIds?: number[];
 }
 
 export type ReleaseKind = "album" | "mix" | "playlist";
