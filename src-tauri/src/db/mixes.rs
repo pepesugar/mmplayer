@@ -316,7 +316,10 @@ fn load_similar_to_preferences(
             WHERE p.system_key = 'favorites' AND t.available = 1
         ),
         seed_artists AS (
-            SELECT DISTINCT artist_id FROM seed_tracks WHERE artist_id IS NOT NULL
+            -- Все участники коллабораций seed-треков, а не только основной.
+            SELECT DISTINCT ta.artist_id
+            FROM track_artists ta
+            JOIN seed_tracks st ON st.id = ta.track_id
         ),
         seed_genres AS (
             SELECT DISTINCT tg.genre_id
@@ -328,7 +331,13 @@ fn load_similar_to_preferences(
         LEFT JOIN track_genres tg ON tg.track_id = t.id
         WHERE t.available = 1
           AND (
-              t.artist_id IN (SELECT artist_id FROM seed_artists)
+              -- Трек совпадает по исполнителю, если хоть один junction-артист
+              -- встречается среди seed-артистов.
+              EXISTS (
+                  SELECT 1 FROM track_artists ta
+                  WHERE ta.track_id = t.id
+                    AND ta.artist_id IN (SELECT artist_id FROM seed_artists)
+              )
               OR tg.genre_id IN (SELECT genre_id FROM seed_genres)
           )
         ORDER BY t.id ASC",
@@ -561,9 +570,10 @@ fn build_artist_fallback_mixes(
     }
 
     let mut stmt = conn.prepare(
-        "SELECT a.id, a.name, COUNT(t.id) AS cnt
+        "SELECT a.id, a.name, COUNT(DISTINCT t.id) AS cnt
          FROM artists a
-         JOIN tracks t ON t.artist_id = a.id
+         JOIN track_artists ta ON ta.artist_id = a.id
+         JOIN tracks t ON t.id = ta.track_id
          WHERE t.available = 1 AND TRIM(a.name) != ''
          GROUP BY a.id, a.name
          ORDER BY cnt DESC, a.id ASC",
@@ -592,10 +602,11 @@ fn build_artist_fallback_mixes(
     let mut result = Vec::with_capacity(pool.len());
     for (artist_id, artist_name, _) in pool {
         let mut tracks_stmt = conn.prepare(
-            "SELECT id, artist_id, album_id
-             FROM tracks
-             WHERE available = 1 AND artist_id = ?1
-             ORDER BY id ASC",
+            "SELECT DISTINCT t.id, t.artist_id, t.album_id
+             FROM tracks t
+             JOIN track_artists ta ON ta.track_id = t.id
+             WHERE t.available = 1 AND ta.artist_id = ?1
+             ORDER BY t.id ASC",
         )?;
         let mut candidates: Vec<CandidateTrack> = tracks_stmt
             .query_map([artist_id], |row| {
@@ -912,5 +923,100 @@ mod tests {
             assert_eq!(mix.subtitle, "Микс по исполнителю");
             assert_eq!(mix.track_ids.len(), 6);
         }
+    }
+
+    /// Коллаб-трек: основной артист — «Alpha», в junction ещё и «Beta».
+    fn insert_collab_track(conn: &Connection, path: &str, title: &str) -> i64 {
+        let rec = TrackRecord {
+            path: path.to_string(),
+            title: title.to_string(),
+            artist: Some("Alpha, Beta".to_string()),
+            artists: Vec::new(),
+            album_artist: Some("Alpha".to_string()),
+            album: Some("Collab Album".to_string()),
+            year: Some(2024),
+            disc_number: Some(1),
+            track_number: Some(1),
+            format: "flac".to_string(),
+            sample_rate: Some(44_100),
+            bit_depth: Some(16),
+            channels: Some(2),
+            duration_ms: 200_000,
+            file_size: 20_000_000,
+            mtime_ms: 1_700_000_000_000,
+            genres: vec!["Rock".to_string()],
+        };
+        upsert_track(conn, &rec, None, None).unwrap().0
+    }
+
+    #[test]
+    fn similar_to_preferences_matches_junction_artists_of_seed_tracks() {
+        let mut conn = mem_db();
+        // Seed: прослушанный коллаб «Alpha, Beta» → seed-артисты Alpha и Beta.
+        let collab = insert_collab_track(&conn, "C:/m/collab.flac", "Collab Song");
+        record_play_event(
+            &mut conn,
+            PlayEvent {
+                track_id: collab,
+                played_at: 1_700_000_000_000,
+                played_ms: 190_000,
+                completed: true,
+            },
+        )
+        .unwrap();
+
+        // Трек, основной артист которого — Beta (junction-участник seed-коллаба),
+        // в другом жанре: совпадение возможно только по исполнителю через junction.
+        let beta_track = insert_track(
+            &conn,
+            "C:/m/beta.flac",
+            "Beta Song",
+            Some("Beta"),
+            Some("Beta Album"),
+            &["Jazz"],
+        );
+
+        let similar = load_similar_to_preferences(&conn, &HashSet::new()).unwrap();
+        let ids: Vec<i64> = similar.iter().map(|c| c.id).collect();
+        assert!(
+            ids.contains(&beta_track),
+            "трек Beta должен матчиться через junction-артиста seed-коллаба"
+        );
+        assert!(ids.contains(&collab), "сам seed-трек тоже кандидат");
+    }
+
+    #[test]
+    fn artist_fallback_mixes_collect_junction_tracks_of_collab_artists() {
+        let conn = mem_db();
+        insert_collab_track(&conn, "C:/m/collab.flac", "Collab Song");
+        let beta_track = insert_track(
+            &conn,
+            "C:/m/beta.flac",
+            "Beta Song",
+            Some("Beta"),
+            Some("Beta Album"),
+            &["Jazz"],
+        );
+        let beta_id = get_or_create_artist(&conn, "Beta").unwrap().unwrap();
+
+        let mixes = build_artist_fallback_mixes(&conn, 20_300, 4).unwrap();
+        let beta_mix = mixes.iter().find(|m| m.id == format!("mix-artist-{beta_id}"));
+        let beta_mix = beta_mix.expect("микс по Beta должен существовать");
+        assert!(
+            beta_mix.track_ids.contains(&beta_track),
+            "собственный трек Beta в его миксе"
+        );
+        // Коллаб-трек приписан Beta через junction, а не только Alpha.
+        let collab: i64 = conn
+            .query_row(
+                "SELECT id FROM tracks WHERE title = 'Collab Song'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            beta_mix.track_ids.contains(&collab),
+            "коллаб-трек должен попасть в микс Beta через junction"
+        );
     }
 }
