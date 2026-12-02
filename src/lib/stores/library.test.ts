@@ -313,4 +313,15 @@ describe("LibraryStore", () => {
     expect(store.deletePlaylist(pl.id)).toBe(true);
     expect(store.playlists.some((p) => p.id === pl.id)).toBe(false);
   });
+
+  it("export/import are no-ops outside the Tauri runtime (no dialogs)", async () => {
+    const store = new LibraryStore();
+    const pl = store.createPlaylist("Экспорт тест")!;
+
+    await expect(store.exportPlaylist(pl.id)).resolves.toBeNull();
+    await expect(store.importPlaylist()).resolves.toBe(false);
+    expect(store.lastImport).toBeNull();
+    // Плейлист не изменился.
+    expect(store.playlists.some((p) => p.id === pl.id)).toBe(true);
+  });
 });

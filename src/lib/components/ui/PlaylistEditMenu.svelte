@@ -18,7 +18,7 @@
       return `left: ${playlistEditStore.anchorX}px; top: ${playlistEditStore.anchorY}px;`;
     }
     const width = 236;
-    const height = 208;
+    const height = 248;
     const left = Math.max(
       12,
       Math.min(playlistEditStore.anchorX, window.innerWidth - width - 12)
@@ -53,6 +53,12 @@
   function handleDelete() {
     if (!playlist) return;
     playlistEditStore.requestDelete(playlist.id);
+  }
+
+  async function handleExport() {
+    if (!playlist) return;
+    playlistEditStore.close();
+    await libraryStore.exportPlaylist(playlist.id);
   }
 </script>
 
@@ -117,6 +123,17 @@
           Убрать обложку
         </button>
       {/if}
+
+      <button
+        type="button"
+        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-white/8"
+        style="color: var(--md-sys-color-on-surface);"
+        onclick={handleExport}
+        role="menuitem"
+      >
+        <Icon name="file_download" size={19} class="shrink-0 opacity-80" />
+        Экспорт в M3U8…
+      </button>
 
       <button
         type="button"

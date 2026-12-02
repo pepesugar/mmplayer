@@ -124,6 +124,15 @@ export interface MixItem {
   trackIds: number[];
 }
 
+/** Результат импорта плейлиста из M3U8 (команда import_playlist). */
+export interface ImportPlaylistResult {
+  playlist: PlaylistItem;
+  /** Сколько путей удалось сопоставить с треками фонотеки. */
+  resolved: number;
+  /** Сколько путей не найдено в фонотеке (пропущены). */
+  skipped: number;
+}
+
 // ---------------------------------------------------------------------------
 // Frontend UI domain models
 // ---------------------------------------------------------------------------

@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type {
   DspState,
   Folder,
+  ImportPlaylistResult,
   LibraryStats,
   MixItem,
   PlaybackProgressPayload,
@@ -144,6 +145,21 @@ export async function setPlaylistCover(
 
 export async function clearPlaylistCover(playlistId: number): Promise<void> {
   await invoke<void>("clear_playlist_cover", { playlistId });
+}
+
+/** Экспортировать плейлист в файл M3U8. Возвращает число треков. */
+export async function exportPlaylist(
+  playlistId: number,
+  targetPath: string
+): Promise<number> {
+  return invoke<number>("export_playlist", { playlistId, targetPath });
+}
+
+/** Импортировать плейлист из файла M3U8. */
+export async function importPlaylist(
+  sourcePath: string
+): Promise<ImportPlaylistResult> {
+  return invoke<ImportPlaylistResult>("import_playlist", { sourcePath });
 }
 
 export async function onScanProgress(

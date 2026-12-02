@@ -5,7 +5,9 @@ import {
   createPlaylist as ipcCreatePlaylist,
   clearPlaylistCover as ipcClearPlaylistCover,
   deletePlaylist as ipcDeletePlaylist,
+  exportPlaylist as ipcExportPlaylist,
   getMixes as ipcGetMixes,
+  importPlaylist as ipcImportPlaylist,
   isTauriRuntime,
   listFavoriteAlbums as ipcListFavoriteAlbums,
   listFolders as ipcListFolders,
@@ -46,6 +48,7 @@ import type {
   MediaFolder,
   Mix,
   Playlist,
+  PlaylistItem,
   ReleaseKind,
   ReleaseView,
   ScanResult,
@@ -159,6 +162,8 @@ export class LibraryStore {
 
   loading = $state<boolean>(false);
   error = $state<string | null>(null);
+  /** Итог последнего импорта M3U8 (для плашки со статистикой в PlaylistsView). */
+  lastImport = $state<{ resolved: number; skipped: number } | null>(null);
 
   activeSection = $state<LibrarySection>("home");
   sidebarExpanded = $state<boolean>(false);
@@ -264,7 +269,6 @@ export class LibraryStore {
       this.artists = built.artists;
       this.mixes = mapMixItemsToMixes(rawMixes, built.tracks);
 
-      const trackById = new Map(built.tracks.map((t) => [t.id, t]));
       const favCover = makeFavoritesCover();
       this.playlists = rawPlaylists.map((p) => {
         if (p.isFavorites) {
@@ -281,32 +285,10 @@ export class LibraryStore {
             createdAt: p.createdAt,
           };
         }
-        const visuals = resolvePlaylistCover(
-          String(p.id),
-          p.name,
-          p.trackIds,
-          trackById
-        );
         // Пользовательская обложка (файл в каталоге covers) перекрывает коллаж.
-        const customCoverUrl =
-          p.coverPath && coverUrlResolver
-            ? coverUrlResolver(p.coverPath)
-            : null;
-        return {
-          id: `pl-${p.id}`,
-          dbId: p.id,
-          name: p.name,
-          subtitle: "Локальный плейлист",
-          coverUrl: customCoverUrl ?? visuals.coverUrl,
-          coverUrls: visuals.coverUrls,
-          customCoverUrl,
-          accentColor: visuals.accentColor,
-          trackIds: p.trackIds,
-          isFavorite: false,
-          isFavorites: false,
-          createdAt: p.createdAt,
-        };
+        return this.mapUserPlaylistItem(p, coverUrlResolver);
       });
+
 
       const prevFolderById = new Map(this.folders.map((f) => [f.id, f]));
       this.folders = rawFolders.map((f) => {
@@ -844,6 +826,86 @@ export class LibraryStore {
     return false;
   }
 
+  /**
+   * Маппинг PlaylistItem из бэкенда в доменную модель плейлиста (общий для
+   * загрузки библиотеки и импорта M3U8): пользовательская обложка перекрывает
+   * коллаж из треков.
+   */
+  private mapUserPlaylistItem(
+    p: PlaylistItem,
+    coverUrlResolver: ((path: string) => string | null) | null
+  ): Playlist {
+    const trackById = new Map(this.tracks.map((t) => [t.id, t]));
+    const visuals = resolvePlaylistCover(String(p.id), p.name, p.trackIds, trackById);
+    const customCoverUrl =
+      p.coverPath && coverUrlResolver ? coverUrlResolver(p.coverPath) : null;
+    return {
+      id: `pl-${p.id}`,
+      dbId: p.id,
+      name: p.name,
+      subtitle: "Локальный плейлист",
+      coverUrl: customCoverUrl ?? visuals.coverUrl,
+      coverUrls: visuals.coverUrls,
+      customCoverUrl,
+      accentColor: visuals.accentColor,
+      trackIds: p.trackIds,
+      isFavorite: false,
+      isFavorites: false,
+      createdAt: p.createdAt,
+    };
+  }
+
+  /**
+   * Экспортировать плейлист в файл M3U8. Диалог сохранения открывается здесь,
+   * чтобы UI не зависел от деталей файловой системы. Возвращает число
+   * записанных треков или null (отменённый диалог / плейлист не найден).
+   */
+  async exportPlaylist(playlistId: string): Promise<number | null> {
+    const target = this.playlists.find((p) => p.id === playlistId);
+    if (!target) return null;
+
+    const targetPath = await api.pickM3uSavePath(target.name);
+    if (!targetPath || target.dbId === undefined) return null;
+
+    try {
+      const count = await ipcExportPlaylist(target.dbId, targetPath);
+      this.error = null;
+      return count;
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : String(err);
+      return null;
+    }
+  }
+
+  /**
+   * Импортировать плейлист из файла M3U8. Имя плейлиста берётся из имени
+   * файла; пути сопоставляются с фонотекой на бэкенде. Возвращает true,
+   * если плейлист создан (детали — в lastImport).
+   */
+  async importPlaylist(): Promise<boolean> {
+    if (!isTauriRuntime()) return false;
+
+    const sourcePath = await api.pickM3uOpenPath();
+    if (!sourcePath) return false;
+
+    try {
+      const result = await ipcImportPlaylist(sourcePath);
+      const exists = this.playlists.some((p) => p.dbId === result.playlist.id);
+      if (!exists) {
+        this.playlists = [
+          ...this.playlists,
+          this.mapUserPlaylistItem(result.playlist, defaultCoverUrlResolver()),
+        ];
+      }
+      this.lastImport = { resolved: result.resolved, skipped: result.skipped };
+      this.error = null;
+      return true;
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : String(err);
+      return false;
+    }
+  }
+
   /** Убрать пользовательскую обложку — вернуться к коллажу из треков. */
   clearPlaylistCover(playlistId: string): boolean {
     const target = this.playlists.find((p) => p.id === playlistId);
@@ -875,7 +937,6 @@ export class LibraryStore {
     }
     return false;
   }
-
   async addFolder(): Promise<void> {
     this.error = null;
     const path = await api.pickFolderPath();
