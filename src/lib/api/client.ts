@@ -44,6 +44,20 @@ export const api = {
     return `D:\\Music\\Collection_${stamp}`;
   },
 
+  /** Выбрать файл изображения для обложки плейлиста (jpg/png/webp). */
+  async pickCoverImage(): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const selected = await open({
+      multiple: false,
+      title: "Выберите изображение обложки",
+      filters: [
+        { name: "Изображения", extensions: ["jpg", "jpeg", "png", "webp"] },
+      ],
+    });
+    return typeof selected === "string" ? selected : null;
+  },
+
   async saveThemeMode(mode: ThemeMode): Promise<void> {
     if (typeof localStorage !== "undefined") {
       localStorage.setItem("mmplayer.themeMode", mode);

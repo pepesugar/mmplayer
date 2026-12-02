@@ -4,6 +4,7 @@
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
+  import { playlistEditStore } from "$lib/stores/playlistEdit.svelte";
   import { pluralize } from "$lib/utils/format";
 
   const playlists = $derived(libraryStore.playlists);
@@ -98,6 +99,10 @@
             onOpen={() => openPlaylist(playlist.id)}
             onPlay={() => playPlaylist(playlist.id, false)}
             onShuffle={() => playPlaylist(playlist.id, true)}
+            onContextMenu={(event) => {
+              if (playlist.isFavorites) return;
+              playlistEditStore.open(playlist.id, event);
+            }}
           />
         {/each}
       </div>

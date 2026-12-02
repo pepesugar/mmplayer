@@ -8,6 +8,8 @@
   import QueuePanel from "$lib/components/player/QueuePanel.svelte";
   import AddToPlaylistMenu from "$lib/components/ui/AddToPlaylistMenu.svelte";
   import HeroCoverOverlay from "$lib/components/ui/HeroCoverOverlay.svelte";
+  import PlaylistEditDialogs from "$lib/components/ui/PlaylistEditDialogs.svelte";
+  import PlaylistEditMenu from "$lib/components/ui/PlaylistEditMenu.svelte";
   import TrackContextMenu from "$lib/components/ui/TrackContextMenu.svelte";
   import AlbumsView from "$lib/components/views/AlbumsView.svelte";
   import ArtistsView from "$lib/components/views/ArtistsView.svelte";
@@ -61,6 +63,8 @@
 <AudioPanel />
 <AddToPlaylistMenu />
 <TrackContextMenu />
+<PlaylistEditMenu />
+<PlaylistEditDialogs />
 <HeroCoverOverlay />
 
 {#if playerStore.lastError}
