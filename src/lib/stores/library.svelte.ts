@@ -3,6 +3,8 @@ import {
   addFolder as ipcAddFolder,
   addTrackToPlaylist as ipcAddTrackToPlaylist,
   createPlaylist as ipcCreatePlaylist,
+  clearPlaylistCover as ipcClearPlaylistCover,
+  deletePlaylist as ipcDeletePlaylist,
   getMixes as ipcGetMixes,
   isTauriRuntime,
   listFavoriteAlbums as ipcListFavoriteAlbums,
@@ -12,9 +14,11 @@ import {
   onScanProgress,
   removeFolder as ipcRemoveFolder,
   removeTrackFromPlaylist as ipcRemoveTrackFromPlaylist,
+  renamePlaylist as ipcRenamePlaylist,
   resetLibrary as ipcResetLibrary,
   scanFolder as ipcScanFolder,
   searchTracks as ipcSearchTracks,
+  setPlaylistCover as ipcSetPlaylistCover,
   toggleFavoriteAlbum as ipcToggleFavoriteAlbum,
   toggleFavoriteTrack as ipcToggleFavoriteTrack,
 } from "$lib/api";
@@ -233,6 +237,7 @@ export class LibraryStore {
     if (!isTauriRuntime()) return;
     this.loading = true;
     this.error = null;
+    const coverUrlResolver = defaultCoverUrlResolver();
     try {
       const [rawFolders, rawTracks, rawPlaylists, rawFavAlbumIds, rawMixes] =
         await Promise.all([
@@ -252,7 +257,7 @@ export class LibraryStore {
         rawTracks,
         favTrackIds,
         favAlbumIds,
-        defaultCoverUrlResolver()
+        coverUrlResolver
       );
       this.tracks = built.tracks;
       this.albums = built.albums;
@@ -282,13 +287,19 @@ export class LibraryStore {
           p.trackIds,
           trackById
         );
+        // Пользовательская обложка (файл в каталоге covers) перекрывает коллаж.
+        const customCoverUrl =
+          p.coverPath && coverUrlResolver
+            ? coverUrlResolver(p.coverPath)
+            : null;
         return {
           id: `pl-${p.id}`,
           dbId: p.id,
           name: p.name,
           subtitle: "Локальный плейлист",
-          coverUrl: visuals.coverUrl,
+          coverUrl: customCoverUrl ?? visuals.coverUrl,
           coverUrls: visuals.coverUrls,
+          customCoverUrl,
           accentColor: visuals.accentColor,
           trackIds: p.trackIds,
           isFavorite: false,
@@ -644,7 +655,8 @@ export class LibraryStore {
     return {
       ...playlist,
       trackIds: nextTrackIds,
-      coverUrl: visuals.coverUrl,
+      // Пользовательская обложка не сбрасывается при изменении состава треков.
+      coverUrl: playlist.customCoverUrl ?? visuals.coverUrl,
       coverUrls: visuals.coverUrls,
       accentColor: visuals.accentColor,
     };
@@ -761,6 +773,107 @@ export class LibraryStore {
         });
     }
     return created;
+  }
+
+  /** Переименовать плейлист (оптимистично; откат при ошибке IPC). */
+  renamePlaylist(playlistId: string, newName: string): boolean {
+    const target = this.playlists.find((p) => p.id === playlistId);
+    if (!target || target.isFavorites) return false;
+    const trimmed = newName.trim();
+    if (!trimmed) return false;
+
+    const prevPlaylist = target;
+    this.playlists = this.playlists.map((p) =>
+      p.id === playlistId ? { ...p, name: trimmed } : p
+    );
+
+    if (isTauriRuntime() && target.dbId !== undefined) {
+      const dbId = target.dbId;
+      void ipcRenamePlaylist(dbId, trimmed).catch((err) => {
+        this.playlists = this.playlists.map((p) =>
+          p.id === playlistId ? prevPlaylist : p
+        );
+        this.error = err instanceof Error ? err.message : String(err);
+      });
+    }
+    return true;
+  }
+
+  /** Удалить плейлист (оптимистично; восстановление при ошибке IPC). */
+  deletePlaylist(playlistId: string): boolean {
+    const target = this.playlists.find((p) => p.id === playlistId);
+    if (!target || target.isFavorites) return false;
+
+    const prevPlaylists = this.playlists;
+    this.playlists = this.playlists.filter((p) => p.id !== playlistId);
+
+    if (isTauriRuntime() && target.dbId !== undefined) {
+      const dbId = target.dbId;
+      void ipcDeletePlaylist(dbId).catch((err) => {
+        this.playlists = prevPlaylists;
+        this.error = err instanceof Error ? err.message : String(err);
+      });
+    }
+    return true;
+  }
+
+  /**
+   * Установить пользовательскую обложку плейлиста. Копирование в каталог
+   * covers выполняет бэкенд; итоговый asset:// URL приходит в ответе IPC.
+   */
+  setPlaylistCover(playlistId: string, imagePath: string): boolean {
+    const target = this.playlists.find((p) => p.id === playlistId);
+    if (!target || target.isFavorites) return false;
+
+    if (isTauriRuntime() && target.dbId !== undefined) {
+      const dbId = target.dbId;
+      void ipcSetPlaylistCover(dbId, imagePath)
+        .then((coverPath) => {
+          const customCoverUrl = convertFileSrc(coverPath);
+          this.playlists = this.playlists.map((p) =>
+            p.id === playlistId
+              ? { ...p, coverUrl: customCoverUrl, customCoverUrl }
+              : p
+          );
+        })
+        .catch((err) => {
+          this.error = err instanceof Error ? err.message : String(err);
+        });
+      return true;
+    }
+    return false;
+  }
+
+  /** Убрать пользовательскую обложку — вернуться к коллажу из треков. */
+  clearPlaylistCover(playlistId: string): boolean {
+    const target = this.playlists.find((p) => p.id === playlistId);
+    if (!target || target.isFavorites) return false;
+
+    if (isTauriRuntime() && target.dbId !== undefined) {
+      const dbId = target.dbId;
+      const prevPlaylist = target;
+      const trackById = new Map(this.tracks.map((t) => [t.id, t]));
+      const visuals = resolvePlaylistCover(
+        String(dbId),
+        target.name,
+        target.trackIds,
+        trackById
+      );
+      // Оптимистично возвращаем коллаж.
+      this.playlists = this.playlists.map((p) =>
+        p.id === playlistId
+          ? { ...p, coverUrl: visuals.coverUrl, customCoverUrl: null }
+          : p
+      );
+      void ipcClearPlaylistCover(dbId).catch((err) => {
+        this.playlists = this.playlists.map((p) =>
+          p.id === playlistId ? prevPlaylist : p
+        );
+        this.error = err instanceof Error ? err.message : String(err);
+      });
+      return true;
+    }
+    return false;
   }
 
   async addFolder(): Promise<void> {

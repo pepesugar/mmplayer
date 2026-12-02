@@ -9,6 +9,7 @@
     { id: "tracks", label: "Треки", icon: "music_note" },
     { id: "albums", label: "Альбомы", icon: "album" },
     { id: "artists", label: "Исполнители", icon: "person" },
+    { id: "playlists", label: "Плейлисты", icon: "library_music" },
   ];
 
   const expanded = $derived(libraryStore.sidebarExpanded);

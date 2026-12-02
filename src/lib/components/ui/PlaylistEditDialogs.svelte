@@ -1,0 +1,167 @@
+<script lang="ts">
+  import { fade } from "svelte/transition";
+  import { scale } from "svelte/transition";
+  import Icon from "$lib/components/ui/Icon.svelte";
+  import { libraryStore } from "$lib/stores/library.svelte";
+  import { modalStore } from "$lib/stores/modal.svelte";
+  import { playlistEditStore } from "$lib/stores/playlistEdit.svelte";
+
+  const renamedPlaylist = $derived(
+    playlistEditStore.renameFor === null
+      ? null
+      : libraryStore.playlists.find((p) => p.id === playlistEditStore.renameFor) ??
+          null
+  );
+  const deletedPlaylist = $derived(
+    playlistEditStore.confirmDeleteFor === null
+      ? null
+      : libraryStore.playlists.find((p) => p.id === playlistEditStore.confirmDeleteFor) ??
+          null
+  );
+
+  let renameValue = $state("");
+  let renameInput = $state<HTMLInputElement | null>(null);
+
+  // При открытии диалога переименования подставляем текущее имя.
+  $effect(() => {
+    if (renamedPlaylist && playlistEditStore.renameFor) {
+      renameValue = renamedPlaylist.name;
+      queueMicrotask(() => {
+        renameInput?.focus();
+        renameInput?.select();
+      });
+    }
+  });
+
+  function submitRename(event: SubmitEvent) {
+    event.preventDefault();
+    const playlistId = playlistEditStore.renameFor;
+    if (!playlistId) return;
+    libraryStore.renamePlaylist(playlistId, renameValue);
+    playlistEditStore.closeRename();
+  }
+
+  function confirmDelete() {
+    const playlistId = playlistEditStore.confirmDeleteFor;
+    if (!playlistId) return;
+    libraryStore.deletePlaylist(playlistId);
+    playlistEditStore.closeDelete();
+    // Если удалённый плейлист открыт в модалке релиза — закрываем её.
+    const top = modalStore.current;
+    if (
+      top?.type === "release" &&
+      top.kind === "playlist" &&
+      top.releaseId === playlistId
+    ) {
+      modalStore.close();
+    }
+  }
+</script>
+
+{#if renamedPlaylist}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="fixed inset-0 z-[60] flex items-center justify-center bg-black/45"
+    in:fade={{ duration: 140 }}
+    out:fade={{ duration: 120 }}
+    onclick={() => playlistEditStore.closeRename()}
+  >
+    <div
+      class="w-[360px] max-w-[calc(100vw-48px)] rounded-3xl border p-6 shadow-2xl"
+      style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
+      in:scale={{ duration: 170, start: 0.94 }}
+      out:scale={{ duration: 120, start: 0.96 }}
+      onclick={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-label="Переименовать плейлист"
+      tabindex="-1"
+    >
+      <h3 class="mb-4 text-base font-semibold" style="color: var(--md-sys-color-on-surface);">
+        Переименовать плейлист
+      </h3>
+      <form onsubmit={submitRename}>
+        <input
+          bind:this={renameInput}
+          bind:value={renameValue}
+          type="text"
+          maxlength="80"
+          required
+          class="mb-5 w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none"
+          style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
+          aria-label="Новое название плейлиста"
+        />
+        <div class="flex justify-end gap-2">
+          <button
+            type="button"
+            class="rounded-full px-4 py-2 text-sm font-semibold transition-colors hover:bg-white/8"
+            style="color: var(--md-sys-color-primary);"
+            onclick={() => playlistEditStore.closeRename()}
+          >
+            Отмена
+          </button>
+          <button
+            type="submit"
+            class="rounded-full px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-40"
+            style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
+            disabled={!renameValue.trim()}
+          >
+            Сохранить
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+{/if}
+
+{#if deletedPlaylist}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="fixed inset-0 z-[60] flex items-center justify-center bg-black/45"
+    in:fade={{ duration: 140 }}
+    out:fade={{ duration: 120 }}
+    onclick={() => playlistEditStore.closeDelete()}
+  >
+    <div
+      class="w-[360px] max-w-[calc(100vw-48px)] rounded-3xl border p-6 shadow-2xl"
+      style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
+      in:scale={{ duration: 170, start: 0.94 }}
+      out:scale={{ duration: 120, start: 0.96 }}
+      onclick={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-label="Удалить плейлист"
+      tabindex="-1"
+    >
+      <div class="mb-4 flex items-start gap-3">
+        <Icon name="delete" size={22} class="mt-0.5 shrink-0" />
+        <div class="min-w-0">
+          <h3 class="text-base font-semibold" style="color: var(--md-sys-color-on-surface);">
+            Удалить плейлист?
+          </h3>
+          <p class="mt-1.5 text-sm" style="color: var(--md-sys-color-on-surface-variant);">
+            «{deletedPlaylist.name}» и все треки в нём будут удалены безвозвратно.
+          </p>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button
+          type="button"
+          class="rounded-full px-4 py-2 text-sm font-semibold transition-colors hover:bg-white/8"
+          style="color: var(--md-sys-color-primary);"
+          onclick={() => playlistEditStore.closeDelete()}
+        >
+          Отмена
+        </button>
+        <button
+          type="button"
+          class="rounded-full px-4 py-2 text-sm font-semibold transition-colors"
+          style="background-color: var(--md-sys-color-error); color: var(--md-sys-color-on-error);"
+          onclick={confirmDelete}
+        >
+          Удалить
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}

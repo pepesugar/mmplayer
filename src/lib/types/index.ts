@@ -109,6 +109,8 @@ export interface PlaylistItem {
   name: string;
   isFavorites: boolean;
   trackIds: number[];
+  /** Пользовательская обложка (путь внутри каталога covers) или null — коллаж из треков. */
+  coverPath: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -207,6 +209,8 @@ export interface Playlist {
   coverUrl: string | null;
   /** Up to 4 unique real track cover URLs for 2×2 collage rendering. */
   coverUrls?: string[];
+  /** Пользовательская обложка (asset:// URL из cover_path БД) — перекрывает коллаж. */
+  customCoverUrl?: string | null;
   accentColor: string;
   trackIds: number[];
   isFavorite: boolean;
@@ -251,7 +255,7 @@ export interface TrackLyrics {
 export type ThemeMode = "system" | "light" | "dark";
 export type DynamicColorScope = "accent" | "full";
 export type LibraryViewMode = "grid" | "list";
-export type LibrarySection = "home" | "tracks" | "albums" | "artists";
+export type LibrarySection = "home" | "tracks" | "albums" | "artists" | "playlists";
 
 export interface TrackAudioInfo {
   trackId: number;

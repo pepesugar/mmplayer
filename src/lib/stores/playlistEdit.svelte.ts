@@ -1,0 +1,52 @@
+/**
+ * Состояние меню управления плейлистом (переименовать / обложка / удалить)
+ * и связанных диалогов: переименование и подтверждение удаления.
+ */
+export class PlaylistEditStore {
+  playlistId = $state<string | null>(null);
+  anchorX = $state<number>(0);
+  anchorY = $state<number>(0);
+
+  /** Плейлист, для которого открыт диалог переименования. */
+  renameFor = $state<string | null>(null);
+  /** Плейлист, для которого открыто подтверждение удаления. */
+  confirmDeleteFor = $state<string | null>(null);
+
+  isOpen = $derived(this.playlistId !== null);
+
+  open(playlistId: string, event?: MouseEvent): void {
+    this.playlistId = playlistId;
+    if (event) {
+      const rect = (event.currentTarget as HTMLElement | null)?.getBoundingClientRect();
+      this.anchorX = rect ? rect.left : event.clientX;
+      this.anchorY = rect ? rect.bottom + 8 : event.clientY + 8;
+    } else {
+      this.anchorX = 280;
+      this.anchorY = 200;
+    }
+  }
+
+  close(): void {
+    this.playlistId = null;
+  }
+
+  openRename(playlistId: string): void {
+    this.renameFor = playlistId;
+    this.close();
+  }
+
+  requestDelete(playlistId: string): void {
+    this.confirmDeleteFor = playlistId;
+    this.close();
+  }
+
+  closeRename(): void {
+    this.renameFor = null;
+  }
+
+  closeDelete(): void {
+    this.confirmDeleteFor = null;
+  }
+}
+
+export const playlistEditStore = new PlaylistEditStore();

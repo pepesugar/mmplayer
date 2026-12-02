@@ -7,6 +7,7 @@
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
+  import { playlistEditStore } from "$lib/stores/playlistEdit.svelte";
   import { trackMenuStore } from "$lib/stores/trackMenu.svelte";
   import type { FavoritesTab, ReleaseKind } from "$lib/types";
   import { formatDuration, pluralize } from "$lib/utils/format";
@@ -42,6 +43,9 @@
     });
     return { destroy: cleanup };
   }
+
+  /** Пользовательский плейлист: доступны меню управления и смена обложки. */
+  const isEditablePlaylist = $derived(kind === "playlist" && !isFavorites);
 </script>
 
 {#if release}
@@ -50,7 +54,7 @@
     <div class="flex flex-col items-center text-center">
       <div
         use:bindHeroTarget
-        class="aspect-square w-64 overflow-hidden rounded-3xl border shadow-lg"
+        class="group relative aspect-square w-64 overflow-hidden rounded-3xl border shadow-lg"
         style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant); visibility: {coverHidden ? 'hidden' : 'visible'};"
       >
         <CoverArt
@@ -61,6 +65,18 @@
           placeholderSize={64}
           loading="eager"
         />
+        {#if isEditablePlaylist}
+          <button
+            type="button"
+            class="absolute right-2.5 bottom-2.5 flex h-9 w-9 items-center justify-center rounded-xl opacity-0 shadow-lg transition-all duration-200 group-hover:opacity-100"
+            style="background-color: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);"
+            onclick={(e) => playlistEditStore.open(release.id, e)}
+            title="Управление плейлистом"
+            aria-label="Управление плейлистом"
+          >
+            <Icon name="more_vert" size={19} />
+          </button>
+        {/if}
       </div>
 
       <div class="mt-4 flex w-full max-w-[270px] items-center justify-center gap-2">
@@ -83,6 +99,18 @@
             aria-label="Добавить релиз в избранное"
           >
             <Icon name="favorite" filled={release.isFavorite} size={20} />
+          </button>
+        {/if}
+        {#if isEditablePlaylist}
+          <button
+            type="button"
+            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+            style="color: var(--md-sys-color-on-surface-variant);"
+            onclick={(e) => playlistEditStore.open(release.id, e)}
+            title="Управление плейлистом"
+            aria-label="Управление плейлистом"
+          >
+            <Icon name="more_vert" size={20} />
           </button>
         {/if}
       </div>

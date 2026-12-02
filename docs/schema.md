@@ -2,7 +2,7 @@
 
 - **Файл:** [`src-tauri/src/db/schema.sql`](../src-tauri/src/db/schema.sql)
 - **Движок:** SQLite 3 с расширением **FTS5**
-- **Версия схемы:** 4 (см. таблицу `schema_version`)
+- **Версия схемы:** 5 (см. таблицу `schema_version`)
 - **Применение:** скрипт исполняется Rust-бэкендом (`rusqlite`) при первом запуске; идемпотентен — все объекты создаются с `IF NOT EXISTS`.
 
 ## Соглашения
@@ -74,6 +74,7 @@ Creator, ...) + пользовательский (settings `artist_split_excepti
 
 ### `playlists`, `playlist_tracks`
 Ручные плейлисты (опциональный сценарий): `playlists.name` (UNIQUE NOCASE), `playlist_tracks` — позиция в очереди с `UNIQUE (playlist_id, position)`, оба FK CASCADE.
+- `cover_path` (v5): `TEXT` — пользовательская обложка плейлиста, абсолютный путь к копии изображения внутри каталога `covers/playlists` (файл `pl-{id}-{hash}.{ext}` создаётся командой `set_playlist_cover`); `NULL` — обложка-коллаж из треков плейлиста. Системный плейлист «Избранное» (`system_key = 'favorites'`) защищён от удаления, переименования и смены обложки; его обложка с сердцем генерируется на фронте (`makeFavoritesCover`).
 
 ### `play_events`
 Журнал прослушиваний: `track_id` (FK CASCADE), `played_at`, `played_ms`, `completed` (0/1 — флаг «дослушано», важен для «7 главных альбомов»).

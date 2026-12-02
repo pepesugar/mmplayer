@@ -81,6 +81,10 @@ pub fn run() {
             commands::create_playlist,
             commands::add_track_to_playlist,
             commands::remove_track_from_playlist,
+            commands::delete_playlist,
+            commands::rename_playlist,
+            commands::set_playlist_cover,
+            commands::clear_playlist_cover,
 
             // Плеер (задача 3.4).
             commands::play_tracks,

@@ -464,6 +464,152 @@ pub fn remove_track_from_playlist(
 }
 
 // ---------------------------------------------------------------------------
+// Плейлисты: удаление, переименование, обложки (задача 8)
+// ---------------------------------------------------------------------------
+
+/// Каталог пользовательских обложек плейлистов: app_data_dir/covers/playlists.
+fn playlist_covers_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("не удалось получить каталог данных: {e}"))?
+        .join("covers")
+        .join("playlists");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("каталог обложек плейлистов: {e}"))?;
+    Ok(dir)
+}
+
+/// Разрешённые расширения изображения пользовательской обложки.
+fn cover_image_ext(path: &std::path::Path) -> Result<&'static str, String> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .ok_or_else(|| "у файла обложки нет расширения".to_string())?;
+    match ext.as_str() {
+        "jpg" | "jpeg" => Ok("jpg"),
+        "png" => Ok("png"),
+        "webp" => Ok("webp"),
+        _ => Err(format!(
+            "формат обложки «{ext}» не поддерживается (jpg, png, webp)"
+        )),
+    }
+}
+
+/// Удалить файлы обложек плейлистов (best effort, пропуски не прерывают операцию).
+fn delete_playlist_cover_files(paths: Vec<PathBuf>) {
+    for path in paths {
+        if let Err(e) = std::fs::remove_file(&path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("не удалось удалить обложку плейлиста {}: {e}", path.display());
+            }
+        }
+    }
+}
+
+/// Удалить пользовательский плейлист (системный «Избранное» — запрещено).
+#[tauri::command]
+pub fn delete_playlist(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    playlist_id: i64,
+) -> Result<(), String> {
+    let old_covers = with_conn(&state, |conn| {
+        let old_cover =
+            db::delete_playlist(conn, playlist_id).map_err(|e| e.to_string())?;
+        let dir = playlist_covers_dir(&app)?;
+        Ok(vec![old_cover]
+            .into_iter()
+            .flatten()
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.starts_with(&dir))
+            .collect::<Vec<_>>())
+    })?;
+    delete_playlist_cover_files(old_covers);
+    Ok(())
+}
+
+/// Переименовать плейлист (системный «Избранное» — запрещено).
+#[tauri::command]
+pub fn rename_playlist(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+    new_name: String,
+) -> Result<(), String> {
+    with_conn(&state, |conn| {
+        db::rename_playlist(conn, playlist_id, &new_name).map_err(|e| e.to_string())
+    })
+}
+
+/// Установить пользовательскую обложку плейлиста: копия изображения кладётся в
+/// covers/playlists, БД хранит абсолютный путь. Возвращает новый путь.
+#[tauri::command]
+pub fn set_playlist_cover(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    playlist_id: i64,
+    image_path: String,
+) -> Result<String, String> {
+    let source = std::path::PathBuf::from(&image_path);
+    if !source.is_file() {
+        return Err(format!("файл обложки не найден: {image_path}"));
+    }
+    let ext = cover_image_ext(&source)?;
+    let bytes = std::fs::read(&source).map_err(|e| format!("чтение обложки: {e}"))?;
+    if bytes.is_empty() {
+        return Err("файл обложки пуст".into());
+    }
+
+    // Имя содержит хэш содержимого: WebView не кэширует старый файл по одному
+    // и тому же URL при смене картинки.
+    let covers_dir = playlist_covers_dir(&app)?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash(&bytes, &mut hasher);
+    let target = covers_dir.join(format!("pl-{playlist_id}-{:x}.{ext}", std::hash::Hasher::finish(&hasher)));
+    std::fs::write(&target, &bytes).map_err(|e| format!("запись обложки: {e}"))?;
+
+    let old_paths = with_conn(&state, |conn| {
+        let old_cover = db::set_playlist_cover_path(
+            conn,
+            playlist_id,
+            &target.to_string_lossy(),
+        )
+        .map_err(|e| e.to_string())?;
+        let mut paths: Vec<PathBuf> = Vec::new();
+        if let Some(old) = old_cover {
+            let old = std::path::PathBuf::from(old);
+            if old != target && old.starts_with(&covers_dir) {
+                paths.push(old);
+            }
+        }
+        Ok(paths)
+    })?;
+    delete_playlist_cover_files(old_paths);
+    Ok(target.to_string_lossy().to_string())
+}
+
+/// Убрать пользовательскую обложку плейлиста (вернуться к коллажу из треков).
+#[tauri::command]
+pub fn clear_playlist_cover(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    playlist_id: i64,
+) -> Result<(), String> {
+    let covers_dir = playlist_covers_dir(&app)?;
+    let old_paths = with_conn(&state, |conn| {
+        let old_cover =
+            db::clear_playlist_cover_path(conn, playlist_id).map_err(|e| e.to_string())?;
+        Ok(old_cover
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.starts_with(&covers_dir))
+            .into_iter()
+            .collect::<Vec<_>>())
+    })?;
+    delete_playlist_cover_files(old_paths);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // Плеер (задача 3.4)
 // ---------------------------------------------------------------------------
 

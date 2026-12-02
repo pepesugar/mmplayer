@@ -14,7 +14,7 @@ pub mod schema {
     pub const SQL: &str = include_str!("schema.sql");
 }
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::Duration;
@@ -52,6 +52,7 @@ pub fn init(conn: &Connection) -> Result<(), rusqlite::Error> {
     migrate_v2(conn)?;
     migrate_v3(conn)?;
     migrate_v4(conn)?;
+    migrate_v5(conn)?;
     Ok(())
 }
 
@@ -298,6 +299,32 @@ fn migrate_v4(conn: &Connection) -> Result<(), rusqlite::Error> {
         [],
     )?;
     tx.commit()?;
+    Ok(())
+}
+
+/// Миграция до схемы v5: колонка `playlists.cover_path` — пользовательская
+/// обложка плейлиста (путь к копии изображения в каталоге covers).
+///
+/// Условие запуска — ОТСУТСТВИЕ колонки (а не строка в `schema_version`):
+/// `schema.sql` выполняется раньше миграций и уже проставляет отметку v5
+/// (см. комментарий migrate_v4). Идемпотентность обеспечивается проверкой колонки.
+fn migrate_v5(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let has_cover_path = {
+        let mut stmt = conn.prepare("PRAGMA table_info(playlists)")?;
+        let cols: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        cols.iter().any(|c| c == "cover_path")
+    };
+    if has_cover_path {
+        return Ok(());
+    }
+    conn.execute("ALTER TABLE playlists ADD COLUMN cover_path TEXT", [])?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version, applied_at)
+         VALUES (5, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+        [],
+    )?;
     Ok(())
 }
 
@@ -1257,6 +1284,8 @@ pub struct PlaylistItem {
     pub name: String,
     pub is_favorites: bool,
     pub track_ids: Vec<i64>,
+    /// Пользовательская обложка (путь внутри каталога covers) или NULL — коллаж из треков.
+    pub cover_path: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -1320,11 +1349,11 @@ fn load_playlist_track_ids(
 pub fn list_playlists(conn: &Connection) -> Result<Vec<PlaylistItem>, rusqlite::Error> {
     ensure_favorites_playlist(conn)?;
     let mut stmt = conn.prepare(
-        "SELECT id, name, system_key, created_at, updated_at
+        "SELECT id, name, system_key, cover_path, created_at, updated_at
          FROM playlists
          ORDER BY CASE WHEN system_key = ?1 THEN 0 ELSE 1 END, created_at DESC, id DESC",
     )?;
-    let raw: Vec<(i64, String, Option<String>, String, String)> = stmt
+    let raw: Vec<(i64, String, Option<String>, Option<String>, String, String)> = stmt
         .query_map([FAVORITES_SYSTEM_KEY], |row| {
             Ok((
                 row.get(0)?,
@@ -1332,12 +1361,13 @@ pub fn list_playlists(conn: &Connection) -> Result<Vec<PlaylistItem>, rusqlite::
                 row.get(2)?,
                 row.get(3)?,
                 row.get(4)?,
+                row.get(5)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut result = Vec::with_capacity(raw.len());
-    for (id, name, system_key, created_at, updated_at) in raw {
+    for (id, name, system_key, cover_path, created_at, updated_at) in raw {
         let is_favorites = system_key.as_deref() == Some(FAVORITES_SYSTEM_KEY);
         let track_ids = load_playlist_track_ids(conn, id, is_favorites)?;
         result.push(PlaylistItem {
@@ -1345,6 +1375,7 @@ pub fn list_playlists(conn: &Connection) -> Result<Vec<PlaylistItem>, rusqlite::
             name,
             is_favorites,
             track_ids,
+            cover_path,
             created_at,
             updated_at,
         });
@@ -1455,6 +1486,7 @@ pub fn create_playlist(
         name: trimmed.to_string(),
         is_favorites: false,
         track_ids,
+        cover_path: None,
         created_at,
         updated_at,
     })
@@ -1512,9 +1544,165 @@ pub fn remove_track_from_playlist(
     }
 }
 
+/// Удалить пользовательский плейлист целиком (вместе с его треками — каскад).
+/// Системный плейлист «Избранное» удалить нельзя.
+/// Возвращает прежний `cover_path`, чтобы вызывающая сторона удалила файл обложки.
+pub fn delete_playlist(conn: &Connection, playlist_id: i64) -> Result<Option<String>, DbError> {
+    let (system_key, cover_path): (Option<String>, Option<String>) = conn
+        .query_row(
+            "SELECT system_key, cover_path FROM playlists WHERE id = ?1",
+            [playlist_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(DbError::Sql)?
+        .ok_or_else(|| DbError::NotFound(format!("Плейлист #{playlist_id} не найден")))?;
+
+    if system_key.is_some() {
+        return Err(DbError::InvalidInput(
+            "Системный плейлист «Избранное» нельзя удалить".into(),
+        ));
+    }
+
+    let deleted = conn
+        .execute("DELETE FROM playlists WHERE id = ?1", [playlist_id])
+        .map_err(DbError::Sql)?;
+    if deleted == 0 {
+        return Err(DbError::NotFound(format!("Плейлист #{playlist_id} не найден")));
+    }
+    Ok(cover_path)
+}
+
+/// Переименовать плейлист. Системный «Избранное» переименовывать нельзя;
+/// дубликат имени (без учёта регистра) — явная ошибка валидации.
+pub fn rename_playlist(conn: &Connection, playlist_id: i64, new_name: &str) -> Result<(), DbError> {
+    let trimmed = new_name.trim();
+    if trimmed.is_empty() {
+        return Err(DbError::InvalidInput(
+            "Название плейлиста не может быть пустым".into(),
+        ));
+    }
+
+    let (old_name, system_key): (String, Option<String>) = conn
+        .query_row(
+            "SELECT name, system_key FROM playlists WHERE id = ?1",
+            [playlist_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(DbError::Sql)?
+        .ok_or_else(|| DbError::NotFound(format!("Плейлист #{playlist_id} не найден")))?;
+
+    if system_key.is_some() {
+        return Err(DbError::InvalidInput(
+            "Системный плейлист «Избранное» нельзя переименовать".into(),
+        ));
+    }
+    if old_name.eq_ignore_ascii_case(trimmed) {
+        // Имя не изменилось (в т.ч. отличается только регистром) — обновляем
+        // только регистр, UNIQUE(name COLLATE NOCASE) конфликта не даёт.
+        conn.execute(
+            "UPDATE playlists SET name = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = ?2",
+            rusqlite::params![trimmed, playlist_id],
+        )
+        .map_err(DbError::Sql)?;
+        return Ok(());
+    }
+
+    let updated = conn
+        .execute(
+            "UPDATE playlists
+             SET name = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = ?2",
+            rusqlite::params![trimmed, playlist_id],
+        )
+        .map_err(|e| match e {
+            rusqlite::Error::SqliteFailure(err, _)
+                if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+            {
+                DbError::InvalidInput(format!(
+                    "Плейлист с названием «{trimmed}» уже существует"
+                ))
+            }
+            other => DbError::Sql(other),
+        })?;
+    if updated == 0 {
+        return Err(DbError::NotFound(format!("Плейлист #{playlist_id} не найден")));
+    }
+    Ok(())
+}
+
+/// Записать пользовательскую обложку плейлиста (путь к копии внутри каталога
+/// covers). Возвращает прежний `cover_path`, чтобы вызывающая сторона удалила
+/// заменённый файл.
+pub fn set_playlist_cover_path(
+    conn: &Connection,
+    playlist_id: i64,
+    cover_path: &str,
+) -> Result<Option<String>, DbError> {
+    let playlist_exists: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM playlists WHERE id = ?1",
+            [playlist_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(DbError::Sql)?;
+    if playlist_exists.is_none() {
+        return Err(DbError::NotFound(format!("Плейлист #{playlist_id} не найден")));
+    }
+
+    let old_path: Option<String> = match conn.query_row(
+        "SELECT cover_path FROM playlists WHERE id = ?1",
+        [playlist_id],
+        |row| row.get::<_, Option<String>>(0),
+    ) {
+        Ok(path) => path,
+        Err(rusqlite::Error::QueryReturnedNoRows) => {
+            return Err(DbError::NotFound(format!("Плейлист #{playlist_id} не найден")))
+        }
+        Err(e) => return Err(DbError::Sql(e)),
+    };
+    conn.execute(
+        "UPDATE playlists
+         SET cover_path = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?2",
+        rusqlite::params![cover_path, playlist_id],
+    )
+    .map_err(DbError::Sql)?;
+    Ok(old_path)
+}
+
+/// Убрать пользовательскую обложку плейлиста (вернуться к коллажу из треков).
+/// Возвращает прежний `cover_path` для удаления файла вызывающей стороной.
+pub fn clear_playlist_cover_path(
+    conn: &Connection,
+    playlist_id: i64,
+) -> Result<Option<String>, DbError> {
+    let old_path: Option<String> = match conn.query_row(
+        "SELECT cover_path FROM playlists WHERE id = ?1",
+        [playlist_id],
+        |row| row.get::<_, Option<String>>(0),
+    ) {
+        Ok(path) => path,
+        Err(rusqlite::Error::QueryReturnedNoRows) => {
+            return Err(DbError::NotFound(format!("Плейлист #{playlist_id} не найден")))
+        }
+        Err(e) => return Err(DbError::Sql(e)),
+    };
+    conn.execute(
+        "UPDATE playlists
+         SET cover_path = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?1",
+        [playlist_id],
+    )
+    .map_err(DbError::Sql)?;
+    Ok(old_path)
+}
+
 /// Прочитать значение настройки по ключу из таблицы `settings`.
 pub fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>, rusqlite::Error> {
-    use rusqlite::OptionalExtension;
     conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
         .optional()
 }
@@ -2571,6 +2759,128 @@ mod tests {
         assert!(!remove_track_from_playlist(&conn, created.id, t1).unwrap());
         let all_after = list_playlists(&conn).unwrap();
         assert_eq!(all_after[1].track_ids, vec![t2]);
+    }
+
+    #[test]
+    fn delete_playlist_removes_user_playlist_and_forbids_favorites() {
+        let conn = mem_conn();
+        let t1 = insert_playable_track(&conn, "C:/music/dp1.flac", 100_000);
+        let created = create_playlist(&conn, "Осеннее", Some(t1)).unwrap();
+        let fav_id = list_playlists(&conn).unwrap().remove(0).id;
+
+        // Системный плейлист удалить нельзя.
+        let err = delete_playlist(&conn, fav_id).unwrap_err();
+        assert!(matches!(err, DbError::InvalidInput(_)), "{err:?}");
+        // Несуществующий — NotFound.
+        assert!(matches!(delete_playlist(&conn, 999).unwrap_err(), DbError::NotFound(_)));
+
+        // Пользовательский удаляется, треки каскадно.
+        assert_eq!(delete_playlist(&conn, created.id).unwrap(), None);
+        let rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id = ?1",
+                [created.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 0, "треки плейлиста удалены каскадом");
+        let names: Vec<String> = list_playlists(&conn)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(names, vec![FAVORITES_PLAYLIST_NAME]);
+        // Повторное удаление — NotFound.
+        assert!(matches!(delete_playlist(&conn, created.id).unwrap_err(), DbError::NotFound(_)));
+    }
+
+    #[test]
+    fn rename_playlist_validates_and_rejects_duplicates_case_insensitive() {
+        let conn = mem_conn();
+        let p1 = create_playlist(&conn, "В дорогу", None).unwrap();
+        let p2 = create_playlist(&conn, "Alpha", None).unwrap();
+        let p3 = create_playlist(&conn, "Beta", None).unwrap();
+        let fav_id = list_playlists(&conn).unwrap().remove(0).id;
+
+        assert!(matches!(rename_playlist(&conn, p1.id, "  ").unwrap_err(), DbError::InvalidInput(_)));
+        assert!(matches!(rename_playlist(&conn, fav_id, "Другое").unwrap_err(), DbError::InvalidInput(_)));
+        assert!(matches!(rename_playlist(&conn, 999, "Нет").unwrap_err(), DbError::NotFound(_)));
+
+        // Дубликат без учёта регистра (ASCII) отклоняется понятной ошибкой.
+        let err = rename_playlist(&conn, p3.id, "ALPHA").unwrap_err();
+        assert!(matches!(err, DbError::InvalidInput(_)), "{err:?}");
+
+        // Успешное переименование меняет имя, но не системный статус и треки.
+        rename_playlist(&conn, p1.id, "Поезд").unwrap();
+        let by_id = |id: i64| {
+            list_playlists(&conn)
+                .unwrap()
+                .into_iter()
+                .find(|p| p.id == id)
+                .unwrap()
+        };
+        let renamed = by_id(p1.id);
+        assert_eq!(renamed.name, "Поезд");
+        assert!(!renamed.is_favorites);
+        assert_eq!(by_id(p2.id).name, "Alpha");
+        assert_eq!(by_id(p3.id).name, "Beta");
+        assert_eq!(by_id(fav_id).name, FAVORITES_PLAYLIST_NAME, "Избранное без изменений");
+
+        // Идентичное имя (тот же регистр) — не ошибка.
+        rename_playlist(&conn, p1.id, "Поезд").unwrap();
+        assert_eq!(by_id(p1.id).name, "Поезд");
+    }
+
+    #[test]
+    fn playlist_cover_path_set_clear_and_not_found() {
+        let conn = mem_conn();
+        let p = create_playlist(&conn, "С обложкой", None).unwrap();
+
+        assert!(matches!(
+            set_playlist_cover_path(&conn, 999, "C:/x.jpg").unwrap_err(),
+            DbError::NotFound(_)
+        ));
+        assert!(matches!(
+            clear_playlist_cover_path(&conn, 999).unwrap_err(),
+            DbError::NotFound(_)
+        ));
+
+        // Установка возвращает прежний путь (None) и видна в списке.
+        assert_eq!(set_playlist_cover_path(&conn, p.id, "C:/covers/pl-a.jpg").unwrap(), None);
+        let listed = list_playlists(&conn).unwrap();
+        assert_eq!(listed[1].cover_path.as_deref(), Some("C:/covers/pl-a.jpg"));
+
+        // Замена возвращает предыдущий путь.
+        assert_eq!(
+            set_playlist_cover_path(&conn, p.id, "C:/covers/pl-b.jpg").unwrap().as_deref(),
+            Some("C:/covers/pl-a.jpg")
+        );
+
+        // Очистка возвращает предыдущий путь; после неё cover_path NULL.
+        assert_eq!(
+            clear_playlist_cover_path(&conn, p.id).unwrap().as_deref(),
+            Some("C:/covers/pl-b.jpg")
+        );
+        assert_eq!(list_playlists(&conn).unwrap()[1].cover_path, None);
+    }
+
+    #[test]
+    fn migrate_v5_adds_cover_path_idempotently() {
+        let conn = mem_conn();
+        // Колонка уже есть после init: миграция ничего не делает и не падает.
+        migrate_v5(&conn).unwrap();
+
+        // Имитация БД v4: колонки нет, отметки v5 нет.
+        conn.execute("ALTER TABLE playlists DROP COLUMN cover_path", []).unwrap();
+        conn.execute("DELETE FROM schema_version WHERE version = 5", []).unwrap();
+        migrate_v5(&conn).unwrap();
+
+        let p = create_playlist(&conn, "После миграции", None).unwrap();
+        assert_eq!(p.cover_path, None);
+        assert_eq!(
+            set_playlist_cover_path(&conn, p.id, "C:/covers/mig.jpg").unwrap(),
+            None
+        );
     }
 
     #[test]
