@@ -124,6 +124,28 @@ export async function removeTrackFromPlaylist(
   return invoke<boolean>("remove_track_from_playlist", { playlistId, trackId });
 }
 
+export async function deletePlaylist(playlistId: number): Promise<void> {
+  await invoke<void>("delete_playlist", { playlistId });
+}
+
+export async function renamePlaylist(
+  playlistId: number,
+  newName: string
+): Promise<void> {
+  await invoke<void>("rename_playlist", { playlistId, newName });
+}
+
+export async function setPlaylistCover(
+  playlistId: number,
+  imagePath: string
+): Promise<string> {
+  return invoke<string>("set_playlist_cover", { playlistId, imagePath });
+}
+
+export async function clearPlaylistCover(playlistId: number): Promise<void> {
+  await invoke<void>("clear_playlist_cover", { playlistId });
+}
+
 export async function onScanProgress(
   handler: (p: ScanProgress) => void
 ): Promise<() => void> {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Album, TrackItem } from "$lib/types";
-import { buildLibraryFromTrackItems } from "$lib/api/libraryMapper";
+import { buildLibraryFromTrackItems, makeFavoritesCover } from "$lib/api/libraryMapper";
 import { LibraryStore, sortAlbums } from "./library.svelte";
 
 function makeCollabItem(
@@ -263,5 +263,54 @@ describe("LibraryStore", () => {
       "http://asset.localhost/covers/c4.jpg",
       "http://asset.localhost/covers/c5.jpg",
     ]);
+  });
+
+  it("pins the heart cover for the Favorites playlist and protects it", () => {
+    const store = new LibraryStore();
+    const fav = store.playlists[0]!;
+    const favCover = makeFavoritesCover();
+    expect(fav.isFavorites).toBe(true);
+    // Обложка «Избранного» — фирменный градиент с сердцем, не зависит от треков.
+    expect(fav.coverUrl).toBe(favCover.coverUrl);
+    expect(fav.accentColor).toBe(favCover.accentColor);
+
+    // Системный плейлист нельзя переименовать, удалить или сменить обложку.
+    expect(store.renamePlaylist(fav.id, "Другое имя")).toBe(false);
+    expect(store.deletePlaylist(fav.id)).toBe(false);
+    expect(store.setPlaylistCover(fav.id, "C:\\tmp\\cover.jpg")).toBe(false);
+    expect(store.clearPlaylistCover(fav.id)).toBe(false);
+    expect(store.playlists[0]?.name).toBe("Избранное");
+    expect(store.playlists[0]?.coverUrl).toBe(favCover.coverUrl);
+  });
+
+  it("renames and deletes custom playlists and keeps custom cover over collage", () => {
+    const store = new LibraryStore();
+    const pl = store.createPlaylist("Мой плейлист")!;
+    expect(pl.customCoverUrl ?? null).toBeNull();
+
+    // Переименование работает локально (вне Tauri — без IPC).
+    expect(store.renamePlaylist(pl.id, "Новое имя")).toBe(true);
+    expect(store.playlists.find((p) => p.id === pl.id)?.name).toBe("Новое имя");
+    // Пустое имя не применяет переименование.
+    expect(store.renamePlaylist(pl.id, "   ")).toBe(false);
+    expect(store.playlists.find((p) => p.id === pl.id)?.name).toBe("Новое имя");
+
+    // Кастомная обложка не сбрасывается при изменении состава треков.
+    const withCover = {
+      ...store.playlists.find((p) => p.id === pl.id)!,
+      customCoverUrl: "http://asset.localhost/covers/custom.jpg",
+    };
+    store.playlists = store.playlists.map((p) =>
+      p.id === pl.id ? withCover : p
+    );
+    const track = store.tracks[0];
+    expect(store.addTrackToPlaylist(pl.id, track.id)).toBe(true);
+    const updated = store.playlists.find((p) => p.id === pl.id)!;
+    expect(updated.coverUrl).toBe("http://asset.localhost/covers/custom.jpg");
+    expect(updated.trackIds).toContain(track.id);
+
+    // Удаление убирает плейлист из стора.
+    expect(store.deletePlaylist(pl.id)).toBe(true);
+    expect(store.playlists.some((p) => p.id === pl.id)).toBe(false);
   });
 });

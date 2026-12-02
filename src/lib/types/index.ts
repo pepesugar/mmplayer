@@ -209,6 +209,8 @@ export interface Playlist {
   coverUrl: string | null;
   /** Up to 4 unique real track cover URLs for 2×2 collage rendering. */
   coverUrls?: string[];
+  /** Пользовательская обложка (asset:// URL из cover_path БД) — перекрывает коллаж. */
+  customCoverUrl?: string | null;
   accentColor: string;
   trackIds: number[];
   isFavorite: boolean;
