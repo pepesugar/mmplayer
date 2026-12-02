@@ -109,6 +109,8 @@ export interface PlaylistItem {
   name: string;
   isFavorites: boolean;
   trackIds: number[];
+  /** Пользовательская обложка (путь внутри каталога covers) или null — коллаж из треков. */
+  coverPath: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -251,7 +253,7 @@ export interface TrackLyrics {
 export type ThemeMode = "system" | "light" | "dark";
 export type DynamicColorScope = "accent" | "full";
 export type LibraryViewMode = "grid" | "list";
-export type LibrarySection = "home" | "tracks" | "albums" | "artists";
+export type LibrarySection = "home" | "tracks" | "albums" | "artists" | "playlists";
 
 export interface TrackAudioInfo {
   trackId: number;
