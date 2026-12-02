@@ -6,6 +6,7 @@ mod db;
 pub mod dsp;
 mod indexer;
 mod lyrics;
+mod playlist_io;
 
 mod state;
 
@@ -85,6 +86,8 @@ pub fn run() {
             commands::rename_playlist,
             commands::set_playlist_cover,
             commands::clear_playlist_cover,
+            commands::export_playlist,
+            commands::import_playlist,
 
             // Плеер (задача 3.4).
             commands::play_tracks,

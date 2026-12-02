@@ -610,6 +610,84 @@ pub fn clear_playlist_cover(
 }
 
 // ---------------------------------------------------------------------------
+// Экспорт и импорт плейлистов (M3U8)
+// ---------------------------------------------------------------------------
+
+/// Итог импорта плейлиста для фронтенда.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportPlaylistResult {
+    pub playlist: PlaylistItem,
+    pub resolved: usize,
+    pub skipped: usize,
+}
+
+/// Экспортировать плейлист в файл M3U8 (Extended M3U, UTF-8).
+/// Путь выбирается фронтендом через системный диалог сохранения.
+/// Возвращает количество записанных треков.
+#[tauri::command]
+pub fn export_playlist(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+    target_path: String,
+) -> Result<usize, String> {
+    let target = std::path::PathBuf::from(&target_path);
+    if target.is_dir() {
+        return Err("путь для сохранения указывает на каталог".to_string());
+    }
+    let tracks = with_conn(&state, |conn| {
+        db::get_playlist_export_tracks(conn, playlist_id).map_err(|e| e.to_string())
+    })?;
+    if tracks.is_empty() {
+        return Err("плейлист пуст — экспортировать нечего".to_string());
+    }
+    let export_tracks: Vec<crate::playlist_io::TrackExportInfo> = tracks
+        .into_iter()
+        .map(|t| crate::playlist_io::TrackExportInfo {
+            path: t.path,
+            title: t.title,
+            artist_name: t.artist_name,
+            duration_ms: t.duration_ms,
+        })
+        .collect();
+    crate::playlist_io::write_m3u8_file(&target, &export_tracks)?;
+    Ok(export_tracks.len())
+}
+
+/// Импортировать плейлист из файла M3U/M3U8: сопоставление треков по пути
+/// файла (регистронезависимо), ненайденные записи пропускаются. Имя плейлиста
+/// берётся из имени файла. Возвращает созданный плейлист и статистику.
+#[tauri::command]
+pub fn import_playlist(
+    state: State<'_, AppState>,
+    source_path: String,
+) -> Result<ImportPlaylistResult, String> {
+    state.check_not_scanning()?;
+    let source = std::path::PathBuf::from(&source_path);
+    if !source.is_file() {
+        return Err(format!("файл плейлиста не найден: {source_path}"));
+    }
+    let name = source
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .ok_or_else(|| format!("не удалось определить имя плейлиста из {source_path}"))?;
+
+    let text = crate::playlist_io::read_m3u8_file(&source)?;
+    let base_dir = source.parent().map(|p| p.to_path_buf());
+    let entries = crate::playlist_io::parse_m3u8(&text, base_dir.as_deref());
+    let paths: Vec<String> = entries.into_iter().map(|e| e.path).collect();
+
+    let report = with_conn(&state, |conn| {
+        db::import_playlist_from_paths(conn, &name, &paths).map_err(|e| e.to_string())
+    })?;
+    Ok(ImportPlaylistResult {
+        playlist: report.playlist,
+        resolved: report.resolved,
+        skipped: report.skipped,
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Плеер (задача 3.4)
 // ---------------------------------------------------------------------------
 
