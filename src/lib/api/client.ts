@@ -44,7 +44,7 @@ export const api = {
     return `D:\\Music\\Collection_${stamp}`;
   },
 
-  /** Выбрать файл изображения для обложки плейлиста (jpg/png/webp). */
+  /** Выбрать изображение обложки плейлиста (jpg/png/webp). */
   async pickCoverImage(): Promise<string | null> {
     if (!isTauriRuntime()) return null;
     const { open } = await import("@tauri-apps/plugin-dialog");
@@ -54,6 +54,30 @@ export const api = {
       filters: [
         { name: "Изображения", extensions: ["jpg", "jpeg", "png", "webp"] },
       ],
+    });
+    return typeof selected === "string" ? selected : null;
+  },
+
+  /** Сохранить плейлист в файл M3U8 (возвращает выбранный путь или null). */
+  async pickM3uSavePath(playlistName: string): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const selected = await save({
+      title: "Экспортировать плейлист",
+      defaultPath: `${playlistName}.m3u8`,
+      filters: [{ name: "Плейлист M3U8", extensions: ["m3u8", "m3u"] }],
+    });
+    return typeof selected === "string" ? selected : null;
+  },
+
+  /** Выбрать файл M3U8 для импорта (возвращает путь или null). */
+  async pickM3uOpenPath(): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const selected = await open({
+      multiple: false,
+      title: "Импортировать плейлист",
+      filters: [{ name: "Плейлист M3U8", extensions: ["m3u8", "m3u"] }],
     });
     return typeof selected === "string" ? selected : null;
   },

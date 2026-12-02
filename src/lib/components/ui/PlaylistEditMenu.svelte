@@ -17,8 +17,9 @@
     if (typeof window === "undefined") {
       return `left: ${playlistEditStore.anchorX}px; top: ${playlistEditStore.anchorY}px;`;
     }
-    const width = 236;
-    const height = 208;
+    const width = 224;
+    // Оценка высоты: заголовок ~26 + кнопки (py-2 ≈ 36) + разделители ~9 + паддинги.
+    const height = playlist?.customCoverUrl ? 236 : 200;
     const left = Math.max(
       12,
       Math.min(playlistEditStore.anchorX, window.innerWidth - width - 12)
@@ -54,6 +55,15 @@
     if (!playlist) return;
     playlistEditStore.requestDelete(playlist.id);
   }
+
+  async function handleExport() {
+    if (!playlist) return;
+    // id фиксируется ДО close(): playlist — derived от playlistEditStore,
+    // после закрытия он становится null и обращение к .id падает.
+    const playlistId = playlist.id;
+    playlistEditStore.close();
+    await libraryStore.exportPlaylist(playlistId);
+  }
 </script>
 
 {#if playlistEditStore.isOpen && playlist}
@@ -61,22 +71,30 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="fixed inset-0 z-50"
-    in:fade={{ duration: 140 }}
-    out:fade={{ duration: 120 }}
+    in:fade={{ duration: 120 }}
+    out:fade={{ duration: 100 }}
     onclick={() => playlistEditStore.close()}
+    oncontextmenu={(e) => {
+      e.preventDefault();
+      playlistEditStore.close();
+    }}
   >
     <div
-      class="fixed w-[236px] origin-top-right rounded-2xl border p-2 shadow-xl"
-      style="{posStyle} background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
-      in:m3Popover={{ duration: 190, startScale: 0.93, y: -6 }}
-      out:m3Popover={{ duration: 130, startScale: 0.96, y: -4 }}
+      class="fixed w-56 origin-top-right rounded-2xl border p-1.5 shadow-xl"
+      style="{posStyle} background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
+      in:m3Popover={{ duration: 170, startScale: 0.94, y: -5 }}
+      out:m3Popover={{ duration: 110, startScale: 0.96, y: -4 }}
       onclick={(e) => e.stopPropagation()}
+      oncontextmenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
       role="menu"
       aria-label="Управление плейлистом"
       tabindex="-1"
     >
       <p
-        class="mb-1.5 truncate px-3 py-1.5 text-xs font-semibold"
+        class="truncate px-3 pb-1 pt-1.5 text-[11px] font-semibold tracking-wide"
         style="color: var(--md-sys-color-on-surface-variant);"
         title={playlist.name}
       >
@@ -85,48 +103,65 @@
 
       <button
         type="button"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-white/8"
-        style="color: var(--md-sys-color-on-surface);"
-        onclick={handleRename}
         role="menuitem"
+        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        onclick={handleRename}
       >
-        <Icon name="edit" size={19} class="shrink-0 opacity-80" />
-        Переименовать
+        <Icon name="edit" size={18} />
+        <span>Переименовать</span>
       </button>
 
       <button
         type="button"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-white/8"
-        style="color: var(--md-sys-color-on-surface);"
-        onclick={handleChangeCover}
         role="menuitem"
+        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        onclick={handleChangeCover}
       >
-        <Icon name="photo_camera" size={19} class="shrink-0 opacity-80" />
-        Изменить обложку
+        <Icon name="image" size={18} />
+        <span>Изменить обложку</span>
       </button>
 
       {#if playlist.customCoverUrl}
         <button
           type="button"
-          class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-white/8"
-          style="color: var(--md-sys-color-on-surface);"
-          onclick={handleClearCover}
           role="menuitem"
+          class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+          onclick={handleClearCover}
         >
-          <Icon name="hide_image" size={19} class="shrink-0 opacity-80" />
-          Убрать обложку
+          <Icon name="hide_image" size={18} />
+          <span>Убрать обложку</span>
         </button>
       {/if}
 
+      <div
+        class="my-1 border-t"
+        style="border-color: var(--md-sys-color-outline-variant);"
+      ></div>
+
       <button
         type="button"
-        class="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-white/8"
+        role="menuitem"
+        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        onclick={handleExport}
+      >
+        <Icon name="file_download" size={18} />
+        <span>Экспорт в M3U8…</span>
+      </button>
+
+      <div
+        class="my-1 border-t"
+        style="border-color: var(--md-sys-color-outline-variant);"
+      ></div>
+
+      <button
+        type="button"
+        role="menuitem"
+        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-error)_14%,transparent)]"
         style="color: var(--md-sys-color-error);"
         onclick={handleDelete}
-        role="menuitem"
       >
-        <Icon name="delete" size={19} class="shrink-0 opacity-90" />
-        Удалить плейлист
+        <Icon name="delete" size={18} />
+        <span>Удалить плейлист</span>
       </button>
     </div>
   </div>

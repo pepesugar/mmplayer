@@ -1701,6 +1701,107 @@ pub fn clear_playlist_cover_path(
     Ok(old_path)
 }
 
+/// Трек плейлиста для экспорта (данные нужны писателю M3U8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaylistExportTrack {
+    pub path: String,
+    pub title: String,
+    pub artist_name: String,
+    pub duration_ms: i64,
+}
+
+/// Доступные треки плейлиста в порядке позиций — для экспорта в M3U8.
+pub fn get_playlist_export_tracks(
+    conn: &Connection,
+    playlist_id: i64,
+) -> Result<Vec<PlaylistExportTrack>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT t.path, t.title, t.artist_name, t.duration_ms
+         FROM playlist_tracks pt
+         JOIN tracks t ON t.id = pt.track_id
+         WHERE pt.playlist_id = ?1 AND t.available = 1
+         ORDER BY pt.position ASC",
+    )?;
+    let rows = stmt.query_map([playlist_id], |row| {
+        Ok(PlaylistExportTrack {
+            path: row.get(0)?,
+            title: row.get(1)?,
+            artist_name: row.get(2)?,
+            duration_ms: row.get(3)?,
+        })
+    })?;
+    rows.collect()
+}
+
+/// Итог импорта плейлиста.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportReport {
+    pub playlist: PlaylistItem,
+    /// Записей файла, сопоставленных с треками фонотеки.
+    pub resolved: usize,
+    /// Записей файла, не найденных в фонотеке (пропущены).
+    pub skipped: usize,
+}
+
+/// Импортировать плейлист из списка путей M3U8: сопоставление только по пути
+/// файла (регистронезависимо), ненайденные записи пропускаются. Имя — из
+/// переданного параметра (обычно имя файла без расширения); дубликат имени —
+/// явная ошибка валидации.
+pub fn import_playlist_from_paths(
+    conn: &Connection,
+    playlist_name: &str,
+    paths: &[String],
+) -> Result<ImportReport, DbError> {
+    use std::collections::HashMap;
+
+    // Карта путей фонотеки: путь хранится как есть, сопоставление — по
+    // Unicode-нижнему регистру (NOCASE в SQLite не сворачивает кириллицу).
+    let mut by_lower_path: HashMap<String, i64> = HashMap::new();
+    {
+        let mut stmt = conn.prepare("SELECT id, path FROM tracks")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (id, path) = row?;
+            by_lower_path.insert(path.to_lowercase(), id);
+        }
+    }
+
+    let playlist = match create_playlist(conn, playlist_name, None) {
+        Ok(playlist) => playlist,
+        Err(DbError::Sql(rusqlite::Error::SqliteFailure(err, _)))
+            if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
+            return Err(DbError::InvalidInput(format!(
+                "Плейлист с названием «{}» уже существует",
+                playlist_name.trim()
+            )));
+        }
+        Err(other) => return Err(other),
+    };
+
+    let mut resolved = 0usize;
+    let mut skipped = 0usize;
+    for path in paths {
+        match by_lower_path.get(&path.to_lowercase()) {
+            Some(track_id) => {
+                resolved += 1;
+                // Дубликаты внутри плейлиста отсеет add_track_to_playlist.
+                add_track_to_playlist(conn, playlist.id, *track_id).map_err(DbError::Sql)?;
+            }
+            None => skipped += 1,
+        }
+    }
+
+    let track_ids = load_playlist_track_ids(conn, playlist.id, false).map_err(DbError::Sql)?;
+    Ok(ImportReport {
+        playlist: PlaylistItem { track_ids, ..playlist },
+        resolved,
+        skipped,
+    })
+}
+
 /// Прочитать значение настройки по ключу из таблицы `settings`.
 pub fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>, rusqlite::Error> {
     conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
@@ -2881,6 +2982,54 @@ mod tests {
             set_playlist_cover_path(&conn, p.id, "C:/covers/mig.jpg").unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn playlist_export_tracks_follow_positions_and_skip_unavailable() {
+        let conn = mem_conn();
+        let t1 = insert_playable_track(&conn, "C:/music/e1.flac", 100_000);
+        let t2 = insert_playable_track(&conn, "C:/music/e2.mp3", 200_000);
+        let t3 = insert_playable_track(&conn, "C:/music/e3.flac", 300_000);
+        let created = create_playlist(&conn, "Экспорт", Some(t1)).unwrap();
+        add_track_to_playlist(&conn, created.id, t2).unwrap();
+        add_track_to_playlist(&conn, created.id, t3).unwrap();
+        conn.execute("UPDATE tracks SET available = 0 WHERE id = ?1", [t2]).unwrap();
+
+        let tracks = get_playlist_export_tracks(&conn, created.id).unwrap();
+        assert_eq!(tracks.len(), 2, "недоступный трек не экспортируется");
+        assert_eq!(tracks[0].path, "C:/music/e1.flac");
+        assert_eq!(tracks[1].path, "C:/music/e3.flac");
+        assert_eq!(tracks[0].duration_ms, 100_000);
+        assert!(!tracks[0].title.is_empty());
+    }
+
+    #[test]
+    fn import_playlist_matches_paths_case_insensitively_and_counts_skipped() {
+        let conn = mem_conn();
+        let t1 = insert_playable_track(&conn, "C:/music/one.flac", 1000);
+        let t2 = insert_playable_track(&conn, "C:/music/two.mp3", 2000);
+        let paths = vec![
+            "C:/MUSIC/ONE.FLAC".to_string(), // регистр пути не важен
+            "C:/music/two.mp3".to_string(),
+            "C:/music/two.mp3".to_string(),  // дубликат: resolved, но в плейлист не повторится
+            "C:/missing/x.flac".to_string(), // нет в фонотеке
+        ];
+
+        let report = import_playlist_from_paths(&conn, "Импорт", &paths).unwrap();
+        assert_eq!(report.resolved, 3);
+        assert_eq!(report.skipped, 1);
+        assert_eq!(report.playlist.name, "Импорт");
+        assert_eq!(report.playlist.track_ids, vec![t1, t2]);
+
+        // Дубликат имени — понятная ошибка валидации.
+        let err = import_playlist_from_paths(&conn, "Импорт", &[]).unwrap_err();
+        assert!(matches!(err, DbError::InvalidInput(_)), "{err:?}");
+
+        // Несуществующие пути создают плейлист без треков, всё в skipped.
+        let report = import_playlist_from_paths(&conn, "Пустой", &paths[3..]).unwrap();
+        assert_eq!(report.resolved, 0);
+        assert_eq!(report.skipped, 1);
+        assert!(report.playlist.track_ids.is_empty());
     }
 
     #[test]
