@@ -57,8 +57,11 @@
 
   async function handleExport() {
     if (!playlist) return;
+    // id фиксируется ДО close(): playlist — derived от playlistEditStore,
+    // после закрытия он становится null и обращение к .id падает.
+    const playlistId = playlist.id;
     playlistEditStore.close();
-    await libraryStore.exportPlaylist(playlist.id);
+    await libraryStore.exportPlaylist(playlistId);
   }
 </script>
 

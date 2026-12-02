@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Album, TrackItem } from "$lib/types";
 import { buildLibraryFromTrackItems, makeFavoritesCover } from "$lib/api/libraryMapper";
 import { LibraryStore, sortAlbums } from "./library.svelte";
@@ -323,5 +323,20 @@ describe("LibraryStore", () => {
     expect(store.lastImport).toBeNull();
     // Плейлист не изменился.
     expect(store.playlists.some((p) => p.id === pl.id)).toBe(true);
+  });
+
+  it("surfaces save-dialog failure instead of unhandled rejection", async () => {
+    // Регрессия 7.1.1: сбой диалога сохранения раньше уходил в необработанный
+    // rejection (экспорт «молчал»), теперь ошибка попадает в store.error.
+    const { api } = await import("$lib/api/client");
+    const spy = vi
+      .spyOn(api, "pickM3uSavePath")
+      .mockRejectedValue(new Error("диалог упал"));
+    const store = new LibraryStore();
+    const pl = store.createPlaylist("Диалог тест")!;
+
+    await expect(store.exportPlaylist(pl.id)).resolves.toBeNull();
+    expect(store.error).toBe("диалог упал");
+    spy.mockRestore();
   });
 });

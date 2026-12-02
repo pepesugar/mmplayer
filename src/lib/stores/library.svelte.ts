@@ -864,7 +864,15 @@ export class LibraryStore {
     const target = this.playlists.find((p) => p.id === playlistId);
     if (!target) return null;
 
-    const targetPath = await api.pickM3uSavePath(target.name);
+    let targetPath: string | null;
+    try {
+      targetPath = await api.pickM3uSavePath(target.name);
+    } catch (err) {
+      // Диалог может упасть (нет прав плагина, сбой плагина) — показываем
+      // ошибку вместо молчаливого необработанного rejection.
+      this.error = err instanceof Error ? err.message : String(err);
+      return null;
+    }
     if (!targetPath || target.dbId === undefined) return null;
 
     try {
