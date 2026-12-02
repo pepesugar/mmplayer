@@ -1,6 +1,6 @@
 -- ============================================================================
 -- MMPlayer — схема базы данных (SQLite 3 + FTS5)
--- Версия схемы: 4 (таблица schema_version)
+-- Версия схемы: 5 (таблица schema_version)
 -- ----------------------------------------------------------------------------
 -- Назначение: единый инициализирующий скрипт для локальной БД фонотеки.
 -- Исполняется Rust-бэкендом (rusqlite) при первом запуске и при миграциях
@@ -42,6 +42,9 @@ VALUES (3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
 
 INSERT OR IGNORE INTO schema_version(version, applied_at)
 VALUES (4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+
+INSERT OR IGNORE INTO schema_version(version, applied_at)
+VALUES (5, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
 
 -- ----------------------------------------------------------------------------
 -- Папки фонотеки (мониторятся watcher'ом notify)
@@ -173,6 +176,9 @@ CREATE TABLE IF NOT EXISTS playlists (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
     system_key TEXT UNIQUE,
+    -- Пользовательская обложка плейлиста: абсолютный путь к копии изображения
+    -- внутри каталога covers (app_data_dir/covers/playlists); NULL — коллаж из треков.
+    cover_path TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
