@@ -925,6 +925,78 @@ mod tests {
         }
     }
 
+    #[test]
+    fn spread_tracks_never_exceeds_pool_size_or_limit() {
+        let pool: Vec<CandidateTrack> = (0..5)
+            .map(|i| CandidateTrack {
+                id: i,
+                artist_id: Some(i),
+                album_id: Some(i),
+            })
+            .collect();
+        // Лимит больше размера пула — берём всё без дубликатов.
+        let picked = spread_tracks(pool, 30);
+        assert_eq!(picked.len(), 5, "spread_tracks берёт min(pool.len, limit)");
+        let ids: HashSet<i64> = picked.iter().map(|t| t.id).collect();
+        assert_eq!(ids.len(), 5, "в выборке нет дубликатов");
+    }
+
+    #[test]
+    fn genre_mix_with_fewer_tracks_than_limit_adds_no_foreign_tracks() {
+        let conn = mem_db();
+        // Единственный жанр «Blues» с 8 треками — меньше GENRE_MIN_LEN (25).
+        let mut blues_ids = Vec::new();
+        for a in 0..2 {
+            for t in 0..4 {
+                blues_ids.push(insert_track(
+                    &conn,
+                    &format!("/m/blues/a{a}/t{t}.flac"),
+                    &format!("Blues {a}-{t}"),
+                    Some(&format!("Bluesman {a}")),
+                    Some(&format!("Blues LP {a}")),
+                    &["Blues"],
+                ));
+            }
+        }
+
+        let mixes = build_mixes_for_buckets(&conn, 20_600, 2_942).unwrap();
+        let genre_kind: Vec<&MixItem> = mixes.iter().filter(|m| m.kind == "genre").collect();
+        assert_eq!(
+            genre_kind.len(),
+            3,
+            "1 жанровый микс + 2 фолбэка по исполнителям"
+        );
+
+        let blues_mix = genre_kind
+            .iter()
+            .find(|m| m.genre.as_deref() == Some("Blues"))
+            .expect("жанровый микс Blues должен существовать");
+        assert!(
+            blues_mix.track_ids.len() < GENRE_MIN_LEN,
+            "микс короче минимума, потому что в жанре меньше треков: {}",
+            blues_mix.track_ids.len()
+        );
+        assert_eq!(
+            blues_mix.track_ids.len(),
+            blues_ids.len(),
+            "при нехватке треков микс не добирает лишних треков"
+        );
+        let got: HashSet<i64> = blues_mix.track_ids.iter().copied().collect();
+        let expected: HashSet<i64> = blues_ids.iter().copied().collect();
+        assert_eq!(got, expected, "в миксе только треки жанра Blues и все они");
+
+        // Фолбэк-слоты заполнены ровно до GENRE_MIX_SLOTS миксами по исполнителям.
+        let artist_mixes: Vec<&MixItem> = genre_kind
+            .iter()
+            .filter(|m| m.id.starts_with("mix-artist-"))
+            .copied()
+            .collect();
+        assert_eq!(artist_mixes.len(), GENRE_MIX_SLOTS - 1);
+        for mix in artist_mixes {
+            assert_eq!(mix.subtitle, "Микс по исполнителю");
+        }
+    }
+
     /// Коллаб-трек: основной артист — «Alpha», в junction ещё и «Beta».
     fn insert_collab_track(conn: &Connection, path: &str, title: &str) -> i64 {
         let rec = TrackRecord {
