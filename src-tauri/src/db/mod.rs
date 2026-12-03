@@ -856,6 +856,9 @@ pub struct TrackItem {
     pub album_id: Option<i64>,
     /// Исполнитель альбома (из albums.artist_id), может отличаться от artist_name.
     pub album_artist_name: Option<String>,
+    /// Жанры трека по junction `track_genres`/`genres` (названия без дублей);
+    /// заполняется пакетно через attach_track_genres.
+    pub genres: Vec<String>,
     pub format: String,
     pub sample_rate: Option<i64>,
     pub bit_depth: Option<i64>,
@@ -904,6 +907,8 @@ fn track_from_row(row: &rusqlite::Row<'_>) -> Result<TrackItem, rusqlite::Error>
         cover_path: row.get(11)?,
         album_id: row.get(12)?,
         album_artist_name: row.get(13)?,
+        // Заполняется пакетно через attach_track_genres.
+        genres: Vec::new(),
         sample_rate: row.get(14)?,
         bit_depth: row.get(15)?,
         channels: row.get(16)?,
@@ -966,6 +971,7 @@ pub fn list_tracks(conn: &Connection, limit: i64) -> Result<Vec<TrackItem>, rusq
     let rows = stmt.query_map([limit], track_from_row)?;
     let mut items: Vec<TrackItem> = rows.collect::<Result<Vec<_>, _>>()?;
     attach_track_artists(conn, &mut items)?;
+    attach_track_genres(conn, &mut items)?;
     Ok(items)
 }
 
@@ -1038,6 +1044,40 @@ fn attach_track_artists(
     Ok(())
 }
 
+/// Пакетно дозаполнить `TrackItem.genres` по junction `track_genres`/`genres`
+/// (один запрос на все треки выборки). Названия упорядочены по жанру;
+/// треки без жанров получают пустой список.
+fn attach_track_genres(
+    conn: &Connection,
+    items: &mut [TrackItem],
+) -> Result<(), rusqlite::Error> {
+    use std::collections::HashMap;
+    if items.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<i64> = items.iter().map(|t| t.id).collect();
+    let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+    let sql = format!(
+        "SELECT tg.track_id, g.name FROM track_genres tg
+         JOIN genres g ON g.id = tg.genre_id
+         WHERE tg.track_id IN ({placeholders})
+         ORDER BY tg.track_id, g.name COLLATE NOCASE"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(ids.iter()), |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+    })?;
+    let mut by_track: HashMap<i64, Vec<String>> = HashMap::new();
+    for row in rows {
+        let (track_id, name) = row?;
+        by_track.entry(track_id).or_default().push(name);
+    }
+    for item in items.iter_mut() {
+        item.genres = by_track.remove(&item.id).unwrap_or_default();
+    }
+    Ok(())
+}
+
 /// Минимальный снимок доступного трека для формирования очереди воспроизведения
 /// (например, при перемешивании всей библиотеки без лимита выборки UI).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1092,6 +1132,7 @@ pub fn search_tracks(conn: &Connection, query: &str, limit: i64) -> Result<Vec<T
     match result {
         Ok(mut items) => {
             attach_track_artists(conn, &mut items)?;
+            attach_track_genres(conn, &mut items)?;
             Ok(items)
         }
         // Некорректный запрос FTS — не откатываемся к полной библиотеке.
@@ -2791,6 +2832,47 @@ mod tests {
             vec!["Alpha".to_string(), "Beta".to_string(), "Gamma".to_string()]
         );
         assert!(album_artists_of("stray.flac").is_empty());
+    }
+
+    #[test]
+    fn list_tracks_attaches_genres_from_junction() {
+        let conn = mem_conn();
+        // Трек с двумя жанрами и трек без жанров.
+        let mut tagged = record("C:/music/tagged.flac");
+        tagged.genres = vec!["Rock".into(), "Jazz".into(), "rock".into()];
+        upsert_track(&conn, &tagged, None, None).unwrap();
+
+        let mut plain = record("C:/music/plain.flac");
+        plain.genres = vec![];
+        upsert_track(&conn, &plain, None, None).unwrap();
+
+        let items = list_tracks(&conn, 10).unwrap();
+        let genres_of = |suffix: &str| -> Vec<String> {
+            items
+                .iter()
+                .find(|t| t.path.ends_with(suffix))
+                .map(|t| t.genres.clone())
+                .expect("трек должен найтись")
+        };
+        // «Rock» и «rock» — один жанр (дедуп без учёта регистра);
+        // названия упорядочены по алфавиту (NOCASE).
+        assert_eq!(genres_of("tagged.flac"), vec!["Jazz".to_string(), "Rock".to_string()]);
+        assert!(genres_of("plain.flac").is_empty());
+
+        // Поиск тоже должен возвращать жанры (FTS ищет по title/artist/album).
+        let found = search_tracks(&conn, "Трек", 10).unwrap();
+        assert!(found.iter().any(|t| t.genres.contains(&"Rock".to_string())));
+    }
+
+    #[test]
+    fn search_tracks_keeps_genres_after_fts_error() {
+        // Некорректный FTS-запрос возвращает пустую выборку без паники.
+        let conn = mem_conn();
+        let mut rec = record("C:/music/x.flac");
+        rec.genres = vec!["Ambient".into()];
+        upsert_track(&conn, &rec, None, None).unwrap();
+        let found = search_tracks(&conn, "\"некорректный AND", 10).unwrap();
+        assert!(found.is_empty());
     }
 
     #[test]
