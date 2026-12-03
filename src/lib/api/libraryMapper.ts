@@ -309,6 +309,7 @@ export function buildLibraryFromTrackItems(
       albumCoverUrl: albumEntry.coverUrl,
       albumAccentColor: albumEntry.accentColor,
       genre: (item.genres ?? []).join(", "),
+      genres: item.genres ?? [],
       year: item.year,
       discNumber: 1,
       trackNumber: item.trackNumber ?? idx + 1,

@@ -62,6 +62,19 @@ const naturalCollator = new Intl.Collator("en", {
   sensitivity: "base",
 });
 
+const genreCollator = new Intl.Collator("ru", {
+  numeric: true,
+  sensitivity: "base",
+});
+
+/** Псевдо-жанр для треков без тегов жанра; в списке жанров всегда в конце. */
+export const UNTAGGED_GENRE = "Без жанра";
+
+export interface GenreEntry {
+  name: string;
+  trackCount: number;
+}
+
 /**
  * Pure album sorter supporting:
  * - "title": A-Z / А-Я / natural 1-... ordering
@@ -203,6 +216,9 @@ export class LibraryStore {
   filteredTracks = $derived<Track[]>(this.computeFilteredTracks());
   filteredAlbums = $derived<Album[]>(this.computeFilteredAlbums());
   filteredArtists = $derived<Artist[]>(this.computeFilteredArtists());
+
+  /** Жанры фонотеки по алфавиту, «Без жанра» — в конце списка. */
+  genreEntries = $derived<GenreEntry[]>(this.computeGenreEntries());
 
   async init(): Promise<void> {
     if (!isTauriRuntime()) return;
@@ -426,6 +442,28 @@ export class LibraryStore {
     return this.artists.filter((a) => a.name.toLowerCase().includes(q));
   }
 
+  private computeGenreEntries(): GenreEntry[] {
+    const counts = new Map<string, number>();
+    for (const track of this.tracks) {
+      const genres = track.genres ?? [];
+      if (genres.length === 0) {
+        counts.set(UNTAGGED_GENRE, (counts.get(UNTAGGED_GENRE) ?? 0) + 1);
+        continue;
+      }
+      for (const genre of genres) {
+        counts.set(genre, (counts.get(genre) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([name, trackCount]) => ({ name, trackCount }))
+      .sort((a, b) => {
+        // «Без жанра» всегда в конце списка.
+        if (a.name === UNTAGGED_GENRE) return 1;
+        if (b.name === UNTAGGED_GENRE) return -1;
+        return genreCollator.compare(a.name, b.name);
+      });
+  }
+
   setSection(section: LibrarySection): void {
     this.activeSection = section;
   }
@@ -477,6 +515,15 @@ export class LibraryStore {
     return this.tracks.filter((t) => t.artistId === artistId);
   }
 
+  /** Треки конкретного жанра; UNTAGGED_GENRE возвращает треки без жанров. */
+  getGenreTracks(genre: string): Track[] {
+    const list =
+      genre === UNTAGGED_GENRE
+        ? this.tracks.filter((t) => (t.genres ?? []).length === 0)
+        : this.tracks.filter((t) => (t.genres ?? []).includes(genre));
+    return list.sort((a, b) => naturalCollator.compare(a.title, b.title));
+  }
+
   getArtistAlbums(artistId: number): Album[] {
     // Альбомы, где артист — основной исполнитель альбома ИЛИ участник
     // коллаборации (junction track_artists → artist.albumIds).
@@ -491,6 +538,22 @@ export class LibraryStore {
   }
 
   getReleaseView(releaseId: string, kind: ReleaseKind): ReleaseView | null {
+    if (kind === "genre") {
+      const tracks = this.getGenreTracks(releaseId);
+      return {
+        id: releaseId,
+        kind: "genre",
+        title: releaseId,
+        subtitle: "Жанр",
+        artistId: null,
+        year: null,
+        coverUrl: null,
+        accentColor: "",
+        isFavorite: false,
+        tracks,
+      };
+    }
+
     if (kind === "album") {
       const album = this.albums.find((a) => String(a.id) === releaseId);
       if (!album) return null;
@@ -613,7 +676,7 @@ export class LibraryStore {
       this.mixes = this.mixes.map((m) =>
         m.id === releaseId ? { ...m, isFavorite: !m.isFavorite } : m
       );
-    } else {
+    } else if (kind === "playlist") {
       this.playlists = this.playlists.map((p) =>
         p.id === releaseId ? { ...p, isFavorite: !p.isFavorite } : p
       );

@@ -69,6 +69,55 @@ describe("LibraryStore", () => {
     }
   });
 
+  it("builds genre entries alphabetically with untagged tracks last", () => {
+    const store = new LibraryStore();
+    // Моки все с жанрами — добавляем трек без жанровых тегов.
+    const untaggedTrack = { ...store.tracks[0], id: 9999, genres: [] };
+    store.tracks = [...store.tracks, untaggedTrack];
+
+    const names = store.genreEntries.map((g) => g.name);
+    // «Без жанра» всегда в конце списка.
+    expect(names[names.length - 1]).toBe("Без жанра");
+    const tagged = names.slice(0, -1);
+    expect(tagged).toEqual([...tagged].sort((a, b) => a.localeCompare(b, "ru")));
+    // Счётчики совпадают с реальными треками по жанрам.
+    const rock = store.genreEntries.find((g) => g.name === "Рок")!;
+    expect(rock.trackCount).toBe(
+      store.tracks.filter((t) => (t.genres ?? []).includes("Рок")).length
+    );
+    const untagged = store.genreEntries[names.length - 1];
+    expect(untagged.trackCount).toBe(1);
+  });
+
+  it("returns genre tracks and an untagged genre release view", () => {
+    const store = new LibraryStore();
+    const untaggedTrack = { ...store.tracks[0], id: 9999, genres: [] };
+    store.tracks = [...store.tracks, untaggedTrack];
+
+    const rockTracks = store.getGenreTracks("Рок");
+    expect(rockTracks.length).toBeGreaterThan(0);
+    expect(
+      rockTracks.every((t) => (t.genres ?? []).includes("Рок"))
+    ).toBe(true);
+
+    // «Без жанра» — треки без жанровых тегов.
+    const untagged = store.getGenreTracks("Без жанра");
+    expect(untagged.map((t) => t.id)).toEqual([9999]);
+
+    // Открытие жанра строит ReleaseView по аналогии с плейлистами.
+    const view = store.getReleaseView("Рок", "genre");
+    expect(view).not.toBeNull();
+    expect(view!.kind).toBe("genre");
+    expect(view!.title).toBe("Рок");
+    expect(view!.subtitle).toBe("Жанр");
+    expect(view!.tracks.map((t) => t.id)).toEqual(rockTracks.map((t) => t.id));
+
+    // Переключение избранного для жанра — no-op (не задевает плейлисты).
+    const playlistsBefore = store.playlists.map((p) => p.isFavorite);
+    store.toggleReleaseFavorite("Рок", "genre");
+    expect(store.playlists.map((p) => p.isFavorite)).toEqual(playlistsBefore);
+  });
+
   it("filters and sorts tracks", () => {
     const store = new LibraryStore();
     store.searchQuery = "Кино";

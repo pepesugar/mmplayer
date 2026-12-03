@@ -13,6 +13,7 @@
   import TrackContextMenu from "$lib/components/ui/TrackContextMenu.svelte";
   import AlbumsView from "$lib/components/views/AlbumsView.svelte";
   import ArtistsView from "$lib/components/views/ArtistsView.svelte";
+  import GenresView from "$lib/components/views/GenresView.svelte";
   import HomeView from "$lib/components/views/HomeView.svelte";
   import PlaylistsView from "$lib/components/views/PlaylistsView.svelte";
   import TracksView from "$lib/components/views/TracksView.svelte";
@@ -45,6 +46,8 @@
           <AlbumsView />
         {:else if libraryStore.activeSection === "artists"}
           <ArtistsView />
+        {:else if libraryStore.activeSection === "genres"}
+          <GenresView />
         {:else if libraryStore.activeSection === "playlists"}
           <PlaylistsView />
         {/if}
