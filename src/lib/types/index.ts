@@ -39,6 +39,8 @@ export interface TrackItem {
   albumId: number | null;
   /** Album artist name (albums.artist_id); may differ from artistName (feat./compilations). */
   albumArtistName: string | null;
+  /** Track genres from the track_genres junction; empty for tracks without genres. */
+  genres?: string[];
   format: string;
   sampleRate?: number | null;
   bitDepth?: number | null;
