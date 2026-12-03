@@ -27,6 +27,7 @@ import {
 import { api } from "$lib/api/client";
 import {
   buildLibraryFromTrackItems,
+  collectCollageCovers,
   makeFavoritesCover,
   mapMixItemsToMixes,
   resolvePlaylistCover,
@@ -43,6 +44,7 @@ import type {
   Album,
   AlbumSortField,
   Artist,
+  GenreSortField,
   LibrarySection,
   LibraryViewMode,
   MediaFolder,
@@ -73,6 +75,8 @@ export const UNTAGGED_GENRE = "Без жанра";
 export interface GenreEntry {
   name: string;
   trackCount: number;
+  /** Up to 4 unique real album covers of the genre's tracks (2×2 collage, like home mixes). */
+  coverUrls: string[];
 }
 
 /**
@@ -194,6 +198,9 @@ export class LibraryStore {
 
   albumSortField = $state<AlbumSortField>("title");
   albumSortDir = $state<SortDirection>("asc");
+
+  genreSortField = $state<GenreSortField>("name");
+  genreSortDir = $state<SortDirection>("asc");
 
   private unlistenScan: (() => void) | null = null;
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -444,24 +451,54 @@ export class LibraryStore {
 
   private computeGenreEntries(): GenreEntry[] {
     const counts = new Map<string, number>();
+    // До 4 уникальных реальных обложек альбомов жанра — коллаж 2×2, как у миксов на главной.
+    const coversByGenre = new Map<string, string[]>();
+    const seenCovers = new Map<string, Set<string>>();
+    const trackById = new Map(this.tracks.map((t) => [t.id, t]));
+
     for (const track of this.tracks) {
       const genres = track.genres ?? [];
-      if (genres.length === 0) {
-        counts.set(UNTAGGED_GENRE, (counts.get(UNTAGGED_GENRE) ?? 0) + 1);
-        continue;
-      }
-      for (const genre of genres) {
+      const genreKeys = genres.length === 0 ? [UNTAGGED_GENRE] : genres;
+      for (const genre of genreKeys) {
         counts.set(genre, (counts.get(genre) ?? 0) + 1);
       }
+      // Обложка трека попадает в коллажи всех его жанров (порядок библиотеки).
+      const collage = collectCollageCovers([track.id], trackById, 1);
+      if (collage.length === 0) continue;
+      for (const genre of genreKeys) {
+        let covers = coversByGenre.get(genre);
+        if (!covers) {
+          covers = [];
+          coversByGenre.set(genre, covers);
+          seenCovers.set(genre, new Set());
+        }
+        const seen = seenCovers.get(genre)!;
+        if (seen.has(collage[0]) || covers.length >= 4) continue;
+        seen.add(collage[0]);
+        covers.push(collage[0]);
+      }
     }
-    return Array.from(counts.entries())
-      .map(([name, trackCount]) => ({ name, trackCount }))
-      .sort((a, b) => {
-        // «Без жанра» всегда в конце списка.
-        if (a.name === UNTAGGED_GENRE) return 1;
-        if (b.name === UNTAGGED_GENRE) return -1;
-        return genreCollator.compare(a.name, b.name);
-      });
+
+    const entries = Array.from(counts.entries()).map(([name, trackCount]) => ({
+      name,
+      trackCount,
+      coverUrls: coversByGenre.get(name) ?? [],
+    }));
+    return this.sortGenreEntries(entries);
+  }
+
+  /** Сортировка жанров: по названию или по числу треков; «Без жанра» всегда в конце. */
+  private sortGenreEntries(entries: GenreEntry[]): GenreEntry[] {
+    const untagged = entries.filter((e) => e.name === UNTAGGED_GENRE);
+    const rest = entries.filter((e) => e.name !== UNTAGGED_GENRE);
+    const dir = this.genreSortDir === "asc" ? 1 : -1;
+    rest.sort((a, b) => {
+      if (this.genreSortField === "count") {
+        return dir * (a.trackCount - b.trackCount || genreCollator.compare(a.name, b.name));
+      }
+      return dir * genreCollator.compare(a.name, b.name);
+    });
+    return [...rest, ...untagged];
   }
 
   setSection(section: LibrarySection): void {
@@ -487,6 +524,16 @@ export class LibraryStore {
     } else {
       this.albumSortField = field;
       this.albumSortDir = field === "year" ? "desc" : "asc";
+    }
+  }
+
+  toggleGenreSort(field: GenreSortField): void {
+    if (this.genreSortField === field) {
+      this.genreSortDir = this.genreSortDir === "asc" ? "desc" : "asc";
+    } else {
+      this.genreSortField = field;
+      // По названию — А-Я; по числу треков — сначала популярные.
+      this.genreSortDir = field === "count" ? "desc" : "asc";
     }
   }
 
@@ -540,6 +587,7 @@ export class LibraryStore {
   getReleaseView(releaseId: string, kind: ReleaseKind): ReleaseView | null {
     if (kind === "genre") {
       const tracks = this.getGenreTracks(releaseId);
+      const entry = this.genreEntries.find((g) => g.name === releaseId);
       return {
         id: releaseId,
         kind: "genre",
@@ -547,7 +595,8 @@ export class LibraryStore {
         subtitle: "Жанр",
         artistId: null,
         year: null,
-        coverUrl: null,
+        coverUrl: entry?.coverUrls[0] ?? null,
+        coverUrls: entry?.coverUrls,
         accentColor: "",
         isFavorite: false,
         tracks,

@@ -287,6 +287,8 @@ export interface TrackAudioInfo {
 
 export type AlbumSortField = "title" | "artist" | "year";
 
+export type GenreSortField = "name" | "count";
+
 export type TrackSortField =
   | "default"
   | "title"

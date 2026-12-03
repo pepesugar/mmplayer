@@ -5,8 +5,18 @@
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
   import { pluralize } from "$lib/utils/format";
+  import type { GenreSortField } from "$lib/types";
 
   const genres = $derived(libraryStore.genreEntries);
+
+  const genreSortOptions: ReadonlyArray<{
+    field: GenreSortField;
+    label: string;
+    title: string;
+  }> = [
+    { field: "name", label: "Название", title: "По названию (А–Я)" },
+    { field: "count", label: "Треки", title: "По числу треков" },
+  ];
 
   function playGenre(genre: string, shuffle: boolean) {
     const tracks = libraryStore.getGenreTracks(genre);
@@ -34,6 +44,37 @@
         {genres.length}
       </span>
     </div>
+
+    <div
+      class="inline-flex items-center rounded-full border p-0.5"
+      style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
+      role="group"
+      aria-label="Сортировка жанров"
+    >
+      {#each genreSortOptions as opt (opt.field)}
+        {@const active = libraryStore.genreSortField === opt.field}
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-all duration-150"
+          style="background-color: {active
+            ? 'var(--md-sys-color-secondary-container)'
+            : 'transparent'}; color: {active
+            ? 'var(--md-sys-color-on-secondary-container)'
+            : 'var(--md-sys-color-on-surface-variant)'};"
+          aria-pressed={active}
+          title={opt.title}
+          onclick={() => libraryStore.toggleGenreSort(opt.field)}
+        >
+          <span>{opt.label}</span>
+          {#if active}
+            <Icon
+              name={libraryStore.genreSortDir === "asc" ? "arrow_upward" : "arrow_downward"}
+              size={14}
+            />
+          {/if}
+        </button>
+      {/each}
+    </div>
   </div>
 
   {#if genres.length === 0}
@@ -52,7 +93,8 @@
           <MediaCard
             title={genre.name}
             {subtitle}
-            coverUrl={null}
+            coverUrl={genre.coverUrls[0] ?? null}
+            coverUrls={genre.coverUrls}
             placeholderIcon="category"
             showShuffle
             heroKey={`release:genre:${genre.name}`}

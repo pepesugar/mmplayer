@@ -89,6 +89,77 @@ describe("LibraryStore", () => {
     expect(untagged.trackCount).toBe(1);
   });
 
+  it("builds collage covers from genre track album covers", () => {
+    const store = new LibraryStore();
+
+    // Процедурные SVG-заглушки моков не считаются реальными обложками…
+    const procedural = store.genreEntries.find((g) => g.name === "Рок");
+    expect(procedural?.coverUrls).toEqual([]);
+
+    // …а реальные URL альбомов треков жанра собираются в коллаж до 4 штук.
+    store.tracks = store.tracks.map((t, i) =>
+      (t.genres ?? []).includes("Рок")
+        ? { ...t, albumCoverUrl: `http://asset.localhost/covers/rock${i}.jpg` }
+        : t
+    );
+    const rock = store.genreEntries.find((g) => g.name === "Рок")!;
+    expect(rock.coverUrls.length).toBeGreaterThan(0);
+    expect(rock.coverUrls.length).toBeLessThanOrEqual(4);
+
+    // Только реальные обложки треков жанра, без дубликатов.
+    const rockTrackCovers = new Set(
+      store.tracks
+        .filter((t) => (t.genres ?? []).includes("Рок"))
+        .map((t) => t.albumCoverUrl)
+    );
+    expect(rock.coverUrls.every((c) => rockTrackCovers.has(c))).toBe(true);
+    expect(new Set(rock.coverUrls).size).toBe(rock.coverUrls.length);
+
+    // ReleaseView жанра отдаёт коллаж в модалку.
+    const view = store.getReleaseView("Рок", "genre")!;
+    expect(view.coverUrl).toBe(rock.coverUrls[0] ?? null);
+    expect(view.coverUrls).toEqual(rock.coverUrls);
+  });
+
+  it("sorts genre entries by name and by track count with untagged last", () => {
+    const store = new LibraryStore();
+    const untaggedTrack = { ...store.tracks[0], id: 9999, genres: [] };
+    store.tracks = [...store.tracks, untaggedTrack];
+
+    // По названию (по умолчанию, А–Я).
+    expect(store.genreSortField).toBe("name");
+    expect(store.genreSortDir).toBe("asc");
+    const namesAsc = store.genreEntries.map((g) => g.name);
+    expect(namesAsc[namesAsc.length - 1]).toBe("Без жанра");
+    const taggedAsc = namesAsc.slice(0, -1);
+    expect(taggedAsc).toEqual(
+      [...taggedAsc].sort((a, b) => a.localeCompare(b, "ru"))
+    );
+
+    // По числу треков — сначала популярные, «Без жанра» по-прежнему в конце.
+    store.toggleGenreSort("count");
+    expect(store.genreSortField).toBe("count");
+    expect(store.genreSortDir).toBe("desc");
+    const entries = store.genreEntries;
+    expect(entries[entries.length - 1].name).toBe("Без жанра");
+    const counts = entries.slice(0, -1).map((g) => g.trackCount);
+    expect([...counts].sort((a, b) => b - a)).toEqual(counts);
+    expect(
+      entries.find((g) => g.name === "Рок")!.trackCount
+    ).toBeGreaterThanOrEqual(counts[counts.length - 1] ?? 0);
+
+    // Повторный клик — возрастание по счётчику.
+    store.toggleGenreSort("count");
+    expect(store.genreSortDir).toBe("asc");
+    const countsAsc = store.genreEntries.slice(0, -1).map((g) => g.trackCount);
+    expect(countsAsc[0]).toBeLessThanOrEqual(countsAsc[countsAsc.length - 1]);
+
+    // Возврат к названию — сброс направления на А–Я.
+    store.toggleGenreSort("name");
+    expect(store.genreSortField).toBe("name");
+    expect(store.genreSortDir).toBe("asc");
+  });
+
   it("returns genre tracks and an untagged genre release view", () => {
     const store = new LibraryStore();
     const untaggedTrack = { ...store.tracks[0], id: 9999, genres: [] };
