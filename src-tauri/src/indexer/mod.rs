@@ -141,6 +141,29 @@ pub fn mtime_ms(path: &Path) -> Option<i64> {    let meta = std::fs::metadata(pa
         .map(|d| d.as_millis() as i64)
 }
 
+/// Разобрать значения жанра из тега на отдельные названия.
+/// Границы жанров: нативный разделитель многозначных тегов `\0` (ID3v2 / Vorbis)
+/// и точка с запятой (`;`), часто используемая теггерами. Прочие символы
+/// считаются частью названия («Pop/Rock» — один жанр). Пробелы по краям
+/// убираются, дубликаты (без учёта регистра) и пустые значения отбрасываются.
+pub(crate) fn parse_genres(values: &[String]) -> Vec<String> {
+    let mut genres: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for value in values {
+        for part in value.split(['\0', ';']) {
+            let part = part.trim();
+            if part.is_empty() {
+                continue;
+            }
+            if !seen.insert(part.to_lowercase()) {
+                continue;
+            }
+            genres.push(part.to_string());
+        }
+    }
+    genres
+}
+
 /// Прочитать метаданные одного файла в [`TrackRecord`].
 /// При отсутствии тегов используются запасные значения (имя файла как заголовок).
 pub fn parse_file(path: &Path) -> Result<TrackRecord, String> {
@@ -208,14 +231,16 @@ pub fn parse_file(path: &Path) -> Result<TrackRecord, String> {
     let track_number = tag.and_then(|t| t.track()).map(|n| n as i64);
     let genres: Vec<String> = tag
         .map(|t| {
-            t.items()
+            let raw: Vec<String> = t
+                .items()
                 .filter(|item| item.key() == ItemKey::Genre)
                 .filter_map(|item| match item.value() {
-                    ItemValue::Text(s) => Some(s.trim().to_string()),
+                    // \0-разделители и «;» внутри строки разберёт parse_genres.
+                    ItemValue::Text(s) => Some(s.to_string()),
                     _ => None,
                 })
-                .filter(|g| !g.is_empty())
-                .collect()
+                .collect();
+            parse_genres(&raw)
         })
         .unwrap_or_default();
 
@@ -611,6 +636,30 @@ mod tests {
     use super::*;
     use std::fs;
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn parse_genres_splits_null_and_semicolon() {
+        let values = vec!["Pop\0Rock".to_string(), "Jazz;  Ambient ".to_string()];
+        assert_eq!(parse_genres(&values), vec!["Pop", "Rock", "Jazz", "Ambient"]);
+    }
+
+    #[test]
+    fn parse_genres_dedups_case_insensitive_and_drops_empty() {
+        let values = vec!["Rock; ".to_string(), "\0".to_string(), "rock".to_string()];
+        assert_eq!(parse_genres(&values), vec!["Rock"]);
+    }
+
+    #[test]
+    fn parse_genres_keeps_slash_inside_name() {
+        let values = vec!["Pop/Rock".to_string()];
+        assert_eq!(parse_genres(&values), vec!["Pop/Rock"]);
+    }
+
+    #[test]
+    fn parse_genres_empty_input() {
+        assert!(parse_genres(&[]).is_empty());
+        assert!(parse_genres(&["  ".to_string()]).is_empty());
+    }
 
     /// Создать уникальную временную папку для теста.
     fn temp_dir(name: &str) -> PathBuf {
