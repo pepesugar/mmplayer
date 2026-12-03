@@ -15,7 +15,8 @@ function makeItem(
   albumId: number | null = null,
   albumArtistName: string | null = null,
   artists?: string[],
-  albumArtists?: string[]
+  albumArtists?: string[],
+  genres?: string[]
 ): TrackItem {
   return {
     id,
@@ -34,6 +35,7 @@ function makeItem(
     coverPath,
     artists,
     albumArtists,
+    genres,
   };
 }
 
@@ -109,6 +111,18 @@ describe("buildLibraryFromTrackItems", () => {
     expect(built.albums).toEqual([]);
     expect(built.artists).toEqual([]);
     expect(built.mixes).toEqual([]);
+  });
+
+  it("maps track genres from TrackItem.genres instead of file format", () => {
+    const items = [
+      makeItem(1, "Alpha", "One", null, null, null, undefined, undefined, ["Rock", "Jazz"]),
+      makeItem(2, "Beta", "Two"),
+    ];
+
+    const built = buildLibraryFromTrackItems(items, new Set(), new Set());
+
+    expect(built.tracks[0].genre).toBe("Rock, Jazz");
+    expect(built.tracks[1].genre).toBe("");
   });
 });
 

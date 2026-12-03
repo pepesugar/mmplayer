@@ -39,6 +39,8 @@ export interface TrackItem {
   albumId: number | null;
   /** Album artist name (albums.artist_id); may differ from artistName (feat./compilations). */
   albumArtistName: string | null;
+  /** Track genres from the track_genres junction; empty for tracks without genres. */
+  genres?: string[];
   format: string;
   sampleRate?: number | null;
   bitDepth?: number | null;
@@ -150,6 +152,8 @@ export interface Track {
   albumCoverUrl: string | null;
   albumAccentColor: string;
   genre: string;
+  /** Individual genre tags; used for the Genres section grouping. */
+  genres?: string[];
   year: number | null;
   discNumber: number;
   trackNumber: number;
@@ -192,7 +196,7 @@ export interface Artist {
   albumIds?: number[];
 }
 
-export type ReleaseKind = "album" | "mix" | "playlist";
+export type ReleaseKind = "album" | "mix" | "playlist" | "genre";
 export type MixKind = "daily" | "weekly" | "genre";
 
 export interface Mix {
@@ -264,7 +268,13 @@ export interface TrackLyrics {
 export type ThemeMode = "system" | "light" | "dark";
 export type DynamicColorScope = "accent" | "full";
 export type LibraryViewMode = "grid" | "list";
-export type LibrarySection = "home" | "tracks" | "albums" | "artists" | "playlists";
+export type LibrarySection =
+  | "home"
+  | "tracks"
+  | "albums"
+  | "artists"
+  | "genres"
+  | "playlists";
 
 export interface TrackAudioInfo {
   trackId: number;
@@ -276,6 +286,8 @@ export interface TrackAudioInfo {
 }
 
 export type AlbumSortField = "title" | "artist" | "year";
+
+export type GenreSortField = "name" | "count";
 
 export type TrackSortField =
   | "default"

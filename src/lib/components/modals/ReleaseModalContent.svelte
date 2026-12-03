@@ -87,7 +87,7 @@
         >
           {release.title}
         </h2>
-        {#if !isFavorites}
+        {#if !isFavorites && kind !== "genre"}
           <button
             type="button"
             class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-white/10"

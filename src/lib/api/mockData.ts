@@ -251,6 +251,7 @@ function makeTrack(
     albumCoverUrl: album.coverUrl,
     albumAccentColor: album.accentColor,
     genre,
+    genres: genre ? [genre] : [],
     year: album.year,
     discNumber: 1,
     trackNumber,
