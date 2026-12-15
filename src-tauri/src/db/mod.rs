@@ -976,6 +976,7 @@ pub struct TrackDetailsRow {
     pub channels: Option<i64>,
     pub duration_ms: i64,
     pub file_size: Option<i64>,
+    pub mtime_ms: Option<i64>,
     pub added_at: String,
     pub play_count: i64,
     pub total_played_ms: i64,
@@ -998,7 +999,7 @@ pub fn get_track_details(
         "SELECT t.path, t.title, t.artist_name, t.album_title,
                 COALESCE(aa.name, ''), t.year, t.disc_number, t.track_number,
                 t.format, t.sample_rate, t.bit_depth, t.channels, t.duration_ms,
-                t.file_size, t.added_at, t.play_count, t.total_played_ms,
+                t.file_size, t.mtime_ms, t.added_at, t.play_count, t.total_played_ms,
                 t.last_played_at, t.rating, t.available,
                 l.source, l.is_synced, l.offset_ms
          FROM tracks t
@@ -1028,16 +1029,17 @@ pub fn get_track_details(
         channels: row.get(11)?,
         duration_ms: row.get(12)?,
         file_size: row.get(13)?,
-        added_at: row.get(14)?,
-        play_count: row.get(15)?,
-        total_played_ms: row.get(16)?,
-        last_played_at: row.get(17)?,
-        rating: row.get(18)?,
-        available: row.get::<_, i64>(19)? != 0,
+        mtime_ms: row.get(14)?,
+        added_at: row.get(15)?,
+        play_count: row.get(16)?,
+        total_played_ms: row.get(17)?,
+        last_played_at: row.get(18)?,
+        rating: row.get(19)?,
+        available: row.get::<_, i64>(20)? != 0,
         genres: Vec::new(),
-        lyrics_source: row.get(20)?,
-        lyrics_synced: row.get::<_, Option<i64>>(21)?.unwrap_or(0) != 0,
-        lyrics_offset_ms: row.get::<_, Option<i64>>(22)?.unwrap_or(0),
+        lyrics_source: row.get(21)?,
+        lyrics_synced: row.get::<_, Option<i64>>(22)?.unwrap_or(0) != 0,
+        lyrics_offset_ms: row.get::<_, Option<i64>>(23)?.unwrap_or(0),
     };
     drop(rows);
 
@@ -2046,6 +2048,7 @@ mod tests {
         conn.execute(
             "UPDATE tracks SET year = 2024, track_number = 3, disc_number = 1,
                  sample_rate = 44100, bit_depth = 16, channels = 2, file_size = 12345,
+                 mtime_ms = 1700000000000,
                  play_count = 7, total_played_ms = 90000, rating = 4,
                  last_played_at = '2026-02-01T00:00:00Z'
              WHERE id = ?1",
@@ -2082,6 +2085,8 @@ mod tests {
         assert_eq!(details.track_number, Some(3));
         assert_eq!(details.disc_number, Some(1));
         assert_eq!(details.sample_rate, Some(44_100));
+        assert_eq!(details.file_size, Some(12_345));
+        assert_eq!(details.mtime_ms, Some(1_700_000_000_000));
         assert_eq!(details.play_count, 7);
         assert_eq!(details.total_played_ms, 90_000);
         assert_eq!(details.rating, 4);
