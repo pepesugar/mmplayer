@@ -73,4 +73,20 @@ describe("ModalStore", () => {
       tab: "albums",
     });
   });
+
+  it("opens track info entries and deduplicates the same track", () => {
+    const store = new ModalStore();
+    store.openTrackInfo(42);
+    expect(store.current).toEqual({ type: "trackInfo", trackId: 42 });
+
+    store.openTrackInfo(42);
+    expect(store.stack).toHaveLength(1);
+
+    store.openTrackInfo(43);
+    expect(store.stack).toHaveLength(2);
+    expect(store.current).toEqual({ type: "trackInfo", trackId: 43 });
+
+    store.back();
+    expect(store.current).toEqual({ type: "trackInfo", trackId: 42 });
+  });
 });

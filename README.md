@@ -83,7 +83,7 @@ mmplayer/
 │   │   ├── api/                # Адаптер настроек/диалога, маппер SQLite→UI (libraryMapper) и fallback mockData
 │   │   ├── components/
 │   │   │   ├── layout/         # Header, Sidebar (свёрнутый/развёрнутый), MiniPlayer
-│   │   │   ├── modals/         # Единый ModalHost (Релиз / Избранное с вкладками Треки·Альбомы, Артист, Настройки) со стеком
+│   │   │   ├── modals/         # Единый ModalHost (Релиз / Избранное с вкладками Треки·Альбомы, Артист, Свойства трека, Настройки) со стеком
 │   │   │   ├── player/         # FullscreenPlayer и AudioPanel (Crossfade + 10-band EQ)
 │   │   │   ├── ui/             # Icon (морфинг play/pause), CoverArt (коллаж 2×2), MediaCard, HeroCoverOverlay, ViewModeMenu, AddToPlaylistMenu, TrackContextMenu
 │   │   │   └── views/          # HomeView, TracksView (виртуализация + переход к текущему треку), AlbumsView, ArtistsView
@@ -247,3 +247,10 @@ mmplayer/
 * **M3U8 (`src-tauri/src/playlist_io/mod.rs`):** парсер и рендерер формата. Экспорт: `#EXTM3U` + `#EXTINF:{секунды},{исполнитель} - {название}` (неизвестная длительность — `-1`). Парсер: BOM, комментарии, `#EXTM3U`/`#EXTINF`, кавычки и `file:///`-URI (Windows и POSIX) снимаются, относительные пути резолвятся относительно расположения файла.
 * **БД и команды (`src-tauri/src/db/mod.rs`, `src-tauri/src/commands.rs`):** `get_playlist_export_tracks` — треки плейлиста в порядке позиций (только `available = 1`); `import_playlist_from_paths` — сопоставление путей с фонотекой в Unicode-lowercase (SQLite NOCASE не сворачивает кириллицу), дубликаты схлопываются, отчёт `{resolved, skipped}`; команды `export_playlist` и `import_playlist`.
 * **UI (`src/lib/components/views/PlaylistsView.svelte`, `src/lib/components/ui/PlaylistEditMenu.svelte`):** «Экспорт в M3U8…» в меню плейлиста (системный диалог сохранения); кнопка «Импорт» в шапке вкладки — плейлист создаётся по имени файла, после импорта плашка «Найдено N треков, пропущено M».
+
+## Свойства и теги трека (7.4.0)
+
+* **Бэкенд (`src-tauri/src/indexer/properties.rs`):** чтение через `lofty` технических параметров файла (тип, длительность, битрейт, частота, разрядность, каналы) и всех теговых блоков (ID3v2, ID3v1, Vorbis Comments, APE, MP4 ilst, RIFF INFO, AIFF Text) вместе с пустыми блоками; записи группируются по ключу с русскими подписями и нативным ключом формата, многозначные значения сохраняются, бинарные значения отображаются размером; обложки отдаются только метаданными (тип, MIME, размер), без байтов изображения.
+* **БД и команды (`src-tauri/src/db/mod.rs`, `src-tauri/src/commands.rs`):** `get_track_details` отдаёт метаданные трека, статистику прослушиваний, жанры/исполнителей и сводку кэша текста; `get_track_properties(track_id)` объединяет их с данными файла (чтение файла в `spawn_blocking`); ошибка чтения файла не скрывает библиотечные данные и возвращается в `fileError`.
+* **UI (`src/lib/components/modals/TrackInfoModalContent.svelte`):** модалка в стеке `ModalHost` (`trackInfo`): шапка с обложкой, секции «Основное», «Аудио и файл», «Текст песни», «Теги» (все блоки, включая пустые), «Обложки», «Статистика», копирование пути; входы — пункт «Свойства файла» в меню трека (альбом/плейлист/микс/жанр/очередь/фонотека) и кнопка `info` рядом с «Тт» в полноэкранном плеере.
+* **Тесты:** 5 тестов парсера свойств и тегов (Rust), тест `get_track_details` (БД), 3 теста сборки payload команды; фронт — `formatFileSize`/`formatListeningTime` и дедупликация `trackInfo` в сторе модалок.

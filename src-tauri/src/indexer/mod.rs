@@ -25,6 +25,7 @@ use walkdir::WalkDir;
 
 mod covers;
 pub mod artist_split;
+pub mod properties;
 
 /// Расширения аудиофайлов, поддерживаемые декодером (symphonia).
 pub const SUPPORTED_EXTENSIONS: [&str; 4] = ["flac", "mp3", "opus", "ogg"];

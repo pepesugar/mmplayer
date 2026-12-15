@@ -6,6 +6,7 @@ import type {
   ThemeMode,
   TrackAudioInfo,
   TrackLyrics,
+  TrackProperties,
 } from "$lib/types";
 import { INITIAL_LYRICS } from "./mockData";
 
@@ -131,6 +132,14 @@ export const api = {
   async getTrackAudioInfo(trackId: number): Promise<TrackAudioInfo | null> {
     return safeInvoke<TrackAudioInfo | null>(
       "get_track_audio_info",
+      { trackId },
+      () => null
+    );
+  },
+
+  async getTrackProperties(trackId: number): Promise<TrackProperties | null> {
+    return safeInvoke<TrackProperties | null>(
+      "get_track_properties",
       { trackId },
       () => null
     );

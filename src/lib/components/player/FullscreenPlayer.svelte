@@ -100,7 +100,7 @@
     out:fade={{ duration: 200 }}
     aria-label="Полноэкранный плеер"
   >
-    <!-- Top Header: Top-right controls (Тт + collapse) -->
+    <!-- Top Header: Top-right controls (Тт + info + collapse) -->
     <div
       class="flex shrink-0 items-center justify-end gap-2 px-10 pb-2 pt-5"
       in:fly={{ y: -12, duration: 260, delay: 40, easing: m3EmphasizedEase }}
@@ -118,6 +118,18 @@
         aria-label="Переключить отображение текста песни"
       >
         Тт
+      </button>
+
+      <button
+        type="button"
+        class="flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-white/10 disabled:opacity-40"
+        style="background-color: color-mix(in srgb, var(--md-sys-color-surface-container-high) 80%, transparent); color: var(--md-sys-color-on-surface-variant);"
+        onclick={() => track && modalStore.openTrackInfo(track.id)}
+        disabled={!track}
+        title="Свойства трека"
+        aria-label="Свойства трека"
+      >
+        <Icon name="info" size={22} />
       </button>
 
       <button

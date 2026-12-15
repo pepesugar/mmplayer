@@ -957,6 +957,123 @@ pub fn get_track_audio_row(
     }
 }
 
+/// Расширенные сведения о треке для экрана «Свойства трека»: метаданные БД,
+/// статистика прослушиваний и сводка закэшированных текстов.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackDetailsRow {
+    pub path: String,
+    pub title: String,
+    pub artist_name: String,
+    pub artists: Vec<String>,
+    pub album_title: String,
+    pub album_artist_name: String,
+    pub year: Option<i64>,
+    pub disc_number: Option<i64>,
+    pub track_number: Option<i64>,
+    pub format: String,
+    pub sample_rate: Option<i64>,
+    pub bit_depth: Option<i64>,
+    pub channels: Option<i64>,
+    pub duration_ms: i64,
+    pub file_size: Option<i64>,
+    pub mtime_ms: Option<i64>,
+    pub added_at: String,
+    pub play_count: i64,
+    pub total_played_ms: i64,
+    pub last_played_at: Option<String>,
+    pub rating: i64,
+    pub available: bool,
+    pub genres: Vec<String>,
+    pub lyrics_source: Option<String>,
+    pub lyrics_synced: bool,
+    pub lyrics_offset_ms: i64,
+}
+
+/// Получить расширенные сведения о треке по его id (включая жанры, исполнителей
+/// и сводку кэша текста песни). `None` — трека нет в библиотеке.
+pub fn get_track_details(
+    conn: &Connection,
+    track_id: i64,
+) -> Result<Option<TrackDetailsRow>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT t.path, t.title, t.artist_name, t.album_title,
+                COALESCE(aa.name, ''), t.year, t.disc_number, t.track_number,
+                t.format, t.sample_rate, t.bit_depth, t.channels, t.duration_ms,
+                t.file_size, t.mtime_ms, t.added_at, t.play_count, t.total_played_ms,
+                t.last_played_at, t.rating, t.available,
+                l.source, l.is_synced, l.offset_ms
+         FROM tracks t
+         LEFT JOIN albums a ON a.id = t.album_id
+         LEFT JOIN artists aa ON aa.id = a.artist_id
+         LEFT JOIN lyrics l ON l.track_id = t.id
+         WHERE t.id = ?1",
+    )?;
+    let mut rows = stmt.query([track_id])?;
+    let Some(row) = rows.next()? else {
+        return Ok(None);
+    };
+
+    let mut details = TrackDetailsRow {
+        path: row.get(0)?,
+        title: row.get(1)?,
+        artist_name: row.get(2)?,
+        artists: Vec::new(),
+        album_title: row.get(3)?,
+        album_artist_name: row.get(4)?,
+        year: row.get(5)?,
+        disc_number: row.get(6)?,
+        track_number: row.get(7)?,
+        format: row.get(8)?,
+        sample_rate: row.get(9)?,
+        bit_depth: row.get(10)?,
+        channels: row.get(11)?,
+        duration_ms: row.get(12)?,
+        file_size: row.get(13)?,
+        mtime_ms: row.get(14)?,
+        added_at: row.get(15)?,
+        play_count: row.get(16)?,
+        total_played_ms: row.get(17)?,
+        last_played_at: row.get(18)?,
+        rating: row.get(19)?,
+        available: row.get::<_, i64>(20)? != 0,
+        genres: Vec::new(),
+        lyrics_source: row.get(21)?,
+        lyrics_synced: row.get::<_, Option<i64>>(22)?.unwrap_or(0) != 0,
+        lyrics_offset_ms: row.get::<_, Option<i64>>(23)?.unwrap_or(0),
+    };
+    drop(rows);
+
+    details.artists = query_string_column(
+        conn,
+        "SELECT ar.name FROM track_artists ta
+         JOIN artists ar ON ar.id = ta.artist_id
+         WHERE ta.track_id = ?1
+         ORDER BY ta.position, ar.name COLLATE NOCASE",
+        track_id,
+    )?;
+    details.genres = query_string_column(
+        conn,
+        "SELECT g.name FROM track_genres tg
+         JOIN genres g ON g.id = tg.genre_id
+         WHERE tg.track_id = ?1
+         ORDER BY g.name COLLATE NOCASE",
+        track_id,
+    )?;
+
+    Ok(Some(details))
+}
+
+/// Собрать первый столбец выборки в список строк.
+fn query_string_column(
+    conn: &Connection,
+    sql: &str,
+    track_id: i64,
+) -> Result<Vec<String>, rusqlite::Error> {
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map([track_id], |row| row.get::<_, String>(0))?;
+    rows.collect()
+}
+
 /// Все треки библиотеки (для страницы фонотеки). Максимум `limit` строк.
 pub fn list_tracks(conn: &Connection, limit: i64) -> Result<Vec<TrackItem>, rusqlite::Error> {
     let sql = format!(
@@ -1912,6 +2029,75 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mmplayer-lib-reset-{name}"));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn track_details_include_metadata_genres_artists_and_lyrics() {
+        let conn = mem_conn();
+        conn.execute("INSERT INTO artists (name) VALUES ('Main Artist')", [])
+            .unwrap();
+        let artist_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO albums (title, artist_id, created_at)
+             VALUES ('Album X', ?1, '2026-01-01T00:00:00Z')",
+            [artist_id],
+        )
+        .unwrap();
+        let album_id = conn.last_insert_rowid();
+        let track_id = insert_track(&conn, "C:/music/x.flac", album_id, artist_id);
+        conn.execute(
+            "UPDATE tracks SET year = 2024, track_number = 3, disc_number = 1,
+                 sample_rate = 44100, bit_depth = 16, channels = 2, file_size = 12345,
+                 mtime_ms = 1700000000000,
+                 play_count = 7, total_played_ms = 90000, rating = 4,
+                 last_played_at = '2026-02-01T00:00:00Z'
+             WHERE id = ?1",
+            [track_id],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO genres (name) VALUES ('Jazz')", [])
+            .unwrap();
+        let genre_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO track_genres (track_id, genre_id) VALUES (?1, ?2)",
+            [track_id, genre_id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO track_artists (track_id, artist_id, position) VALUES (?1, ?2, 0)",
+            [track_id, artist_id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO lyrics (track_id, source, is_synced, content, offset_ms, updated_at)
+             VALUES (?1, 'lrc', 1, '[00:01]hi', 250, '2026-01-01T00:00:00Z')",
+            [track_id],
+        )
+        .unwrap();
+
+        let details = get_track_details(&conn, track_id)
+            .unwrap()
+            .expect("трек должен найтись");
+        assert_eq!(details.path, "C:/music/x.flac");
+        assert_eq!(details.album_title, "album");
+        assert_eq!(details.album_artist_name, "Main Artist");
+        assert_eq!(details.year, Some(2024));
+        assert_eq!(details.track_number, Some(3));
+        assert_eq!(details.disc_number, Some(1));
+        assert_eq!(details.sample_rate, Some(44_100));
+        assert_eq!(details.file_size, Some(12_345));
+        assert_eq!(details.mtime_ms, Some(1_700_000_000_000));
+        assert_eq!(details.play_count, 7);
+        assert_eq!(details.total_played_ms, 90_000);
+        assert_eq!(details.rating, 4);
+        assert!(details.available);
+        assert_eq!(details.artists, vec!["Main Artist"]);
+        assert_eq!(details.genres, vec!["Jazz"]);
+        assert_eq!(details.lyrics_source.as_deref(), Some("lrc"));
+        assert!(details.lyrics_synced);
+        assert_eq!(details.lyrics_offset_ms, 250);
+
+        assert!(get_track_details(&conn, track_id + 1).unwrap().is_none());
     }
 
     #[test]

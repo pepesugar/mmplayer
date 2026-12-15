@@ -285,6 +285,83 @@ export interface TrackAudioInfo {
   channels: number | null;
 }
 
+/** Технические параметры файла с диска (для экрана свойств трека). */
+export interface TrackFileAudio {
+  fileType: string;
+  durationMs: number;
+  overallBitrateKbps: number | null;
+  audioBitrateKbps: number | null;
+  sampleRate: number | null;
+  bitDepth: number | null;
+  channels: number | null;
+}
+
+/** Запись тега: ключ, нативный ключ формата и все значения. */
+export interface TrackTagEntry {
+  key: string;
+  nativeKey: string | null;
+  description: string;
+  values: string[];
+}
+
+/** Теговый блок файла (ID3v2, Vorbis Comments, APE…), в том числе пустой. */
+export interface TrackTagGroup {
+  tagType: string;
+  entries: TrackTagEntry[];
+  pictureCount: number;
+}
+
+export interface TrackPictureInfo {
+  tagType: string;
+  pictureType: string;
+  mimeType: string | null;
+  sizeBytes: number;
+}
+
+export interface TrackFileProperties {
+  audio: TrackFileAudio;
+  tagGroups: TrackTagGroup[];
+  pictures: TrackPictureInfo[];
+}
+
+/** Сведения о треке из библиотеки (БД). */
+export interface TrackLibraryInfo {
+  path: string;
+  title: string;
+  artistName: string;
+  artists: string[];
+  albumTitle: string;
+  albumArtistName: string;
+  year: number | null;
+  discNumber: number | null;
+  trackNumber: number | null;
+  format: string;
+  sampleRate: number | null;
+  bitDepth: number | null;
+  channels: number | null;
+  durationMs: number;
+  fileSize: number | null;
+  mtimeMs: number | null;
+  addedAt: string;
+  playCount: number;
+  totalPlayedMs: number;
+  lastPlayedAt: string | null;
+  rating: number;
+  available: boolean;
+  genres: string[];
+  lyricsSource: string | null;
+  lyricsSynced: boolean;
+  lyricsOffsetMs: number;
+}
+
+/** Полный ответ команды get_track_properties. */
+export interface TrackProperties {
+  trackId: number;
+  library: TrackLibraryInfo;
+  file: TrackFileProperties | null;
+  fileError: string | null;
+}
+
 export type AlbumSortField = "title" | "artist" | "year";
 
 export type GenreSortField = "name" | "count";
@@ -338,6 +415,7 @@ export type FavoritesTab = "tracks" | "albums";
 export type ModalEntry =
   | { type: "release"; releaseId: string; kind: ReleaseKind; tab?: FavoritesTab }
   | { type: "artist"; artistId: number; tab: ArtistTab }
+  | { type: "trackInfo"; trackId: number }
   | { type: "settings"; tab: SettingsTab };
 
 export interface HomeOverview {
