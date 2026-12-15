@@ -56,6 +56,48 @@ pub struct TrackAudioInfo {
     pub channels: Option<u8>,
 }
 
+/// Сведения о треке из библиотеки для экрана «Свойства трека».
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackLibraryInfo {
+    pub path: String,
+    pub title: String,
+    pub artist_name: String,
+    pub artists: Vec<String>,
+    pub album_title: String,
+    pub album_artist_name: String,
+    pub year: Option<i64>,
+    pub disc_number: Option<i64>,
+    pub track_number: Option<i64>,
+    pub format: String,
+    pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u8>,
+    pub channels: Option<u8>,
+    pub duration_ms: i64,
+    pub file_size: Option<i64>,
+    pub added_at: String,
+    pub play_count: i64,
+    pub total_played_ms: i64,
+    pub last_played_at: Option<String>,
+    pub rating: i64,
+    pub available: bool,
+    pub genres: Vec<String>,
+    pub lyrics_source: Option<String>,
+    pub lyrics_synced: bool,
+    pub lyrics_offset_ms: i64,
+}
+
+/// Полные свойства трека: библиотечные данные, параметры файла и теговые блоки.
+/// `file` = `None` при ошибке чтения файла, причина остаётся в `file_error`.
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackProperties {
+    pub track_id: i64,
+    pub library: TrackLibraryInfo,
+    pub file: Option<indexer::properties::TrackFileProperties>,
+    pub file_error: Option<String>,
+}
+
 fn with_conn<T>(
     state: &State<'_, AppState>,
     f: impl FnOnce(&Connection) -> Result<T, String>,
@@ -381,6 +423,84 @@ pub async fn get_track_audio_info(
         .await
         .map_err(|e| format!("поток чтения аудиометаданных упал: {e}"))?;
     Ok(Some(info))
+}
+
+fn positive_u32(value: Option<i64>) -> Option<u32> {
+    value
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|&v| v > 0)
+}
+
+fn positive_u8(value: Option<i64>) -> Option<u8> {
+    value
+        .and_then(|v| u8::try_from(v).ok())
+        .filter(|&v| v > 0)
+}
+
+fn library_info(row: &db::TrackDetailsRow) -> TrackLibraryInfo {
+    TrackLibraryInfo {
+        path: row.path.clone(),
+        title: row.title.clone(),
+        artist_name: row.artist_name.clone(),
+        artists: row.artists.clone(),
+        album_title: row.album_title.clone(),
+        album_artist_name: row.album_artist_name.clone(),
+        year: row.year,
+        disc_number: row.disc_number,
+        track_number: row.track_number,
+        format: row.format.trim().to_ascii_uppercase(),
+        sample_rate: positive_u32(row.sample_rate),
+        bit_depth: positive_u8(row.bit_depth),
+        channels: positive_u8(row.channels),
+        duration_ms: row.duration_ms,
+        file_size: row.file_size,
+        added_at: row.added_at.clone(),
+        play_count: row.play_count,
+        total_played_ms: row.total_played_ms,
+        last_played_at: row.last_played_at.clone(),
+        rating: row.rating,
+        available: row.available,
+        genres: row.genres.clone(),
+        lyrics_source: row.lyrics_source.clone(),
+        lyrics_synced: row.lyrics_synced,
+        lyrics_offset_ms: row.lyrics_offset_ms,
+    }
+}
+
+fn load_track_properties(track_id: i64, row: &db::TrackDetailsRow) -> TrackProperties {
+    let library = library_info(row);
+    let (file, file_error) =
+        match indexer::properties::read_file_properties(std::path::Path::new(&row.path)) {
+            Ok(file) => (Some(file), None),
+            Err(error) => (None, Some(error)),
+        };
+    TrackProperties {
+        track_id,
+        library,
+        file,
+        file_error,
+    }
+}
+
+/// Получить свойства трека: библиотечные сведения, технические параметры файла
+/// и все теговые блоки (включая пустые). Ошибка чтения файла не скрывает
+/// библиотечные данные — она возвращается в `fileError`.
+#[tauri::command]
+pub async fn get_track_properties(
+    track_id: i64,
+    state: State<'_, AppState>,
+) -> Result<Option<TrackProperties>, String> {
+    let row = with_conn(&state, |conn| {
+        db::get_track_details(conn, track_id).map_err(|e| e.to_string())
+    })?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let properties =
+        tauri::async_runtime::spawn_blocking(move || load_track_properties(track_id, &row))
+            .await
+            .map_err(|e| format!("поток чтения свойств трека упал: {e}"))?;
+    Ok(Some(properties))
 }
 
 // ---------------------------------------------------------------------------
@@ -1501,5 +1621,122 @@ mod tests {
         // Повреждённый JSON безопасно откатывается к дефолту.
         db::set_setting(&conn, DSP_STATE_SETTING_KEY, "{broken json").unwrap();
         assert_eq!(load_persisted_dsp_state(&conn), DspState::default());
+    }
+
+    fn sample_details_row(path: &str) -> db::TrackDetailsRow {
+        db::TrackDetailsRow {
+            path: path.into(),
+            title: "Трек".into(),
+            artist_name: "Основной".into(),
+            artists: vec!["Основной".into(), "Гость".into()],
+            album_title: "Альбом".into(),
+            album_artist_name: "Артист альбома".into(),
+            year: Some(2024),
+            disc_number: Some(1),
+            track_number: Some(3),
+            format: "flac".into(),
+            sample_rate: Some(48_000),
+            bit_depth: Some(24),
+            channels: Some(2),
+            duration_ms: 180_000,
+            file_size: Some(12_345),
+            added_at: "2024-01-01T00:00:00.000Z".into(),
+            play_count: 4,
+            total_played_ms: 600_000,
+            last_played_at: Some("2024-02-01T00:00:00.000Z".into()),
+            rating: 5,
+            available: true,
+            genres: vec!["Jazz".into()],
+            lyrics_source: Some("lrc".into()),
+            lyrics_synced: true,
+            lyrics_offset_ms: 120,
+        }
+    }
+
+    #[test]
+    fn track_properties_library_info_maps_details_row() {
+        let row = sample_details_row("C:/music/a.flac");
+        let info = library_info(&row);
+
+        assert_eq!(info.path, "C:/music/a.flac");
+        assert_eq!(info.title, "Трек");
+        assert_eq!(info.artists, vec!["Основной", "Гость"]);
+        assert_eq!(info.album_artist_name, "Артист альбома");
+        assert_eq!(info.format, "FLAC");
+        assert_eq!(info.sample_rate, Some(48_000));
+        assert_eq!(info.bit_depth, Some(24));
+        assert_eq!(info.channels, Some(2));
+        assert_eq!(info.genres, vec!["Jazz"]);
+        assert_eq!(info.lyrics_source.as_deref(), Some("lrc"));
+        assert!(info.lyrics_synced);
+        assert_eq!(info.lyrics_offset_ms, 120);
+        assert_eq!(info.play_count, 4);
+        assert_eq!(info.rating, 5);
+        assert!(info.available);
+
+        // Нулевые/отрицательные значения аудиопараметров не показываются.
+        let mut empty = sample_details_row("C:/music/b.mp3");
+        empty.sample_rate = Some(0);
+        empty.bit_depth = Some(0);
+        empty.channels = None;
+        let info = library_info(&empty);
+        assert_eq!(info.sample_rate, None);
+        assert_eq!(info.bit_depth, None);
+        assert_eq!(info.channels, None);
+    }
+
+    #[test]
+    fn track_properties_keeps_library_when_file_missing() {
+        let dir = std::env::temp_dir()
+            .join("mmplayer-cmd-properties-missing")
+            .join(std::process::id().to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let missing = dir.join("gone.flac");
+
+        let row = sample_details_row(&missing.to_string_lossy());
+        let properties = load_track_properties(7, &row);
+
+        assert_eq!(properties.track_id, 7);
+        assert_eq!(properties.library.title, "Трек");
+        assert!(properties.file.is_none());
+        let error = properties.file_error.expect("ошибка чтения файла");
+        assert!(error.contains("открытие файла"), "неожиданная ошибка: {error}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn track_properties_reads_audio_file() {
+        let dir = std::env::temp_dir()
+            .join("mmplayer-cmd-properties-mp3")
+            .join(std::process::id().to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let audio = dir.join("sample.mp3");
+
+        // 10 MPEG1 Layer III 128 kbps 44100 Hz stereo frames (417 bytes each)
+        let frame_len = 417usize;
+        let frame_count = 10usize;
+        let mut data = vec![0u8; frame_len * frame_count];
+        for i in 0..frame_count {
+            let off = i * frame_len;
+            data[off] = 0xFF;
+            data[off + 1] = 0xFB;
+            data[off + 2] = 0x90;
+            data[off + 3] = 0x00;
+        }
+        std::fs::write(&audio, &data).unwrap();
+
+        let row = sample_details_row(&audio.to_string_lossy());
+        let properties = load_track_properties(8, &row);
+
+        assert!(properties.file_error.is_none());
+        let file = properties.file.expect("свойства файла");
+        assert_eq!(file.audio.sample_rate, Some(44_100));
+        assert_eq!(file.audio.channels, Some(2));
+        assert!(file.audio.duration_ms > 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
