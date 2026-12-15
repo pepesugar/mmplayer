@@ -122,3 +122,34 @@ export function formatAudioMetadata(input: AudioMetadataInput): string {
 
   return parts.join(" · ");
 }
+
+/**
+ * Размер файла в человекочитаемом виде (байты → Б/КБ/МБ/ГБ/ТБ),
+ * с запятой как десятичным разделителем: "1,5 МБ".
+ */
+export function formatFileSize(bytes: number | null | undefined): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return "—";
+  if (bytes === 0) return "0 Б";
+  const units = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
+  const exponent = Math.min(
+    Math.floor(Math.log(bytes) / Math.log(1024)),
+    units.length - 1
+  );
+  const value = bytes / 1024 ** exponent;
+  const digits = exponent === 0 ? 0 : value >= 100 ? 0 : value >= 10 ? 1 : 2;
+  return `${value.toFixed(digits).replace(".", ",")} ${units[exponent]}`;
+}
+
+/**
+ * Суммарное время прослушивания в компактном виде: "2 ч 5 мин", "5 мин 30 с", "42 с".
+ */
+export function formatListeningTime(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms) || ms <= 0) return "0 с";
+  const totalSeconds = Math.round(ms / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) return `${hours} ч ${minutes} мин`;
+  if (minutes > 0) return `${minutes} мин ${seconds} с`;
+  return `${seconds} с`;
+}

@@ -7,6 +7,7 @@
   import ArtistModalContent from "./ArtistModalContent.svelte";
   import ReleaseModalContent from "./ReleaseModalContent.svelte";
   import SettingsModalContent from "./SettingsModalContent.svelte";
+  import TrackInfoModalContent from "./TrackInfoModalContent.svelte";
 
   const entry = $derived(modalStore.current);
 
@@ -14,7 +15,9 @@
     if (!entry) return "";
     if (entry.type === "release") return `release:${entry.kind}:${entry.releaseId}`;
     if (entry.type === "artist") return `artist:${entry.artistId}`;
-    return "settings";
+    if (entry.type === "trackInfo") return `trackInfo:${entry.trackId}`;
+    if (entry.type === "settings") return "settings";
+    return "";
   });
 
   function dialogIn(node: Element) {
@@ -95,6 +98,8 @@
               />
             {:else if entry.type === "artist"}
               <ArtistModalContent artistId={entry.artistId} activeTab={entry.tab} />
+            {:else if entry.type === "trackInfo"}
+              <TrackInfoModalContent trackId={entry.trackId} />
             {:else if entry.type === "settings"}
               <SettingsModalContent activeTab={entry.tab} />
             {/if}

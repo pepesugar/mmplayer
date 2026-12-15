@@ -16,8 +16,8 @@ export interface TrackMenuRequest {
 export type TrackMenuAlign = "cursor" | "button";
 
 const MENU_WIDTH = 224;
-const MENU_HEIGHT_DEFAULT = 264;
-const MENU_HEIGHT_WITH_REMOVE = 308;
+const MENU_HEIGHT_DEFAULT = 300;
+const MENU_HEIGHT_WITH_REMOVE = 344;
 const VIEWPORT_MARGIN = 12;
 
 /**

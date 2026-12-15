@@ -67,6 +67,13 @@
     trackMenuStore.close();
   }
 
+  function handleOpenProperties() {
+    if (!track) return;
+    const trackId = track.id;
+    trackMenuStore.close();
+    modalStore.openTrackInfo(trackId);
+  }
+
   function handleAddToPlaylist(event: MouseEvent) {
     if (!track) return;
     const trackId = track.id;
@@ -159,6 +166,16 @@
       >
         <Icon name="album" size={18} />
         <span>Перейти к альбому</span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        onclick={handleOpenProperties}
+      >
+        <Icon name="info" size={18} />
+        <span>Свойства файла</span>
       </button>
 
       <div

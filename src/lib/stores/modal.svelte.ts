@@ -38,6 +38,10 @@ export class ModalStore {
     this.push({ type: "artist", artistId, tab });
   }
 
+  openTrackInfo(trackId: number): void {
+    this.push({ type: "trackInfo", trackId });
+  }
+
   openSettings(tab: SettingsTab = "themes"): void {
     // Settings is a top-level destination; replace if already in settings, otherwise push
     if (this.current?.type === "settings") {
@@ -90,6 +94,9 @@ function isSameEntry(a: ModalEntry, b: ModalEntry): boolean {
   }
   if (a.type === "artist" && b.type === "artist") {
     return a.artistId === b.artistId && a.tab === b.tab;
+  }
+  if (a.type === "trackInfo" && b.type === "trackInfo") {
+    return a.trackId === b.trackId;
   }
   if (a.type === "settings" && b.type === "settings") {
     return a.tab === b.tab;

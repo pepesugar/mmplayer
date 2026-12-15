@@ -5,6 +5,8 @@ import {
   formatAudioMetadata,
   formatChannelMode,
   formatDuration,
+  formatFileSize,
+  formatListeningTime,
   formatSampleRate,
   pluralize,
 } from "./format";
@@ -119,5 +121,38 @@ describe("audio metadata formatting", () => {
       })
     ).toBe("FLAC 16bit/44.1kHz · Stereo");
     expect(formatAudioMetadata({ format: "opus" })).toBe("OPUS");
+  });
+});
+
+describe("formatFileSize", () => {
+  it("formats bytes with binary units and a comma decimal separator", () => {
+    expect(formatFileSize(0)).toBe("0 Б");
+    expect(formatFileSize(512)).toBe("512 Б");
+    expect(formatFileSize(1536)).toBe("1,50 КБ");
+    expect(formatFileSize(10 * 1024)).toBe("10,0 КБ");
+    expect(formatFileSize(1_500_000)).toBe("1,43 МБ");
+    expect(formatFileSize(5 * 1024 ** 3)).toBe("5,00 ГБ");
+  });
+
+  it("handles missing and invalid sizes safely", () => {
+    expect(formatFileSize(null)).toBe("—");
+    expect(formatFileSize(undefined)).toBe("—");
+    expect(formatFileSize(-1)).toBe("—");
+    expect(formatFileSize(Number.NaN)).toBe("—");
+  });
+});
+
+describe("formatListeningTime", () => {
+  it("formats listening time compactly", () => {
+    expect(formatListeningTime(0)).toBe("0 с");
+    expect(formatListeningTime(42_000)).toBe("42 с");
+    expect(formatListeningTime(330_000)).toBe("5 мин 30 с");
+    expect(formatListeningTime(7_500_000)).toBe("2 ч 5 мин");
+  });
+
+  it("handles missing and invalid values safely", () => {
+    expect(formatListeningTime(null)).toBe("0 с");
+    expect(formatListeningTime(-5)).toBe("0 с");
+    expect(formatListeningTime(Number.NaN)).toBe("0 с");
   });
 });
