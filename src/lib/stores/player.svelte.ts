@@ -364,8 +364,12 @@ export class PlayerStore {
   }
 
   seek(ms: number): void {
+    // durationMs === 0 means "unknown": fall back to the backend-reported duration.
+    const trackDuration = this.currentTrack?.durationMs ?? 0;
     const duration =
-      this.currentTrack?.durationMs ?? this.backendDurationMs ?? 0;
+      trackDuration > 0
+        ? trackDuration
+        : (this.backendDurationMs ?? 0);
     const clamped = clamp(ms, 0, duration);
     this.positionMs = clamped;
     if (isTauriRuntime()) {
