@@ -2435,7 +2435,7 @@ dependencies = [
 
 [[package]]
 name = "mmplayer"
-version = "7.4.0"
+version = "8.0.0"
 dependencies = [
  "cpal",
  "lofty",
