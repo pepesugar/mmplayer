@@ -8,10 +8,15 @@
 //!   из популярных в фонотеке (по 25–30 треков), с фолбэком на популярных
 //!   исполнителей, если жанров в тегах меньше трёх.
 //!
-//! Выборки детерминированы по текущему дню / ISO-неделе, поэтому микс остаётся
-//! стабильным в течение своего периода и не перетасовывается при перезапусках.
+//! Выборки детерминированы по текущему дню / ISO-неделе, а состав каждого
+//! микса фиксируется в таблице `mix_snapshots` (JSON `MixItem`): микс
+//! собирается один раз за свой период и дальше отдаётся из снимка. Поэтому
+//! новые прослушивания, лайки, пересканирование и перезапуски не перетасовывают
+//! подборку — она обновляется только со сменой дня (микс дня и жанровые миксы)
+//! или недели («Открытия недели»). Снимки прошлых периодов удаляются при
+//! следующем обращении, недоступные треки отфильтровываются при выдаче.
 
-use rusqlite::Connection;
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -23,6 +28,13 @@ const GENRE_MIX_SLOTS: usize = 3;
 const GENRE_MIN_POPULAR_TRACKS: usize = 5;
 const GENRE_MIN_LEN: usize = 25;
 const GENRE_MAX_LEN: usize = 30;
+
+/// Периоды снимков (`mix_snapshots.period`).
+const PERIOD_DAY: &str = "day";
+const PERIOD_WEEK: &str = "week";
+/// Идентификаторы одиночных миксов (`mix_snapshots.mix_id`).
+const DAILY_MIX_ID: &str = "mix-daily";
+const WEEKLY_MIX_ID: &str = "mix-weekly";
 
 /// Автоматически собранный микс для главного экрана.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -60,11 +72,50 @@ pub fn current_time_buckets() -> (i64, i64) {
 /// Сгенерировать актуальные миксы на текущую дату/неделю.
 pub fn get_mixes(conn: &Connection) -> Result<Vec<MixItem>, rusqlite::Error> {
     let (day_bucket, week_bucket) = current_time_buckets();
-    build_mixes_for_buckets(conn, day_bucket, week_bucket)
+    load_or_build_mixes(conn, day_bucket, week_bucket)
+}
+
+/// Актуальные миксы для заданных корзин: состав берётся из снимков
+/// (`mix_snapshots`), отсутствующие или опустевшие миксы собираются заново и
+/// сохраняются. Снимки прошлых периодов удаляются.
+pub fn load_or_build_mixes(
+    conn: &Connection,
+    day_bucket: i64,
+    week_bucket: i64,
+) -> Result<Vec<MixItem>, rusqlite::Error> {
+    let total_available: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM tracks WHERE available = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    if total_available == 0 {
+        return Ok(Vec::new());
+    }
+
+    // Снимки прошлых периодов больше не нужны.
+    conn.execute(
+        "DELETE FROM mix_snapshots
+         WHERE (period = ?1 AND bucket != ?2)
+            OR (period = ?3 AND bucket != ?4)",
+        params![PERIOD_DAY, day_bucket, PERIOD_WEEK, week_bucket],
+    )?;
+
+    let mut mixes = Vec::with_capacity(2 + GENRE_MIX_SLOTS);
+
+    if let Some(daily) = load_or_build_daily_mix(conn, day_bucket)? {
+        mixes.push(daily);
+    }
+    if let Some(weekly) = load_or_build_weekly_mix(conn, week_bucket)? {
+        mixes.push(weekly);
+    }
+    mixes.extend(load_or_build_genre_mixes(conn, day_bucket)?);
+
+    Ok(mixes)
 }
 
 /// Чистая детерминированная точка входа для генерации миксов под заданные
-/// корзины дня и недели (удобно для модульных тестов).
+/// корзины дня и недели без снимков (эталон генерации для модульных тестов).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn build_mixes_for_buckets(
     conn: &Connection,
     day_bucket: i64,
@@ -92,6 +143,185 @@ pub fn build_mixes_for_buckets(
     mixes.extend(genre_mixes);
 
     Ok(mixes)
+}
+
+// ---------------------------------------------------------------------------
+// Снимки миксов: фиксированный состав на период
+// ---------------------------------------------------------------------------
+
+/// Прочитать снимок микса текущего периода. Повреждённый JSON считается
+/// отсутствующим снимком (микс будет пересобран).
+fn load_snapshot(
+    conn: &Connection,
+    mix_id: &str,
+    period: &str,
+    bucket: i64,
+) -> Result<Option<MixItem>, rusqlite::Error> {
+    let payload: Option<String> = conn
+        .query_row(
+            "SELECT payload FROM mix_snapshots
+             WHERE mix_id = ?1 AND period = ?2 AND bucket = ?3",
+            params![mix_id, period, bucket],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(payload.and_then(|json| serde_json::from_str(&json).ok()))
+}
+
+/// Сохранить снимок микса (перезаписывает существующий).
+fn save_snapshot(
+    conn: &Connection,
+    mix: &MixItem,
+    period: &str,
+    bucket: i64,
+) -> Result<(), rusqlite::Error> {
+    let payload = serde_json::to_string(mix)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    conn.execute(
+        "INSERT OR REPLACE INTO mix_snapshots
+             (mix_id, kind, period, bucket, payload, built_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+        params![mix.id, mix.kind, period, bucket, payload],
+    )?;
+    Ok(())
+}
+
+/// Оставить в миксе только доступные треки, сохранив порядок. Сам снимок не
+/// меняется: трек вернётся в микс, если файл снова станет доступен в пределах
+/// периода.
+fn filter_available_tracks(conn: &Connection, mix: MixItem) -> Result<MixItem, rusqlite::Error> {
+    if mix.track_ids.is_empty() {
+        return Ok(mix);
+    }
+    let placeholders = mix
+        .track_ids
+        .iter()
+        .map(|_| "?")
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!("SELECT id FROM tracks WHERE available = 1 AND id IN ({placeholders})");
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(
+        rusqlite::params_from_iter(mix.track_ids.iter().copied()),
+        |row| row.get::<_, i64>(0),
+    )?;
+    let available: HashSet<i64> = rows.collect::<Result<_, _>>()?;
+    let mut mix = mix;
+    mix.track_ids.retain(|id| available.contains(id));
+    Ok(mix)
+}
+
+fn load_or_build_daily_mix(
+    conn: &Connection,
+    day_bucket: i64,
+) -> Result<Option<MixItem>, rusqlite::Error> {
+    if let Some(stored) = load_snapshot(conn, DAILY_MIX_ID, PERIOD_DAY, day_bucket)? {
+        let filtered = filter_available_tracks(conn, stored)?;
+        if !filtered.track_ids.is_empty() {
+            return Ok(Some(filtered));
+        }
+    }
+
+    let Some(mix) = build_daily_mix(conn, day_bucket)? else {
+        conn.execute(
+            "DELETE FROM mix_snapshots WHERE mix_id = ?1",
+            [DAILY_MIX_ID],
+        )?;
+        return Ok(None);
+    };
+    save_snapshot(conn, &mix, PERIOD_DAY, day_bucket)?;
+    Ok(Some(mix))
+}
+
+fn load_or_build_weekly_mix(
+    conn: &Connection,
+    week_bucket: i64,
+) -> Result<Option<MixItem>, rusqlite::Error> {
+    if let Some(stored) = load_snapshot(conn, WEEKLY_MIX_ID, PERIOD_WEEK, week_bucket)? {
+        let filtered = filter_available_tracks(conn, stored)?;
+        if !filtered.track_ids.is_empty() {
+            return Ok(Some(filtered));
+        }
+    }
+
+    let Some(mix) = build_weekly_mix(conn, week_bucket)? else {
+        conn.execute(
+            "DELETE FROM mix_snapshots WHERE mix_id = ?1",
+            [WEEKLY_MIX_ID],
+        )?;
+        return Ok(None);
+    };
+    save_snapshot(conn, &mix, PERIOD_WEEK, week_bucket)?;
+    Ok(Some(mix))
+}
+
+/// Снимки группы жанровых миксов (и фолбэков по исполнителям) за текущий день
+/// в порядке построения. Повреждённый снимок возвращает пустой список — группу
+/// нужно пересобрать целиком.
+fn load_genre_snapshots(
+    conn: &Connection,
+    day_bucket: i64,
+) -> Result<Vec<MixItem>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT payload FROM mix_snapshots
+         WHERE period = ?1 AND kind = 'genre' AND bucket = ?2
+         ORDER BY rowid ASC",
+    )?;
+    let rows = stmt.query_map(params![PERIOD_DAY, day_bucket], |row| {
+        row.get::<_, String>(0)
+    })?;
+
+    let mut result = Vec::new();
+    for row in rows {
+        match serde_json::from_str::<MixItem>(&row?) {
+            Ok(mix) => result.push(mix),
+            Err(_) => return Ok(Vec::new()),
+        }
+    }
+    Ok(result)
+}
+
+/// Атомарно заменить группу снимков жанровых миксов за текущий день.
+fn replace_genre_snapshots(
+    conn: &Connection,
+    day_bucket: i64,
+    mixes: &[MixItem],
+) -> Result<(), rusqlite::Error> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM mix_snapshots WHERE period = ?1 AND kind = 'genre'",
+        [PERIOD_DAY],
+    )?;
+    for mix in mixes {
+        save_snapshot(&tx, mix, PERIOD_DAY, day_bucket)?;
+    }
+    tx.commit()
+}
+
+fn load_or_build_genre_mixes(
+    conn: &Connection,
+    day_bucket: i64,
+) -> Result<Vec<MixItem>, rusqlite::Error> {
+    let stored = load_genre_snapshots(conn, day_bucket)?;
+    if !stored.is_empty() {
+        let mut filtered = Vec::with_capacity(stored.len());
+        let mut all_playable = true;
+        for mix in stored {
+            let mix = filter_available_tracks(conn, mix)?;
+            if mix.track_ids.is_empty() {
+                all_playable = false;
+                break;
+            }
+            filtered.push(mix);
+        }
+        if all_playable {
+            return Ok(filtered);
+        }
+    }
+
+    let built = build_genre_or_artist_mixes(conn, day_bucket)?;
+    replace_genre_snapshots(conn, day_bucket, &built)?;
+    Ok(built)
 }
 
 // ---------------------------------------------------------------------------
@@ -1090,5 +1320,293 @@ mod tests {
             beta_mix.track_ids.contains(&collab),
             "коллаб-трек должен попасть в микс Beta через junction"
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // Снимки миксов: состав фиксирован на период
+    // -----------------------------------------------------------------------
+
+    fn daily_ids(mixes: &[MixItem]) -> Vec<i64> {
+        mixes
+            .iter()
+            .find(|m| m.id == "mix-daily")
+            .expect("микс дня должен существовать")
+            .track_ids
+            .clone()
+    }
+
+    fn weekly_ids(mixes: &[MixItem]) -> Vec<i64> {
+        mixes
+            .iter()
+            .find(|m| m.id == "mix-weekly")
+            .expect("открытия недели должны существовать")
+            .track_ids
+            .clone()
+    }
+
+    fn genre_ids(mixes: &[MixItem]) -> Vec<(String, Vec<i64>)> {
+        mixes
+            .iter()
+            .filter(|m| m.kind == "genre")
+            .map(|m| (m.id.clone(), m.track_ids.clone()))
+            .collect()
+    }
+
+    fn snapshot_count(conn: &Connection, period: &str) -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM mix_snapshots WHERE period = ?1",
+            [period],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    fn play(conn: &mut Connection, track_id: i64) {
+        record_play_event(
+            conn,
+            PlayEvent {
+                track_id,
+                played_at: 1_750_000_000_000,
+                played_ms: 200_000,
+                completed: true,
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn snapshots_survive_new_play_events_and_favorites() {
+        let mut conn = mem_db();
+        let ids = seed_rich_library(&conn);
+
+        let first = load_or_build_mixes(&conn, 21_000, 3_000).unwrap();
+        assert_eq!(first.len(), 5);
+
+        // История прослушиваний и «Избранное» меняются...
+        for &id in &ids[0..5] {
+            play(&mut conn, id);
+        }
+        let playlist_id: i64 = conn
+            .query_row(
+                "SELECT id FROM playlists WHERE system_key = 'favorites'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO playlist_tracks (playlist_id, track_id, position, added_at)
+             VALUES (?1, ?2, 0, '2026-12-19T00:00:00Z')",
+            rusqlite::params![playlist_id, ids[10]],
+        )
+        .unwrap();
+
+        // ...но снимки периода не пересобираются.
+        let second = load_or_build_mixes(&conn, 21_000, 3_000).unwrap();
+        assert_eq!(
+            first, second,
+            "миксы не должны пересобираться в пределах периода"
+        );
+    }
+
+    #[test]
+    fn weekly_snapshot_keeps_tracks_after_they_are_listened() {
+        let mut conn = mem_db();
+        seed_rich_library(&conn);
+
+        let first = load_or_build_mixes(&conn, 21_100, 3_014).unwrap();
+        let weekly = weekly_ids(&first);
+        let listened = weekly[0];
+        play(&mut conn, listened);
+
+        let second = load_or_build_mixes(&conn, 21_100, 3_014).unwrap();
+        assert_eq!(
+            weekly_ids(&second),
+            weekly,
+            "прослушанный трек не выпадает из «Открытий недели»"
+        );
+        assert!(weekly_ids(&second).contains(&listened));
+    }
+
+    #[test]
+    fn snapshots_rotate_when_period_changes() {
+        let conn = mem_db();
+        seed_rich_library(&conn);
+
+        let day1 = load_or_build_mixes(&conn, 21_200, 3_028).unwrap();
+        // Следующий день той же недели: день пересобирается, неделя — нет.
+        let day2 = load_or_build_mixes(&conn, 21_201, 3_028).unwrap();
+        assert_ne!(daily_ids(&day1), daily_ids(&day2));
+        assert_eq!(weekly_ids(&day1), weekly_ids(&day2));
+        assert_ne!(
+            genre_ids(&day1),
+            genre_ids(&day2),
+            "жанровые миксы обновляются раз в день"
+        );
+        assert_eq!(
+            snapshot_count(&conn, "day"),
+            1 + GENRE_MIX_SLOTS as i64,
+            "снимки прошлого дня удалены"
+        );
+
+        // Новая неделя: недельный микс обновляется, снимок старой недели удалён.
+        let next_week = load_or_build_mixes(&conn, 21_207, 3_029).unwrap();
+        assert_ne!(weekly_ids(&day2), weekly_ids(&next_week));
+        assert_eq!(snapshot_count(&conn, "week"), 1);
+    }
+
+    #[test]
+    fn unavailable_tracks_are_filtered_but_kept_in_snapshot() {
+        let conn = mem_db();
+        seed_rich_library(&conn);
+
+        let first = load_or_build_mixes(&conn, 21_300, 3_042).unwrap();
+        let daily = daily_ids(&first);
+        let hidden = daily[0];
+
+        conn.execute("UPDATE tracks SET available = 0 WHERE id = ?1", [hidden])
+            .unwrap();
+        let second = load_or_build_mixes(&conn, 21_300, 3_042).unwrap();
+        let served = daily_ids(&second);
+        let expected: Vec<i64> = daily.iter().copied().filter(|id| *id != hidden).collect();
+        assert!(!served.contains(&hidden), "недоступный трек не отдаётся");
+        assert_eq!(served, expected, "порядок остальных треков сохраняется");
+
+        // Полный список остаётся в снимке: трек вернётся, когда файл снова доступен.
+        conn.execute("UPDATE tracks SET available = 1 WHERE id = ?1", [hidden])
+            .unwrap();
+        let third = load_or_build_mixes(&conn, 21_300, 3_042).unwrap();
+        assert_eq!(
+            daily_ids(&third),
+            daily,
+            "трек возвращается в микс в пределах периода"
+        );
+    }
+
+    #[test]
+    fn snapshot_emptied_by_filtering_is_rebuilt() {
+        let conn = mem_db();
+        let mut old_ids = Vec::new();
+        for i in 0..5 {
+            old_ids.push(insert_track(
+                &conn,
+                &format!("/m/old{i}.flac"),
+                &format!("Old {i}"),
+                Some(&format!("Artist {i}")),
+                Some(&format!("Album {i}")),
+                &["Rock"],
+            ));
+        }
+        let first = load_or_build_mixes(&conn, 21_400, 3_056).unwrap();
+        assert_eq!(daily_ids(&first).len(), 5);
+
+        // Новый трек вне снимка; все треки снимка пропали с диска.
+        let fresh = insert_track(
+            &conn,
+            "/m/new.flac",
+            "New",
+            Some("New Artist"),
+            Some("New Album"),
+            &["Jazz"],
+        );
+        for &id in &old_ids {
+            conn.execute("UPDATE tracks SET available = 0 WHERE id = ?1", [id])
+                .unwrap();
+        }
+
+        let second = load_or_build_mixes(&conn, 21_400, 3_056).unwrap();
+        assert_eq!(
+            daily_ids(&second),
+            vec![fresh],
+            "опустевший микс пересобирается из доступных треков"
+        );
+    }
+
+    #[test]
+    fn genre_group_is_rebuilt_when_a_stored_mix_loses_all_tracks() {
+        let conn = mem_db();
+        seed_rich_library(&conn);
+
+        let first = load_or_build_mixes(&conn, 21_500, 3_070).unwrap();
+        let stored: Vec<&MixItem> = first.iter().filter(|m| m.kind == "genre").collect();
+        assert_eq!(stored.len(), GENRE_MIX_SLOTS);
+
+        let victim = stored[0];
+        let victim_genre = victim.genre.clone().unwrap();
+        let genre_id: i64 = conn
+            .query_row("SELECT id FROM genres WHERE name = ?1", [&victim_genre], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        conn.execute(
+            "UPDATE tracks SET available = 0
+             WHERE id IN (SELECT track_id FROM track_genres WHERE genre_id = ?1)",
+            [genre_id],
+        )
+        .unwrap();
+
+        let second = load_or_build_mixes(&conn, 21_500, 3_070).unwrap();
+        let rebuilt: Vec<&MixItem> = second.iter().filter(|m| m.kind == "genre").collect();
+        assert_eq!(rebuilt.len(), GENRE_MIX_SLOTS, "группа пересобирается целиком");
+        assert!(
+            !rebuilt
+                .iter()
+                .any(|m| m.genre.as_deref() == Some(victim_genre.as_str())),
+            "жанр без доступных треков больше не выбирается"
+        );
+        for mix in rebuilt {
+            assert!(!mix.track_ids.is_empty());
+        }
+        assert_eq!(
+            snapshot_count(&conn, "day"),
+            1 + GENRE_MIX_SLOTS as i64,
+            "снимки группы заменены, а не задублированы"
+        );
+    }
+
+    #[test]
+    fn empty_library_writes_no_snapshots() {
+        let conn = mem_db();
+        let mixes = load_or_build_mixes(&conn, 21_600, 3_084).unwrap();
+        assert!(mixes.is_empty());
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM mix_snapshots", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0, "для пустой фонотеки снимки не создаются");
+    }
+
+    #[test]
+    fn corrupt_snapshot_is_rebuilt() {
+        let conn = mem_db();
+        seed_rich_library(&conn);
+        conn.execute(
+            "INSERT INTO mix_snapshots (mix_id, kind, period, bucket, payload, built_at)
+             VALUES ('mix-daily', 'daily', 'day', 21700, '{broken', '2026-12-19T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+        let mixes = load_or_build_mixes(&conn, 21_700, 3_098).unwrap();
+        assert_eq!(daily_ids(&mixes).len(), 30);
+        let payload: String = conn
+            .query_row(
+                "SELECT payload FROM mix_snapshots WHERE mix_id = 'mix-daily'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            serde_json::from_str::<MixItem>(&payload).is_ok(),
+            "повреждённый снимок заменён валидным"
+        );
+    }
+
+    #[test]
+    fn get_mixes_is_stable_across_calls() {
+        let conn = mem_db();
+        seed_rich_library(&conn);
+        let first = get_mixes(&conn).unwrap();
+        let second = get_mixes(&conn).unwrap();
+        assert!(!first.is_empty());
+        assert_eq!(first, second, "get_mixes отдаёт снимки текущего периода");
     }
 }
