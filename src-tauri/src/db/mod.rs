@@ -452,8 +452,10 @@ fn escape_like_literal(s: &str) -> String {
 /// альбомы (без доступных треков) и исполнители (без треков, альбомов и связей
 /// track_artists) подчищаются — та же семантика, что и при сканировании.
 /// Плейлисты остаются, но ссылки на удалённые треки уходят по CASCADE.
-/// Возвращает пути кэшированных обложек удалённых альбомов (файлы удаляет
-/// вызывающая сторона, БД не занимается файловой системой).
+/// Возвращает пути кэшированных обложек удалённых альбомов, на которые после
+/// удаления не ссылается ни один оставшийся альбом (файлы, общие с другими
+/// альбомами, не возвращаются — их не нужно удалять; БД не занимается
+/// файловой системой).
 pub fn remove_folder(conn: &Connection, id: i64) -> Result<Vec<String>, rusqlite::Error> {
     let path: String = conn.query_row(
         "SELECT path FROM folders WHERE id = ?1",
@@ -479,7 +481,7 @@ pub fn remove_folder(conn: &Connection, id: i64) -> Result<Vec<String>, rusqlite
          WHERE cover_path IS NOT NULL AND NOT EXISTS (
              SELECT 1 FROM tracks WHERE tracks.album_id = albums.id AND tracks.available = 1)",
     )?;
-    let cover_paths = stmt
+    let mut cover_paths = stmt
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
@@ -500,6 +502,24 @@ pub fn remove_folder(conn: &Connection, id: i64) -> Result<Vec<String>, rusqlite
     )?;
 
     tx.execute("DELETE FROM folders WHERE id = ?1", [id])?;
+
+    // Файлы кэша обложек именуются по хешу содержимого и могут разделяться
+    // несколькими альбомами (в том числе из других папок). Отдаём наверх
+    // только те пути, на которые после удаления больше не ссылается ни один
+    // альбом, — иначе удаление файла сломало бы обложку чужого альбома.
+    let referenced: Vec<(String, i64)> = {
+        let mut stmt = tx.prepare(
+            "SELECT cover_path, COUNT(*) FROM albums WHERE cover_path IS NOT NULL GROUP BY cover_path",
+        )?;
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let still_used: std::collections::HashSet<String> = referenced
+        .into_iter()
+        .filter_map(|(p, count)| if count > 0 { Some(p) } else { None })
+        .collect();
+    cover_paths.retain(|p| !still_used.contains(p));
+
     tx.commit()?;
     Ok(cover_paths)
 }
@@ -516,7 +536,7 @@ pub fn reset_library(conn: &Connection) -> Result<Vec<String>, rusqlite::Error> 
     let mut stmt = conn.prepare(
         "SELECT cover_path FROM albums WHERE cover_path IS NOT NULL",
     )?;
-    let cover_paths = stmt
+    let mut cover_paths = stmt
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
@@ -2336,6 +2356,49 @@ mod tests {
         // Папка A удалена, папка B на месте.
         assert_eq!(list_folders(&conn).unwrap().len(), 1);
         assert!(get_folder(&conn, folder_b.id).is_ok());
+    }
+
+    #[test]
+    fn remove_folder_does_not_return_cover_paths_still_referenced() {
+        let conn = mem_conn();
+        let dir_a = temp_subdir("cover-a");
+        let dir_b = temp_subdir("cover-b");
+        let folder_a = add_folder(&conn, dir_a.to_str().unwrap(), true).unwrap();
+        add_folder(&conn, dir_b.to_str().unwrap(), true).unwrap();
+
+        conn.execute("INSERT INTO artists (name) VALUES ('Artist')", []).unwrap();
+        let artist_id = conn.last_insert_rowid();
+        let shared_cover = "C:\\data\\covers\\shared-hash.jpg";
+        let unique_cover = "C:\\data\\covers\\unique-hash.jpg";
+
+        conn.execute(
+            "INSERT INTO albums (title, artist_id, cover_path, created_at)
+             VALUES ('SharedCover', ?1, ?2, '2026-01-01T00:00:00Z')",
+            rusqlite::params![artist_id, shared_cover],
+        )
+        .unwrap();
+        let shared_album = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO albums (title, artist_id, cover_path, created_at)
+             VALUES ('UniqueCover', ?1, ?2, '2026-01-01T00:00:00Z')",
+            rusqlite::params![artist_id, unique_cover],
+        )
+        .unwrap();
+        let unique_album = conn.last_insert_rowid();
+
+        let path = |dir: &std::path::Path, name: &str| {
+            dir.join(name).to_string_lossy().into_owned()
+        };
+        insert_track(&conn, &path(&dir_a, "a1.flac"), shared_album, artist_id);
+        insert_track(&conn, &path(&dir_a, "a2.flac"), unique_album, artist_id);
+        insert_track(&conn, &path(&dir_b, "b1.flac"), shared_album, artist_id);
+
+        let covers = remove_folder(&conn, folder_a.id).unwrap();
+        assert_eq!(
+            covers,
+            vec![unique_cover.to_string()],
+            "общая обложка осталась занята альбомом из другой папки и не возвращается"
+        );
     }
 
     #[test]
