@@ -505,8 +505,8 @@ pub fn remove_folder(conn: &Connection, id: i64) -> Result<Vec<String>, rusqlite
 }
 
 /// Полный сброс фонотеки: удаляет все треки, альбомы, исполнителей, жанры,
-/// избранные альбомы, папки и состояние плеера. FTS-индекс чистится
-/// триггерами tracks_fts_delete. Сознательно сохраняются:
+/// избранные альбомы, папки, состояние плеера и снимки миксов. FTS-индекс
+/// чистится триггерами tracks_fts_delete. Сознательно сохраняются:
 /// * плейлисты (в том числе «Избранное») — остаются пустыми оболочками;
 /// * настройки (settings) и EQ-пресеты (eq_presets).
 /// Возвращает пути кэшированных обложек удалённых альбомов (файлы удаляет
@@ -531,6 +531,7 @@ pub fn reset_library(conn: &Connection) -> Result<Vec<String>, rusqlite::Error> 
     tx.execute("DELETE FROM genres", [])?;
     tx.execute("DELETE FROM folders", [])?;
     tx.execute("DELETE FROM playback_state", [])?;
+    tx.execute("DELETE FROM mix_snapshots", [])?;
     tx.commit()?;
     Ok(cover_paths)
 }
@@ -2211,6 +2212,12 @@ mod tests {
             [],
         )
         .unwrap();
+        conn.execute(
+            "INSERT INTO mix_snapshots (mix_id, kind, period, bucket, payload, built_at)
+             VALUES ('mix-daily', 'daily', 'day', 20000, '{}', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
 
         let covers = reset_library(&conn).unwrap();
         assert_eq!(covers, vec!["C:/covers/x.jpg".to_string()]);
@@ -2218,6 +2225,7 @@ mod tests {
         for table in [
             "tracks", "albums", "artists", "genres", "track_artists", "track_genres",
             "play_events", "lyrics", "favorite_albums", "folders", "playback_state",
+            "mix_snapshots",
         ] {
             let n: i64 = conn
                 .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
