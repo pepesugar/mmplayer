@@ -11,6 +11,7 @@
   import { trackMenuStore } from "$lib/stores/trackMenu.svelte";
   import type { FavoritesTab, ReleaseKind } from "$lib/types";
   import { formatDuration, pluralize } from "$lib/utils/format";
+  import { WindowedList } from "$lib/utils/windowedList.svelte";
 
   interface Props {
     releaseId: string;
@@ -25,6 +26,12 @@
   const favoriteAlbums = $derived(isFavorites ? libraryStore.favoriteAlbums : []);
   const heroKey = $derived(`release:${kind}:${releaseId}`);
   const coverHidden = $derived(heroStore.isTargetHidden(heroKey));
+  const trackWindow = new WindowedList();
+
+  $effect(() => {
+    void release?.tracks.length;
+    trackWindow.reset(release?.tracks.length ?? 0);
+  });
 
   function playAlbum(albumId: number) {
     const albumTracks = libraryStore.getAlbumTracks(albumId);
@@ -87,7 +94,7 @@
         >
           {release.title}
         </h2>
-        {#if !isFavorites && kind !== "genre"}
+        {#if !isFavorites && kind !== "genre" && kind !== "mix" && kind !== "playlist"}
           <button
             type="button"
             class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-white/10"
@@ -218,7 +225,10 @@
         </div>
       {/if}
 
-      <div class="flex min-h-0 flex-1 flex-col overflow-y-auto pr-2">
+      <div
+        class="flex min-h-0 flex-1 flex-col overflow-y-auto pr-2"
+        onscroll={(e) => trackWindow.maybeExpand(e.currentTarget, release.tracks.length)}
+      >
         {#if isFavorites && activeTab === "albums"}
           {#if favoriteAlbums.length === 0}
             <div class="flex flex-1 flex-col items-center justify-center gap-2 text-center text-sm opacity-70">
@@ -252,7 +262,7 @@
           </div>
         {:else}
           <div class="space-y-1">
-            {#each release.tracks as track, idx (track.id)}
+            {#each trackWindow.visible(release.tracks) as track, idx (track.id)}
               {@const isActive = playerStore.currentTrackId === track.id}
               <!-- svelte-ignore a11y_click_events_have_key_events -->
               <!-- svelte-ignore a11y_no_static_element_interactions -->

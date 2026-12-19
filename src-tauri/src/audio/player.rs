@@ -1554,6 +1554,10 @@ impl PlayerWorker {
                 }
                 true
             }
+            // Ошибка декодирования трактуется как EOF: кроссфейд корректно
+            // завершится чуть раньше (уходящий трек отыгран, входящий уже
+            // миксуется), отдельный track-error не эмитится — это осознанный
+            // компромисс, чтобы не прерывать звучание посреди кроссфейда.
             Err(_) => true,
         }
     }
@@ -1660,8 +1664,15 @@ impl PlayerWorker {
         self.pending_output.extend_from_slice(&cf.incoming_output);
 
         let ring_frames = (self.shared.ring.len() / RESAMPLER_CHANNELS) as u64;
+        // pending_output тоже ещё не воспроизведён: кадры дойдут до кольцевого
+        // буфера позже, поэтому их нужно вычесть вместе с ring_frames, иначе
+        // позиция в UI прыгнет вперёд на величину буфера.
+        let pending_frames = (self.pending_output.len() / RESAMPLER_CHANNELS) as u64;
         let seek_base_ms = if self.device_rate > 0 {
-            let effective = cf.mixed_frames.saturating_sub(ring_frames);
+            let effective = cf
+                .mixed_frames
+                .saturating_sub(ring_frames)
+                .saturating_sub(pending_frames);
             ((effective.saturating_mul(1000)) / u64::from(self.device_rate)) as i64
         } else {
             0

@@ -13,7 +13,12 @@
 
   const track = $derived(playerStore.currentTrack);
   const coverHidden = $derived(heroStore.isCoverHidden(HERO_KEY));
-  const durationMs = $derived(track?.durationMs ?? 0);
+  // Library metadata may miss duration (0): fall back to the backend-reported one.
+  const durationMs = $derived(
+    (track?.durationMs ?? 0) > 0
+      ? (track?.durationMs ?? 0)
+      : (playerStore.backendDurationMs ?? 0),
+  );
   const progressPct = $derived(
     durationMs > 0 ? Math.min(100, (playerStore.positionMs / durationMs) * 100) : 0
   );
@@ -236,7 +241,7 @@
         style="color: var(--md-sys-color-on-surface-variant);"
         onclick={() => playerStore.toggleMute()}
         title="Громкость"
-        aria-label="Отключить звук"
+        aria-label={playerStore.isMuted ? "Включить звук" : "Отключить звук"}
       >
         <Icon
           name={playerStore.effectiveVolume === 0

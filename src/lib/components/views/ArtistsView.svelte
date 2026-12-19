@@ -7,8 +7,17 @@
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
   import { pluralize } from "$lib/utils/format";
+  import { WindowedList } from "$lib/utils/windowedList.svelte";
 
   const artists = $derived(libraryStore.filteredArtists);
+  const gridWindow = new WindowedList();
+  const listWindow = new WindowedList();
+
+  $effect(() => {
+    void artists.length;
+    gridWindow.reset(artists.length);
+    listWindow.reset(artists.length);
+  });
 
   function playArtist(artistId: number, shuffle = false) {
     const tracks = libraryStore.getArtistTracks(artistId);
@@ -54,9 +63,12 @@
       <p class="text-base font-medium">Исполнители не найдены</p>
     </div>
   {:else if libraryStore.artistsViewMode === "grid"}
-    <div class="flex-1 overflow-y-auto px-6 py-5">
+    <div
+      class="flex-1 overflow-y-auto px-6 py-5"
+      onscroll={(e) => gridWindow.maybeExpand(e.currentTarget, artists.length)}
+    >
       <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
-        {#each artists as artist (artist.id)}
+        {#each gridWindow.visible(artists) as artist (artist.id)}
           <MediaCard
             title={artist.name}
             subtitle="{pluralize(artist.albumCount, ['альбом', 'альбома', 'альбомов'])} · {pluralize(artist.trackCount, ['трек', 'трека', 'треков'])}"
@@ -71,9 +83,12 @@
       </div>
     </div>
   {:else}
-    <div class="flex-1 overflow-y-auto px-6 py-3">
+    <div
+      class="flex-1 overflow-y-auto px-6 py-3"
+      onscroll={(e) => listWindow.maybeExpand(e.currentTarget, artists.length)}
+    >
       <div class="space-y-1">
-        {#each artists as artist (artist.id)}
+        {#each listWindow.visible(artists) as artist (artist.id)}
           {@const rowHeroKey = `artist:${artist.id}`}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <!-- svelte-ignore a11y_no_static_element_interactions -->

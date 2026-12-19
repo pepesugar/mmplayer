@@ -187,6 +187,8 @@ export class PlayerStore {
           await ipcPlayTracks(ids, nextIndex);
         } catch (err) {
           this.lastError = err instanceof Error ? err.message : String(err);
+          // Оптимистичную очередь нужно синхронизировать с бэкендом.
+          void this.resyncQueue();
         }
       })();
       return;
@@ -255,9 +257,13 @@ export class PlayerStore {
     }
 
     if (isTauriRuntime()) {
-      const nextCall =
-        this.playbackState === "playing" ? ipcPause() : ipcResume();
-      void nextCall.catch((err) => {
+      // Optimistic flip so the icon reacts instantly; player-state events
+      // arrive up to 100 ms later. Roll back if the IPC call fails.
+      const wasPlaying = this.playbackState === "playing";
+      this.playbackState = wasPlaying ? "paused" : "playing";
+      const call = wasPlaying ? ipcPause() : ipcResume();
+      void call.catch((err) => {
+        this.playbackState = wasPlaying ? "playing" : "paused";
         this.lastError = err instanceof Error ? err.message : String(err);
       });
       return;
@@ -364,8 +370,12 @@ export class PlayerStore {
   }
 
   seek(ms: number): void {
+    // durationMs === 0 means "unknown": fall back to the backend-reported duration.
+    const trackDuration = this.currentTrack?.durationMs ?? 0;
     const duration =
-      this.currentTrack?.durationMs ?? this.backendDurationMs ?? 0;
+      trackDuration > 0
+        ? trackDuration
+        : (this.backendDurationMs ?? 0);
     const clamped = clamp(ms, 0, duration);
     this.positionMs = clamped;
     if (isTauriRuntime()) {
@@ -455,7 +465,10 @@ export class PlayerStore {
     this.shuffle = snapshot.shuffle;
     this.repeatMode = snapshot.repeat;
     if (snapshot.currentIndex === null || snapshot.trackIds.length === 0) {
-      if (this.playbackState === "stopped") {
+      // Очищаем активный трек всегда, когда очередь не указывает на трек,
+      // кроме случая активного воспроизведения (события могут приходить
+      // в произвольном порядке внутри одного тика эмиттера).
+      if (this.playbackState !== "playing") {
         this.activeTrackId = null;
       }
     } else if (

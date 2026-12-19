@@ -21,6 +21,7 @@
     TRACK_ROW_HEIGHT,
     type JumpDirection,
   } from "$lib/utils/virtualTracks";
+  import { WindowedList } from "$lib/utils/windowedList.svelte";
 
   const LIST_PADDING_TOP = 6;
 
@@ -29,6 +30,8 @@
   let listScrollTop = $state(0);
   let listViewportHeight = $state(0);
   let gridJumpDirection = $state<JumpDirection>(null);
+
+  const gridWindow = new WindowedList();
 
   const tracks = $derived(libraryStore.filteredTracks);
 
@@ -75,6 +78,12 @@
     const observer = new ResizeObserver(syncMetrics);
     observer.observe(el);
     return () => observer.disconnect();
+  });
+
+  $effect(() => {
+    // При смене набора треков окно рендера сетки сбрасывается.
+    void tracks.length;
+    gridWindow.reset(tracks.length);
   });
 
   function updateGridJumpDirection() {
@@ -378,11 +387,14 @@
     <!-- Grid View (Карточки) -->
     <div
       bind:this={gridScrollEl}
-      onscroll={updateGridJumpDirection}
+      onscroll={() => {
+        updateGridJumpDirection();
+        gridWindow.maybeExpand(gridScrollEl, tracks.length);
+      }}
       class="flex-1 overflow-y-auto px-6 py-5"
     >
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
-        {#each tracks as track, idx (track.id)}
+        {#each gridWindow.visible(tracks) as track, idx (track.id)}
           <div data-track-card-id={track.id}>
             <MediaCard
               title={track.title}

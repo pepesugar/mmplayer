@@ -20,8 +20,10 @@ use crate::state::{AppState, ScanGuard};
 use rusqlite::Connection;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-/// Максимальное число треков, отдаваемых за один запрос списка/поиска.
-const TRACKS_LIMIT: i64 = 5000;
+/// Отрицательный LIMIT в SQLite означает отсутствие ограничения: список
+/// фонотеки и FTS-поиск отдают все подходящие треки (фронтенд виртуализирует
+/// длинные списки, а неполная выдача ломала поиск/альбомы на больших библиотеках).
+const TRACKS_LIMIT: i64 = -1;
 
 /// Период цикла emitter-потока: дренаж `take_event` + тикер прогресса ≈10 Гц.
 const EMITTER_TICK: Duration = Duration::from_millis(100);
@@ -863,6 +865,19 @@ fn validate_queue_index(index: usize, queue_len: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Пересчёт стартового индекса после фильтрации недоступных треков:
+/// сопоставляем выбранный id с его позицией в отфильтрованном списке.
+fn remap_start_index(
+    track_ids: &[i64],
+    start_index: usize,
+    items: &[QueueItem],
+) -> usize {
+    track_ids
+        .get(start_index)
+        .and_then(|id| items.iter().position(|item| item.track_id == *id))
+        .unwrap_or(0)
+}
+
 /// Общая реализация `play_tracks`/`play_track`: резолв через БД, затем
 /// команда в плеер. Порядок захвата ресурсов: БД (и освобождение) → плеер —
 /// инверсии локов с `Mutex<Connection>` нет.
@@ -876,7 +891,12 @@ fn start_playback(
     if items.is_empty() {
         return Err("Ни один из указанных треков не найден в библиотеке".to_string());
     }
-    app.state::<PlayerHandle>().play(items, start_index);
+    // Недоступные id были отфильтрованы, поэтому исходный `start_index`
+    // может указывать не на тот элемент. Пересчитываем индекс по id трека,
+    // который пользователь выбрал; если выбранный трек недоступен — стартуем
+    // с первого доступного.
+    let remapped_index = remap_start_index(track_ids, start_index, &items);
+    app.state::<PlayerHandle>().play(items, remapped_index);
     Ok(())
 }
 
@@ -1408,6 +1428,30 @@ mod tests {
         )
         .expect("трек должен вставляться");
         conn.last_insert_rowid()
+    }
+
+    #[test]
+    fn remap_start_index_follows_selected_track_after_filtering() {
+        let items = vec![
+            QueueItem {
+                track_id: 21,
+                path: PathBuf::from("a"),
+                duration_ms: 1,
+            },
+            QueueItem {
+                track_id: 22,
+                path: PathBuf::from("b"),
+                duration_ms: 1,
+            },
+        ];
+        // id 10 отфильтрован, стартовый индекс должен сместиться к id 22.
+        assert_eq!(remap_start_index(&[10, 22], 1, &items), 1);
+        // Выбранный id найден в списке.
+        assert_eq!(remap_start_index(&[21, 22], 0, &items), 0);
+        // Выбранный id недоступен — стартуем с первого доступного.
+        assert_eq!(remap_start_index(&[10, 21], 0, &items), 0);
+        // Индекс вне диапазона — стартуем с первого доступного.
+        assert_eq!(remap_start_index(&[21], 7, &items), 0);
     }
 
     #[test]

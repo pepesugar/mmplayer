@@ -311,7 +311,7 @@ export function buildLibraryFromTrackItems(
       genre: (item.genres ?? []).join(", "),
       genres: item.genres ?? [],
       year: item.year,
-      discNumber: 1,
+      discNumber: item.discNumber ?? 1,
       trackNumber: item.trackNumber ?? idx + 1,
       durationMs: item.durationMs,
       format: normalizeFormat(item.format),

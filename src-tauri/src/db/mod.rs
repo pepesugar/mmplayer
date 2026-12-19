@@ -452,8 +452,10 @@ fn escape_like_literal(s: &str) -> String {
 /// альбомы (без доступных треков) и исполнители (без треков, альбомов и связей
 /// track_artists) подчищаются — та же семантика, что и при сканировании.
 /// Плейлисты остаются, но ссылки на удалённые треки уходят по CASCADE.
-/// Возвращает пути кэшированных обложек удалённых альбомов (файлы удаляет
-/// вызывающая сторона, БД не занимается файловой системой).
+/// Возвращает пути кэшированных обложек удалённых альбомов, на которые после
+/// удаления не ссылается ни один оставшийся альбом (файлы, общие с другими
+/// альбомами, не возвращаются — их не нужно удалять; БД не занимается
+/// файловой системой).
 pub fn remove_folder(conn: &Connection, id: i64) -> Result<Vec<String>, rusqlite::Error> {
     let path: String = conn.query_row(
         "SELECT path FROM folders WHERE id = ?1",
@@ -479,7 +481,7 @@ pub fn remove_folder(conn: &Connection, id: i64) -> Result<Vec<String>, rusqlite
          WHERE cover_path IS NOT NULL AND NOT EXISTS (
              SELECT 1 FROM tracks WHERE tracks.album_id = albums.id AND tracks.available = 1)",
     )?;
-    let cover_paths = stmt
+    let mut cover_paths = stmt
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
@@ -500,6 +502,24 @@ pub fn remove_folder(conn: &Connection, id: i64) -> Result<Vec<String>, rusqlite
     )?;
 
     tx.execute("DELETE FROM folders WHERE id = ?1", [id])?;
+
+    // Файлы кэша обложек именуются по хешу содержимого и могут разделяться
+    // несколькими альбомами (в том числе из других папок). Отдаём наверх
+    // только те пути, на которые после удаления больше не ссылается ни один
+    // альбом, — иначе удаление файла сломало бы обложку чужого альбома.
+    let referenced: Vec<(String, i64)> = {
+        let mut stmt = tx.prepare(
+            "SELECT cover_path, COUNT(*) FROM albums WHERE cover_path IS NOT NULL GROUP BY cover_path",
+        )?;
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let still_used: std::collections::HashSet<String> = referenced
+        .into_iter()
+        .filter_map(|(p, count)| if count > 0 { Some(p) } else { None })
+        .collect();
+    cover_paths.retain(|p| !still_used.contains(p));
+
     tx.commit()?;
     Ok(cover_paths)
 }
@@ -539,17 +559,26 @@ pub fn reset_library(conn: &Connection) -> Result<Vec<String>, rusqlite::Error> 
 /// Пометить недоступными треки, чьи файлы исчезли с диска (запуск при старте
 /// приложения, до первого скана папок). Возвращает количество помеченных.
 pub fn mark_missing_tracks(conn: &Connection) -> Result<usize, rusqlite::Error> {
-    let mut stmt = conn.prepare("SELECT id, path FROM tracks WHERE available = 1")?;
-    let rows = stmt.query_map([], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-    })?;
+    // Сначала собираем ids с закрытием курсора: UPDATE по той же таблице
+    // при открытом SELECT не гарантируется SQLite.
+    let ids: Vec<i64> = {
+        let mut stmt = conn.prepare("SELECT id, path FROM tracks WHERE available = 1")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.filter_map(|row| {
+            let (id, path) = row.ok()?;
+            if std::path::Path::new(&path).exists() {
+                None
+            } else {
+                Some(id)
+            }
+        })
+        .collect()
+    };
     let mut marked = 0;
-    for row in rows {
-        let (id, path) = row?;
-        if !std::path::Path::new(&path).exists() {
-            conn.execute("UPDATE tracks SET available = 0 WHERE id = ?1", [id])?;
-            marked += 1;
-        }
+    for id in &ids {
+        marked += conn.execute("UPDATE tracks SET available = 0 WHERE id = ?1", [id])?;
     }
     Ok(marked)
 }
@@ -867,13 +896,14 @@ pub struct TrackItem {
     pub duration_ms: i64,
     pub file_size: i64,
     pub track_number: Option<i64>,
+    pub disc_number: Option<i64>,
     pub year: Option<i64>,
     pub available: bool,
     pub cover_path: Option<String>,
 }
 
 const TRACK_COLUMNS: &str = "t.id, t.path, t.title, t.artist_name, t.album_title, \
-     t.format, t.duration_ms, t.file_size, t.track_number, t.year, t.available, \
+     t.format, t.duration_ms, t.file_size, t.track_number, t.disc_number, t.year, t.available, \
      a.cover_path, t.album_id, aa.name, t.sample_rate, t.bit_depth, t.channels, \
      a.album_artists";
 
@@ -903,19 +933,20 @@ fn track_from_row(row: &rusqlite::Row<'_>) -> Result<TrackItem, rusqlite::Error>
         duration_ms: row.get(6)?,
         file_size: row.get(7)?,
         track_number: row.get(8)?,
-        year: row.get(9)?,
-        available: row.get::<_, i64>(10)? != 0,
-        cover_path: row.get(11)?,
-        album_id: row.get(12)?,
-        album_artist_name: row.get(13)?,
+        disc_number: row.get(9)?,
+        year: row.get(10)?,
+        available: row.get::<_, i64>(11)? != 0,
+        cover_path: row.get(12)?,
+        album_id: row.get(13)?,
+        album_artist_name: row.get(14)?,
         // Заполняется пакетно через attach_track_genres.
         genres: Vec::new(),
-        sample_rate: row.get(14)?,
-        bit_depth: row.get(15)?,
-        channels: row.get(16)?,
+        sample_rate: row.get(15)?,
+        bit_depth: row.get(16)?,
+        channels: row.get(17)?,
         // Список исполнителей альбома (JSON albums.album_artists); при пустом
         // значении дозаполняется union-ом по junction в attach_track_artists.
-        album_artists: parse_album_artists(row.get(17)?),
+        album_artists: parse_album_artists(row.get(18)?),
     })
 }
 
@@ -1228,9 +1259,17 @@ pub fn list_playable_tracks(conn: &Connection) -> Result<Vec<PlayableTrack>, rus
 /// Полнотекстовый поиск по трекам (FTS5). Запрос разбивается на слова,
 /// каждое оборачивается в кавычки (защита от спецсинтаксиса FTS).
 ///
-/// При ошибке выполнения FTS-запроса возвращается пустая выборка вместо
-/// полной библиотеки: fallback = empty results by design, FTS errors are not surfaced.
+/// Ошибка FTS (например, пустая фраза после санитизации) пробрасывается
+/// наружу: фронтенд ловит её и откатывается на локальную подстрочную
+/// фильтрацию вместо «тихого нулевого результата».
 pub fn search_tracks(conn: &Connection, query: &str, limit: i64) -> Result<Vec<TrackItem>, rusqlite::Error> {
+    // Запрос без буквенно-цифровых слов (например, только кавычки) не даёт
+    // осмысленного FTS-запроса: сообщаем об ошибке, чтобы фронтенд откатился
+    // на локальную подстрочную фильтрацию вместо пустой выдачи.
+    let has_word = query.split_whitespace().any(|w| w.chars().any(char::is_alphanumeric));
+    if !has_word {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
     let sanitized = sanitize_fts_query(query);
     if sanitized.is_empty() {
         return list_tracks(conn, limit);
@@ -1246,16 +1285,10 @@ pub fn search_tracks(conn: &Connection, query: &str, limit: i64) -> Result<Vec<T
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params![sanitized, limit], track_from_row)?;
-    let result: Result<Vec<_>, _> = rows.collect();
-    match result {
-        Ok(mut items) => {
-            attach_track_artists(conn, &mut items)?;
-            attach_track_genres(conn, &mut items)?;
-            Ok(items)
-        }
-        // Некорректный запрос FTS — не откатываемся к полной библиотеке.
-        Err(_) => Ok(Vec::new()),
-    }
+    let mut items = rows.collect::<Result<Vec<_>, _>>()?;
+    attach_track_artists(conn, &mut items)?;
+    attach_track_genres(conn, &mut items)?;
+    Ok(items)
 }
 
 /// Обернуть каждое слово запроса в двойные кавычки, вырезав внутренние `\"`.
@@ -2337,6 +2370,49 @@ mod tests {
     }
 
     #[test]
+    fn remove_folder_does_not_return_cover_paths_still_referenced() {
+        let conn = mem_conn();
+        let dir_a = temp_subdir("cover-a");
+        let dir_b = temp_subdir("cover-b");
+        let folder_a = add_folder(&conn, dir_a.to_str().unwrap(), true).unwrap();
+        add_folder(&conn, dir_b.to_str().unwrap(), true).unwrap();
+
+        conn.execute("INSERT INTO artists (name) VALUES ('Artist')", []).unwrap();
+        let artist_id = conn.last_insert_rowid();
+        let shared_cover = "C:\\data\\covers\\shared-hash.jpg";
+        let unique_cover = "C:\\data\\covers\\unique-hash.jpg";
+
+        conn.execute(
+            "INSERT INTO albums (title, artist_id, cover_path, created_at)
+             VALUES ('SharedCover', ?1, ?2, '2026-01-01T00:00:00Z')",
+            rusqlite::params![artist_id, shared_cover],
+        )
+        .unwrap();
+        let shared_album = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO albums (title, artist_id, cover_path, created_at)
+             VALUES ('UniqueCover', ?1, ?2, '2026-01-01T00:00:00Z')",
+            rusqlite::params![artist_id, unique_cover],
+        )
+        .unwrap();
+        let unique_album = conn.last_insert_rowid();
+
+        let path = |dir: &std::path::Path, name: &str| {
+            dir.join(name).to_string_lossy().into_owned()
+        };
+        insert_track(&conn, &path(&dir_a, "a1.flac"), shared_album, artist_id);
+        insert_track(&conn, &path(&dir_a, "a2.flac"), unique_album, artist_id);
+        insert_track(&conn, &path(&dir_b, "b1.flac"), shared_album, artist_id);
+
+        let covers = remove_folder(&conn, folder_a.id).unwrap();
+        assert_eq!(
+            covers,
+            vec![unique_cover.to_string()],
+            "общая обложка осталась занята альбомом из другой папки и не возвращается"
+        );
+    }
+
+    #[test]
     fn remove_folder_is_case_insensitive_on_windows_paths() {
         let conn = mem_conn();
         let dir = temp_subdir("case");
@@ -2992,6 +3068,19 @@ mod tests {
     }
 
     #[test]
+    fn list_tracks_negative_limit_returns_all_rows() {
+        let conn = mem_conn();
+        for i in 0..7 {
+            upsert_track(&conn, &record(&format!("C:/music/lib{i}.flac")), None, None).unwrap();
+        }
+        // Отрицательный LIMIT в SQLite = «без ограничения» (используется
+        // commands::list_tracks / search_tracks через TRACKS_LIMIT = -1).
+        assert_eq!(list_tracks(&conn, -1).unwrap().len(), 7);
+        // Положительный лимит по-прежнему ограничивает выборку.
+        assert_eq!(list_tracks(&conn, 3).unwrap().len(), 3);
+    }
+
+    #[test]
     fn list_tracks_fills_artists_from_junction_and_falls_back_to_artist_name() {
         let conn = mem_conn();
         // Коллаборация через запись трека: junction = [основной, второй].
@@ -3102,14 +3191,25 @@ mod tests {
     }
 
     #[test]
-    fn search_tracks_keeps_genres_after_fts_error() {
-        // Некорректный FTS-запрос возвращает пустую выборку без паники.
+    fn search_tracks_valid_query_without_matches_is_empty() {
+        // Санитизированный запрос (кавычки вокруг слов) валиден для FTS:
+        // ничего не найдено → пустая выборка, ошибки нет.
         let conn = mem_conn();
         let mut rec = record("C:/music/x.flac");
         rec.genres = vec!["Ambient".into()];
         upsert_track(&conn, &rec, None, None).unwrap();
         let found = search_tracks(&conn, "\"некорректный AND", 10).unwrap();
         assert!(found.is_empty());
+    }
+
+    #[test]
+    fn search_tracks_invalid_fts_query_returns_error() {
+        // Пустая фраза после санитизации (`""`) — синтаксическая ошибка FTS:
+        // она пробрасывается наверх, чтобы фронтенд откатился на локальный
+        // фильтр вместо «тихого нулевого результата».
+        let conn = mem_conn();
+        upsert_track(&conn, &record("C:/music/x.flac"), None, None).unwrap();
+        assert!(search_tracks(&conn, "\"\"", 10).is_err());
     }
 
     #[test]

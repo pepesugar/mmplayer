@@ -5,6 +5,7 @@
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
+  import { playlistEditStore } from "$lib/stores/playlistEdit.svelte";
   import { themeStore } from "$lib/stores/theme.svelte";
   import {
     shouldAllowNativeContextMenu,
@@ -41,7 +42,11 @@
 
   function handleKeydown(event: KeyboardEvent) {
     if (event.key === "Escape") {
-      if (trackMenuStore.isOpen) {
+      if (playlistEditStore.renameFor !== null) {
+        playlistEditStore.closeRename();
+      } else if (playlistEditStore.confirmDeleteFor !== null) {
+        playlistEditStore.closeDelete();
+      } else if (trackMenuStore.isOpen) {
         trackMenuStore.close();
       } else if (playlistMenuStore.isOpen) {
         playlistMenuStore.close();

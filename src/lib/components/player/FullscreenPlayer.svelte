@@ -43,7 +43,12 @@
     });
     return { destroy: cleanup };
   }
-  const durationMs = $derived(track?.durationMs ?? 0);
+  // Library metadata may miss duration (0): fall back to the backend-reported one.
+  const durationMs = $derived(
+    (track?.durationMs ?? 0) > 0
+      ? (track?.durationMs ?? 0)
+      : (playerStore.backendDurationMs ?? 0),
+  );
   const progressPct = $derived(
     durationMs > 0 ? Math.min(100, (playerStore.positionMs / durationMs) * 100) : 0
   );
@@ -57,6 +62,13 @@
 
   let lyricsContainer = $state<HTMLDivElement | null>(null);
   let lastScrolledIndex = -1;
+
+  // Сброс: при (пере)открытии плеера или текста нужно снова прокрутить к активной строке.
+  $effect(() => {
+    if (playerStore.fullscreenOpen && playerStore.lyricsVisible) {
+      lastScrolledIndex = -1;
+    }
+  });
 
   $effect(() => {
     if (

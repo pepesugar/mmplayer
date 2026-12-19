@@ -25,6 +25,18 @@ export class DspStore {
   preampDb = $state<number>(0.0);
   bands = $state<number[]>(DEFAULT_BANDS());
 
+  /** Цепочка сохранений: IPC-запросы уходят строго в порядке вызовов,
+   * чтобы быстрое движение слайдера не перезаписало состояние старым. */
+  private syncChain: Promise<void> = Promise.resolve();
+
+  private sync(): void {
+    const snapshot = this.snapshot;
+    this.syncChain = this.syncChain
+      .catch(() => undefined)
+      .then(() => api.syncDspState(snapshot))
+      .then(() => undefined);
+  }
+
   snapshot = $derived<DspState>({
     bypass: this.bypass,
     crossfadeSec: this.crossfadeSec,
@@ -55,7 +67,7 @@ export class DspStore {
 
   setBypass(bypass: boolean): void {
     this.bypass = bypass;
-    void api.syncDspState(this.snapshot);
+    this.sync();
   }
 
   toggleBypass(): void {
@@ -64,7 +76,7 @@ export class DspStore {
 
   setCrossfade(sec: number): void {
     this.crossfadeSec = roundTenth(clamp(sec, 0, 12));
-    void api.syncDspState(this.snapshot);
+    this.sync();
   }
 
   setPreamp(db: number): void {
@@ -72,7 +84,7 @@ export class DspStore {
     if (this.preampDb !== 0 && this.bypass) {
       this.bypass = false;
     }
-    void api.syncDspState(this.snapshot);
+    this.sync();
   }
 
   stepPreamp(delta: number): void {
@@ -88,7 +100,7 @@ export class DspStore {
     if (clamped !== 0 && this.bypass) {
       this.bypass = false;
     }
-    void api.syncDspState(this.snapshot);
+    this.sync();
   }
 
   resetBand(index: number): void {
@@ -98,7 +110,7 @@ export class DspStore {
   reset(): void {
     this.preampDb = 0.0;
     this.bands = DEFAULT_BANDS();
-    void api.syncDspState(this.snapshot);
+    this.sync();
   }
 }
 

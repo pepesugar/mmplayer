@@ -33,6 +33,38 @@
     }
     return m3Modal(node, { duration: 170, startScale: 0.96, y: 8 });
   }
+
+  let dialogEl = $state<HTMLDivElement | null>(null);
+
+  // Focus trap: Tab не уводит фокус за пределы диалога (a11y).
+  function handleKeydown(event: KeyboardEvent) {
+    if (event.key !== "Tab") return;
+    const dialog = dialogEl;
+    if (!dialog) return;
+    const focusable = dialog.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement as HTMLElement | null;
+    if (event.shiftKey) {
+      if (active === first || !dialog.contains(active)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  // При открытии модалки фокус переносится внутрь диалога.
+  $effect(() => {
+    if (entry && dialogEl) {
+      dialogEl.focus();
+    }
+  });
 </script>
 
 {#if entry}
@@ -46,11 +78,13 @@
     onclick={() => modalStore.close()}
   >
     <div
+      bind:this={dialogEl}
       class="relative flex h-[min(78vh,680px)] w-[min(92vw,960px)] flex-col overflow-hidden rounded-[28px] border shadow-2xl"
       style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
       in:dialogIn
       out:dialogOut
       onclick={(e) => e.stopPropagation()}
+      onkeydown={handleKeydown}
       role="dialog"
       aria-modal="true"
       tabindex="-1"

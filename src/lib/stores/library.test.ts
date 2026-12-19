@@ -23,6 +23,7 @@ function makeCollabItem(
     durationMs: 200_000,
     fileSize: 1_000_000,
     trackNumber: null,
+    discNumber: null,
     year: null,
     available: true,
     coverPath: null,
