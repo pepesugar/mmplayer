@@ -536,7 +536,7 @@ pub fn reset_library(conn: &Connection) -> Result<Vec<String>, rusqlite::Error> 
     let mut stmt = conn.prepare(
         "SELECT cover_path FROM albums WHERE cover_path IS NOT NULL",
     )?;
-    let mut cover_paths = stmt
+    let cover_paths = stmt
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
