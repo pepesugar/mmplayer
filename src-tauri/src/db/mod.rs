@@ -559,17 +559,26 @@ pub fn reset_library(conn: &Connection) -> Result<Vec<String>, rusqlite::Error> 
 /// Пометить недоступными треки, чьи файлы исчезли с диска (запуск при старте
 /// приложения, до первого скана папок). Возвращает количество помеченных.
 pub fn mark_missing_tracks(conn: &Connection) -> Result<usize, rusqlite::Error> {
-    let mut stmt = conn.prepare("SELECT id, path FROM tracks WHERE available = 1")?;
-    let rows = stmt.query_map([], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-    })?;
+    // Сначала собираем ids с закрытием курсора: UPDATE по той же таблице
+    // при открытом SELECT не гарантируется SQLite.
+    let ids: Vec<i64> = {
+        let mut stmt = conn.prepare("SELECT id, path FROM tracks WHERE available = 1")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.filter_map(|row| {
+            let (id, path) = row.ok()?;
+            if std::path::Path::new(&path).exists() {
+                None
+            } else {
+                Some(id)
+            }
+        })
+        .collect()
+    };
     let mut marked = 0;
-    for row in rows {
-        let (id, path) = row?;
-        if !std::path::Path::new(&path).exists() {
-            conn.execute("UPDATE tracks SET available = 0 WHERE id = ?1", [id])?;
-            marked += 1;
-        }
+    for id in &ids {
+        marked += conn.execute("UPDATE tracks SET available = 0 WHERE id = ?1", [id])?;
     }
     Ok(marked)
 }
