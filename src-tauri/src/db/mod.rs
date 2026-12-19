@@ -2992,6 +2992,19 @@ mod tests {
     }
 
     #[test]
+    fn list_tracks_negative_limit_returns_all_rows() {
+        let conn = mem_conn();
+        for i in 0..7 {
+            upsert_track(&conn, &record(&format!("C:/music/lib{i}.flac")), None, None).unwrap();
+        }
+        // Отрицательный LIMIT в SQLite = «без ограничения» (используется
+        // commands::list_tracks / search_tracks через TRACKS_LIMIT = -1).
+        assert_eq!(list_tracks(&conn, -1).unwrap().len(), 7);
+        // Положительный лимит по-прежнему ограничивает выборку.
+        assert_eq!(list_tracks(&conn, 3).unwrap().len(), 3);
+    }
+
+    #[test]
     fn list_tracks_fills_artists_from_junction_and_falls_back_to_artist_name() {
         let conn = mem_conn();
         // Коллаборация через запись трека: junction = [основной, второй].

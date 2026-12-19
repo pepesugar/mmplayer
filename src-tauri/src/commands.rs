@@ -20,8 +20,10 @@ use crate::state::{AppState, ScanGuard};
 use rusqlite::Connection;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-/// Максимальное число треков, отдаваемых за один запрос списка/поиска.
-const TRACKS_LIMIT: i64 = 5000;
+/// Отрицательный LIMIT в SQLite означает отсутствие ограничения: список
+/// фонотеки и FTS-поиск отдают все подходящие треки (фронтенд виртуализирует
+/// длинные списки, а неполная выдача ломала поиск/альбомы на больших библиотеках).
+const TRACKS_LIMIT: i64 = -1;
 
 /// Период цикла emitter-потока: дренаж `take_event` + тикер прогресса ≈10 Гц.
 const EMITTER_TICK: Duration = Duration::from_millis(100);
