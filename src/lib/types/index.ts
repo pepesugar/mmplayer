@@ -48,6 +48,8 @@ export interface TrackItem {
   durationMs: number;
   fileSize: number;
   trackNumber: number | null;
+  /** Номер диска из тега (для многодисковых альбомов); null, если не задан. */
+  discNumber: number | null;
   year: number | null;
   available: boolean;
   /** Path to the backend-cached cover (always inside app_data_dir()/covers); null outside Tauri. */

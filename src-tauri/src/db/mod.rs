@@ -867,13 +867,14 @@ pub struct TrackItem {
     pub duration_ms: i64,
     pub file_size: i64,
     pub track_number: Option<i64>,
+    pub disc_number: Option<i64>,
     pub year: Option<i64>,
     pub available: bool,
     pub cover_path: Option<String>,
 }
 
 const TRACK_COLUMNS: &str = "t.id, t.path, t.title, t.artist_name, t.album_title, \
-     t.format, t.duration_ms, t.file_size, t.track_number, t.year, t.available, \
+     t.format, t.duration_ms, t.file_size, t.track_number, t.disc_number, t.year, t.available, \
      a.cover_path, t.album_id, aa.name, t.sample_rate, t.bit_depth, t.channels, \
      a.album_artists";
 
@@ -903,19 +904,20 @@ fn track_from_row(row: &rusqlite::Row<'_>) -> Result<TrackItem, rusqlite::Error>
         duration_ms: row.get(6)?,
         file_size: row.get(7)?,
         track_number: row.get(8)?,
-        year: row.get(9)?,
-        available: row.get::<_, i64>(10)? != 0,
-        cover_path: row.get(11)?,
-        album_id: row.get(12)?,
-        album_artist_name: row.get(13)?,
+        disc_number: row.get(9)?,
+        year: row.get(10)?,
+        available: row.get::<_, i64>(11)? != 0,
+        cover_path: row.get(12)?,
+        album_id: row.get(13)?,
+        album_artist_name: row.get(14)?,
         // Заполняется пакетно через attach_track_genres.
         genres: Vec::new(),
-        sample_rate: row.get(14)?,
-        bit_depth: row.get(15)?,
-        channels: row.get(16)?,
+        sample_rate: row.get(15)?,
+        bit_depth: row.get(16)?,
+        channels: row.get(17)?,
         // Список исполнителей альбома (JSON albums.album_artists); при пустом
         // значении дозаполняется union-ом по junction в attach_track_artists.
-        album_artists: parse_album_artists(row.get(17)?),
+        album_artists: parse_album_artists(row.get(18)?),
     })
 }
 
