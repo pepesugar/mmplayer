@@ -345,7 +345,7 @@
           style="background-color: color-mix(in srgb, var(--md-sys-color-primary) 55%, rgba(0,0,0,0.45)); color: var(--md-sys-color-on-primary);"
         >
           <Icon
-            name={playerStore.isPlaying ? "graphic_eq" : "pause"}
+            name={playerStore.isPlaying ? "pause" : "play_arrow"}
             filled
             size={20}
           />
