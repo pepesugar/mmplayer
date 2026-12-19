@@ -241,7 +241,7 @@
         style="color: var(--md-sys-color-on-surface-variant);"
         onclick={() => playerStore.toggleMute()}
         title="Громкость"
-        aria-label="Отключить звук"
+        aria-label={playerStore.isMuted ? "Включить звук" : "Отключить звук"}
       >
         <Icon
           name={playerStore.effectiveVolume === 0
