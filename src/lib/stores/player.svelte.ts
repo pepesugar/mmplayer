@@ -255,9 +255,13 @@ export class PlayerStore {
     }
 
     if (isTauriRuntime()) {
-      const nextCall =
-        this.playbackState === "playing" ? ipcPause() : ipcResume();
-      void nextCall.catch((err) => {
+      // Optimistic flip so the icon reacts instantly; player-state events
+      // arrive up to 100 ms later. Roll back if the IPC call fails.
+      const wasPlaying = this.playbackState === "playing";
+      this.playbackState = wasPlaying ? "paused" : "playing";
+      const call = wasPlaying ? ipcPause() : ipcResume();
+      void call.catch((err) => {
+        this.playbackState = wasPlaying ? "playing" : "paused";
         this.lastError = err instanceof Error ? err.message : String(err);
       });
       return;
