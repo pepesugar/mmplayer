@@ -10,9 +10,11 @@
     onSelect?: (artist: ArtistRef) => void;
     /** Дополнительные классы контейнера (размер текста и т.п.). */
     class?: string;
+    /** CSS-цвет текста (по умолчанию — on-surface-variant). */
+    color?: string;
   }
 
-  let { artists, fallback = "", onSelect, class: className = "" }: Props = $props();
+  let { artists, fallback = "", onSelect, class: className = "", color = "var(--md-sys-color-on-surface-variant)" }: Props = $props();
 
   const refs = $derived(artists?.length ? artists : []);
   const interactive = $derived(onSelect !== undefined && refs.length > 0);
@@ -28,7 +30,7 @@
   <!-- flex + nowrap: каждая кнопка получает свой ellipsis, запятая не сжимается -->
   <div
     class={"flex items-baseline overflow-hidden whitespace-nowrap text-xs " + className}
-    style="color: var(--md-sys-color-on-surface-variant);"
+    style={"color: " + color + ";"}
   >
     {#each refs as artist, i (artist.id)}
       <button
@@ -43,7 +45,7 @@
 {:else}
   <div
     class={"min-w-0 truncate text-xs " + className}
-    style="color: var(--md-sys-color-on-surface-variant);"
+    style={"color: " + color + ";"}
     title={fallback || refs.map((a) => a.name).join(", ")}
   >
     {fallback || refs.map((a) => a.name).join(", ")}

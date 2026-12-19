@@ -3,6 +3,7 @@
   import { fade } from "svelte/transition";
   import { createVirtualizer } from "@tanstack/svelte-virtual";
   import Icon from "$lib/components/ui/Icon.svelte";
+  import ArtistLinks from "$lib/components/ui/ArtistLinks.svelte";
   import MediaCard from "$lib/components/ui/MediaCard.svelte";
   import ViewModeMenu from "$lib/components/ui/ViewModeMenu.svelte";
   import { libraryStore } from "$lib/stores/library.svelte";
@@ -293,17 +294,14 @@
 
             <!-- Artist (opens Artist Modal 09) -->
             <div class="min-w-0">
-              <button
-                type="button"
-                class="block max-w-full truncate text-left text-sm opacity-85 hover:underline"
-                onclick={(e) => {
-                  e.stopPropagation();
-                  modalStore.openArtist(track.artistId, "tracks");
+              <ArtistLinks
+                artists={track.artists}
+                fallback={track.artistName}
+                onSelect={(artist) => {
+                  modalStore.openArtist(artist.id, "tracks");
                 }}
-                title={track.artistName}
-              >
-                {track.artistName}
-              </button>
+                class="max-w-full text-sm opacity-85"
+              />
             </div>
 
             <!-- Album (opens Release Modal 08) -->
@@ -399,11 +397,12 @@
             <MediaCard
               title={track.title}
               subtitle={track.artistName}
+              subtitleArtists={track.artists}
               coverUrl={track.albumCoverUrl}
               placeholderIcon="music_note"
               onOpen={() => playerStore.playTracks(tracks, idx)}
               onPlay={() => playerStore.playTracks(tracks, idx)}
-              onSubtitleClick={() => modalStore.openArtist(track.artistId, "tracks")}
+              onSubtitleArtistClick={(artist) => modalStore.openArtist(artist.id, "tracks")}
               onContextMenu={(e) => openTrackMenuAtCursor(track, idx, e)}
             />
           </div>

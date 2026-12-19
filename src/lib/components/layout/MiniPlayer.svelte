@@ -1,5 +1,7 @@
 <script lang="ts">
   import Icon from "$lib/components/ui/Icon.svelte";
+  import ArtistLinks from "$lib/components/ui/ArtistLinks.svelte";
+  import type { ArtistRef } from "$lib/types";
   import { heroStore } from "$lib/stores/hero.svelte";
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
@@ -45,11 +47,8 @@
     playerStore.setVolume(val);
   }
 
-  function openArtistFromMini(event: MouseEvent) {
-    event.stopPropagation();
-    if (track) {
-      modalStore.openArtist(track.artistId, "tracks");
-    }
+  function openArtistRef(artist: ArtistRef) {
+    modalStore.openArtist(artist.id, "tracks");
   }
 </script>
 
@@ -87,15 +86,16 @@
       >
         {track ? track.title : "без названия"}
       </button>
-      <button
-        type="button"
-        class="mt-0.5 block max-w-full truncate text-left text-xs hover:underline disabled:no-underline"
-        style="color: var(--md-sys-color-on-surface-variant);"
-        onclick={openArtistFromMini}
-        disabled={!track}
-      >
-        {track ? track.artistName : "неизвестен"}
-      </button>
+      {#if track}
+        <ArtistLinks
+          artists={track.artists}
+          fallback={track.artistName}
+          onSelect={openArtistRef}
+          class="mt-0.5 max-w-full text-xs"
+        />
+      {:else}
+        <div class="mt-0.5 block max-w-full truncate text-left text-xs" style="color: var(--md-sys-color-on-surface-variant);">неизвестен</div>
+      {/if}
     </div>
   </div>
 

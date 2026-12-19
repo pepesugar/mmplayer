@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "$lib/components/ui/Icon.svelte";
+  import ArtistLinks from "$lib/components/ui/ArtistLinks.svelte";
   import MediaCard from "$lib/components/ui/MediaCard.svelte";
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
@@ -78,16 +79,12 @@
                 <div class="min-w-0 flex-1">
                   <div class="truncate text-sm font-medium">{track.title}</div>
                   <div class="truncate text-xs opacity-75">
-                    <button
-                      type="button"
-                      class="hover:underline"
-                      onclick={(e) => {
-                        e.stopPropagation();
-                        modalStore.openArtist(track.artistId);
-                      }}
-                    >
-                      {track.artistName}
-                    </button>
+                    <ArtistLinks
+                      artists={track.artists}
+                      fallback={track.artistName}
+                      onSelect={(artist) => modalStore.openArtist(artist.id)}
+                      class="text-xs"
+                    />
                     ·
                     <button
                       type="button"
@@ -122,7 +119,8 @@
                 heroKey={`release:album:${album.id}`}
                 onOpen={() => modalStore.openRelease(String(album.id), "album")}
                 onPlay={() => playAlbum(album.id)}
-                onSubtitleClick={() => modalStore.openArtist(album.artistId)}
+                onSubtitleArtistClick={(artist) => modalStore.openArtist(artist.id)}
+                subtitleArtists={album.artists ?? [{ id: album.artistId, name: album.artistName }]}
               />
             {/each}
           </div>
@@ -250,7 +248,8 @@
                 heroKey={`release:album:${album.id}`}
                 onOpen={() => modalStore.openRelease(String(album.id), "album")}
                 onPlay={() => playAlbum(album.id)}
-                onSubtitleClick={() => modalStore.openArtist(album.artistId)}
+                onSubtitleArtistClick={(artist) => modalStore.openArtist(artist.id)}
+                subtitleArtists={album.artists ?? [{ id: album.artistId, name: album.artistName }]}
               />
             {/each}
           </div>
