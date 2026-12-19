@@ -1259,9 +1259,17 @@ pub fn list_playable_tracks(conn: &Connection) -> Result<Vec<PlayableTrack>, rus
 /// Полнотекстовый поиск по трекам (FTS5). Запрос разбивается на слова,
 /// каждое оборачивается в кавычки (защита от спецсинтаксиса FTS).
 ///
-/// При ошибке выполнения FTS-запроса возвращается пустая выборка вместо
-/// полной библиотеки: fallback = empty results by design, FTS errors are not surfaced.
+/// Ошибка FTS (например, пустая фраза после санитизации) пробрасывается
+/// наружу: фронтенд ловит её и откатывается на локальную подстрочную
+/// фильтрацию вместо «тихого нулевого результата».
 pub fn search_tracks(conn: &Connection, query: &str, limit: i64) -> Result<Vec<TrackItem>, rusqlite::Error> {
+    // Запрос без буквенно-цифровых слов (например, только кавычки) не даёт
+    // осмысленного FTS-запроса: сообщаем об ошибке, чтобы фронтенд откатился
+    // на локальную подстрочную фильтрацию вместо пустой выдачи.
+    let has_word = query.split_whitespace().any(|w| w.chars().any(char::is_alphanumeric));
+    if !has_word {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
     let sanitized = sanitize_fts_query(query);
     if sanitized.is_empty() {
         return list_tracks(conn, limit);
@@ -1277,16 +1285,10 @@ pub fn search_tracks(conn: &Connection, query: &str, limit: i64) -> Result<Vec<T
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params![sanitized, limit], track_from_row)?;
-    let result: Result<Vec<_>, _> = rows.collect();
-    match result {
-        Ok(mut items) => {
-            attach_track_artists(conn, &mut items)?;
-            attach_track_genres(conn, &mut items)?;
-            Ok(items)
-        }
-        // Некорректный запрос FTS — не откатываемся к полной библиотеке.
-        Err(_) => Ok(Vec::new()),
-    }
+    let mut items = rows.collect::<Result<Vec<_>, _>>()?;
+    attach_track_artists(conn, &mut items)?;
+    attach_track_genres(conn, &mut items)?;
+    Ok(items)
 }
 
 /// Обернуть каждое слово запроса в двойные кавычки, вырезав внутренние `\"`.
@@ -3189,14 +3191,25 @@ mod tests {
     }
 
     #[test]
-    fn search_tracks_keeps_genres_after_fts_error() {
-        // Некорректный FTS-запрос возвращает пустую выборку без паники.
+    fn search_tracks_valid_query_without_matches_is_empty() {
+        // Санитизированный запрос (кавычки вокруг слов) валиден для FTS:
+        // ничего не найдено → пустая выборка, ошибки нет.
         let conn = mem_conn();
         let mut rec = record("C:/music/x.flac");
         rec.genres = vec!["Ambient".into()];
         upsert_track(&conn, &rec, None, None).unwrap();
         let found = search_tracks(&conn, "\"некорректный AND", 10).unwrap();
         assert!(found.is_empty());
+    }
+
+    #[test]
+    fn search_tracks_invalid_fts_query_returns_error() {
+        // Пустая фраза после санитизации (`""`) — синтаксическая ошибка FTS:
+        // она пробрасывается наверх, чтобы фронтенд откатился на локальный
+        // фильтр вместо «тихого нулевого результата».
+        let conn = mem_conn();
+        upsert_track(&conn, &record("C:/music/x.flac"), None, None).unwrap();
+        assert!(search_tracks(&conn, "\"\"", 10).is_err());
     }
 
     #[test]
