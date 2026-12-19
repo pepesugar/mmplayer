@@ -143,12 +143,20 @@ export interface ImportPlaylistResult {
 
 export type AudioFormat = "flac" | "mp3" | "opus" | "ogg";
 
+/** Ссылка на исполнителя: сущность из библиотеки (для клика) + отображаемое имя. */
+export interface ArtistRef {
+  id: number;
+  name: string;
+}
+
 export interface Track {
   id: number;
   path?: string;
   title: string;
   artistId: number;
   artistName: string;
+  /** Все исполнители трека (junction track_artists, position 0 = основной); null при отсутствии. */
+  artists?: ArtistRef[];
   albumId: number;
   albumTitle: string;
   albumCoverUrl: string | null;
@@ -178,6 +186,8 @@ export interface Album {
   artistId: number;
   /** Display name: primary album artist, or all album artists joined for collab albums. */
   artistName: string;
+  /** Все исполнители альбома (junction/album_artists); пусто для сольных альбомов без списка. */
+  artists?: ArtistRef[];
   year: number | null;
   coverUrl: string | null;
   accentColor: string;
@@ -240,6 +250,8 @@ export interface ReleaseView {
   title: string;
   subtitle: string;
   artistId: number | null;
+  /** Все исполнители альбома (для раздельных ссылок в шапке релиза). */
+  artists?: ArtistRef[];
   year: number | null;
   coverUrl: string | null;
   /** Up to 4 unique real track cover URLs for collage covers (mixes & playlists). */
