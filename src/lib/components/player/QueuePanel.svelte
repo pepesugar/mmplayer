@@ -1,11 +1,12 @@
 <script lang="ts">
   import { fade } from "svelte/transition";
   import Icon from "$lib/components/ui/Icon.svelte";
+  import ArtistLinks from "$lib/components/ui/ArtistLinks.svelte";
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
   import { trackMenuStore } from "$lib/stores/trackMenu.svelte";
-  import type { Track } from "$lib/types";
+  import type { Track, ArtistRef } from "$lib/types";
   import { coverFallback } from "$lib/utils/coverFallback";
   import { formatDuration } from "$lib/utils/format";
   import { m3Modal } from "$lib/utils/motion";
@@ -259,6 +260,10 @@
     }
     modalStore.openArtist(artistId, "tracks");
   }
+
+  function openArtistRef(artist: ArtistRef): void {
+    openArtist(artist.id);
+  }
 </script>
 
 {#snippet queueRow(entry: QueueRowEntry)}
@@ -375,15 +380,12 @@
     <!-- 4. Artist -->
     <div class="min-w-0">
       {#if track}
-        <button
-          type="button"
-          class="block max-w-full truncate text-left text-xs hover:underline"
-          style="color: var(--md-sys-color-on-surface-variant);"
-          onclick={() => openArtist(track.artistId)}
-          title={track.artistName}
-        >
-          {track.artistName}
-        </button>
+        <ArtistLinks
+          artists={track.artists}
+          fallback={track.artistName}
+          onSelect={openArtistRef}
+          class="max-w-full text-xs"
+        />
       {/if}
     </div>
 

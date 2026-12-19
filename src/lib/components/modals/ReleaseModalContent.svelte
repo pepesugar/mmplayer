@@ -1,6 +1,7 @@
 <script lang="ts">
   import CoverArt from "$lib/components/ui/CoverArt.svelte";
   import Icon from "$lib/components/ui/Icon.svelte";
+  import ArtistLinks from "$lib/components/ui/ArtistLinks.svelte";
   import MediaCard from "$lib/components/ui/MediaCard.svelte";
   import { heroStore } from "$lib/stores/hero.svelte";
   import { libraryStore } from "$lib/stores/library.svelte";
@@ -122,7 +123,14 @@
         {/if}
       </div>
 
-      {#if release.artistId !== null}
+      {#if release.artists && release.artists.length > 1}
+        <ArtistLinks
+          artists={release.artists}
+          onSelect={(artist) => modalStore.openArtist(artist.id, "tracks")}
+          class="mt-0.5 text-sm font-medium"
+          color="var(--md-sys-color-primary)"
+        />
+      {:else if release.artistId !== null}
         <button
           type="button"
           class="mt-0.5 text-sm font-medium hover:underline"
@@ -246,7 +254,8 @@
                   heroKey={`release:album:${album.id}`}
                   onOpen={() => modalStore.openRelease(String(album.id), "album")}
                   onPlay={() => playAlbum(album.id)}
-                  onSubtitleClick={() => modalStore.openArtist(album.artistId, "tracks")}
+                  onSubtitleArtistClick={(artist) => modalStore.openArtist(artist.id, "tracks")}
+                  subtitleArtists={album.artists ?? [{ id: album.artistId, name: album.artistName }]}
                 />
               {/each}
             </div>
@@ -303,16 +312,12 @@
                 <div class="min-w-0 flex-1">
                   <div class="truncate text-sm font-medium">{track.title}</div>
                   {#if release.kind !== "album"}
-                    <button
-                      type="button"
-                      class="block max-w-full truncate text-xs opacity-75 hover:underline"
-                      onclick={(e) => {
-                        e.stopPropagation();
-                        modalStore.openArtist(track.artistId, "tracks");
-                      }}
-                    >
-                      {track.artistName}
-                    </button>
+                    <ArtistLinks
+                      artists={track.artists}
+                      fallback={track.artistName}
+                      onSelect={(artist) => modalStore.openArtist(artist.id, "tracks")}
+                      class="max-w-full text-xs opacity-75"
+                    />
                   {/if}
                 </div>
 

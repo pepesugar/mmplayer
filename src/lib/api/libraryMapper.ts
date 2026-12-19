@@ -2,6 +2,7 @@ import { isRealAlbumCoverUrl } from "$lib/theme/coverAccent";
 import type {
   Album,
   Artist,
+  ArtistRef,
   AudioFormat,
   Mix,
   MixItem,
@@ -143,9 +144,32 @@ export function buildLibraryFromTrackItems(
   const albumCoverDecided = new Set<number>();
   /** Упорядоченный union исполнителей треков каждого альбома (для display-имени). */
   const albumArtistNamesByAlbum = new Map<number, string[]>();
+  /** Упорядоченный union исполнителей альбома в виде ссылок на сущности (для ArtistLinks). */
+  const albumArtistRefsByAlbum = new Map<number, ArtistRef[]>();
 
   let nextArtistId = 1;
   let nextAlbumId = 1;
+
+  /** Возвращает сущность исполнителя по имени, создавая её при первом упоминании. */
+  const ensureArtist = (rawName: string): { id: number; name: string } => {
+    const name = rawName.trim();
+    const key = name.toLowerCase();
+    let artistId = artistIdByKey.get(key);
+    if (artistId === undefined) {
+      artistId = nextArtistId++;
+      artistIdByKey.set(key, artistId);
+      const art = makeProceduralCover(`artist:${key}`, name);
+      artistMap.set(artistId, {
+        id: artistId,
+        name,
+        coverUrl: art.coverUrl,
+        accentColor: art.accentColor,
+        albumIds: new Set(),
+        trackCount: 0,
+      });
+    }
+    return { id: artistId, name: artistMap.get(artistId)!.name };
+  };
 
   const tracks: Track[] = availableItems.map((item, idx) => {
     // Исходная строка тега — для отображения на строке трека (полная,
@@ -158,40 +182,16 @@ export function buildLibraryFromTrackItems(
     // создаётся по ОСНОВНОМУ артисту, а не по «склеенной» строке.
     const trackArtistNames = item.artists?.length ? item.artists : [artistDisplay];
     const artistName = trackArtistNames[0].trim() || artistDisplay;
+    const primary = ensureArtist(artistName);
+    const artistId = primary.id;
     const artistKey = artistName.toLowerCase();
-    let artistId = artistIdByKey.get(artistKey);
-    if (artistId === undefined) {
-      artistId = nextArtistId++;
-      artistIdByKey.set(artistKey, artistId);
-      const art = makeProceduralCover(`artist:${artistKey}`, artistName);
-      artistMap.set(artistId, {
-        id: artistId,
-        name: artistName,
-        coverUrl: art.coverUrl,
-        accentColor: art.accentColor,
-        albumIds: new Set(),
-        trackCount: 0,
-      });
-    }
 
     // Исполнитель альбома (из БД — albums.artist_id) может отличаться от
     // исполнителя трека (feat./сборники): для него нужна собственная сущность.
     const albumArtistName = item.albumArtistName?.trim() || artistName;
+    const albumArtist = ensureArtist(albumArtistName);
+    const albumArtistId = albumArtist.id;
     const albumArtistKey = albumArtistName.toLowerCase();
-    let albumArtistId = artistIdByKey.get(albumArtistKey);
-    if (albumArtistId === undefined) {
-      albumArtistId = nextArtistId++;
-      artistIdByKey.set(albumArtistKey, albumArtistId);
-      const art = makeProceduralCover(`artist:${albumArtistKey}`, albumArtistName);
-      artistMap.set(albumArtistId, {
-        id: albumArtistId,
-        name: albumArtistName,
-        coverUrl: art.coverUrl,
-        accentColor: art.accentColor,
-        albumIds: new Set(),
-        trackCount: 0,
-      });
-    }
 
     // Группировка альбомов: DB albumId (стабильная идентичность альбома,
     // независимо от исполнителей треков); без него — прежний ключ.
@@ -230,35 +230,29 @@ export function buildLibraryFromTrackItems(
     artistEntry.albumIds.add(albumId);
     artistEntry.trackCount += 1;
 
-    // Прочие артисты трека из junction `track_artists` (коллаборации):
+    // Ссылки на всех артистов трека из junction `track_artists` (коллаборации):
     // каждый участник получает собственную сущность и ссылку на альбом,
     // чтобы совместные треки и альбомы были видны у всех артистов.
-    // Основной артист (position 0) уже зарегистрирован выше.
-    const countedArtistKeys = new Set<string>([artistKey]);
+    // Основной артист (position 0) уже зарегистрирован и посчитан выше —
+    // в refs он попадает первым, но повторно не учитывается.
+    const countedArtistKeys = new Set<string>();
+    const trackArtistRefs: ArtistRef[] = [];
     for (const rawName of trackArtistNames) {
       const name = rawName.trim();
       if (!name) continue;
       const otherKey = name.toLowerCase();
-      if (otherKey === artistKey || countedArtistKeys.has(otherKey)) continue;
+      if (countedArtistKeys.has(otherKey)) continue;
       countedArtistKeys.add(otherKey);
-      let otherArtistId = artistIdByKey.get(otherKey);
-      if (otherArtistId === undefined) {
-        otherArtistId = nextArtistId++;
-        artistIdByKey.set(otherKey, otherArtistId);
-        const art = makeProceduralCover(`artist:${otherKey}`, name);
-        artistMap.set(otherArtistId, {
-          id: otherArtistId,
-          name,
-          coverUrl: art.coverUrl,
-          accentColor: art.accentColor,
-          albumIds: new Set(),
-          trackCount: 0,
-        });
+      const ref = ensureArtist(name);
+      trackArtistRefs.push(ref);
+      if (otherKey !== artistKey) {
+        const otherEntry = artistMap.get(ref.id)!;
+        otherEntry.albumIds.add(albumId);
+        otherEntry.trackCount += 1;
       }
-      const otherEntry = artistMap.get(otherArtistId)!;
-      otherEntry.albumIds.add(albumId);
-      otherEntry.trackCount += 1;
     }
+    // При пустом списке (после trim) — fallback на primary.
+    const trackArtists = trackArtistRefs.length ? trackArtistRefs : [primary];
 
     // Union исполнителей альбома: приоритет — точный список из БД
     // (albums.album_artists, порядок тега ALBUMARTIST). Items без него
@@ -266,16 +260,19 @@ export function buildLibraryFromTrackItems(
     // гостевыми треками (feat./сборники) исполнителем остаётся primary.
     if (item.albumArtists?.length) {
       const albumNames = albumArtistNamesByAlbum.get(albumId) ?? [];
+      const albumRefs = albumArtistRefsByAlbum.get(albumId) ?? [];
       for (const rawName of item.albumArtists) {
         const name = rawName.trim();
+        if (!name) continue;
         if (
-          name &&
           !albumNames.some((existing) => existing.toLowerCase() === name.toLowerCase())
         ) {
           albumNames.push(name);
+          albumRefs.push(ensureArtist(name));
         }
       }
       albumArtistNamesByAlbum.set(albumId, albumNames);
+      albumArtistRefsByAlbum.set(albumId, albumRefs);
     }
 
     const albumEntry = albumMap.get(albumId)!;
@@ -304,6 +301,7 @@ export function buildLibraryFromTrackItems(
       title: item.title.trim() || item.path.split(/[\\/]/).pop() || `Трек #${item.id}`,
       artistId,
       artistName: artistDisplay,
+      artists: trackArtists,
       albumId,
       albumTitle,
       albumCoverUrl: albumEntry.coverUrl,
@@ -342,8 +340,12 @@ export function buildLibraryFromTrackItems(
   // artistId остаётся привязан к primary-сущности (группировка/переход к артисту).
   for (const album of albumMap.values()) {
     const names = albumArtistNamesByAlbum.get(album.id);
+    const refs = albumArtistRefsByAlbum.get(album.id);
     if (names && names.length > 1) {
       album.artistName = names.join(", ");
+    }
+    if (refs && refs.length > 1) {
+      album.artists = refs;
     }
   }
 

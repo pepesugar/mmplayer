@@ -60,6 +60,31 @@ describe("LibraryStore", () => {
     ).toBe(false);
   });
 
+  it("returns collab tracks for every participating artist and exposes album artist refs", () => {
+    const store = new LibraryStore();
+    const built = buildLibraryFromTrackItems(
+      [
+        makeCollabItem(1, "ROSÉ, Bruno Mars", "APT", 500, "ROSÉ", ["ROSÉ", "Bruno Mars"]),
+        makeCollabItem(2, "ROSÉ", "APT", 500, "ROSÉ", ["ROSÉ"]),
+        makeCollabItem(3, "Кино", "Группа крови", 501, "Кино", ["Кино"]),
+      ],
+      new Set(),
+      new Set()
+    );
+    store.tracks = built.tracks;
+    store.albums = built.albums;
+    store.artists = built.artists;
+
+    const rose = built.artists.find((a) => a.name === "ROSÉ")!;
+    const mars = built.artists.find((a) => a.name === "Bruno Mars")!;
+
+    // Совместный трек 1 виден у обоих участников; трек 2 — только у ROSÉ.
+    const roseIds = store.getArtistTracks(rose.id).map((t) => t.id);
+    const marsIds = store.getArtistTracks(mars.id).map((t) => t.id);
+    expect(roseIds).toEqual([1, 2]);
+    expect(marsIds).toEqual([1]);
+  });
+
   it("limits recent albums to 7 sorted by addedAt descending", () => {
     const store = new LibraryStore();
     expect(store.recentAlbums.length).toBeLessThanOrEqual(7);

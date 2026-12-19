@@ -1,6 +1,8 @@
 <script lang="ts">
   import { fade, fly } from "svelte/transition";
   import Icon from "$lib/components/ui/Icon.svelte";
+  import ArtistLinks from "$lib/components/ui/ArtistLinks.svelte";
+  import type { ArtistRef } from "$lib/types";
   import { heroStore } from "$lib/stores/hero.svelte";
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
@@ -87,10 +89,9 @@
     activeEl?.scrollIntoView({ behavior: "smooth", block: "center" });
   });
 
-  function openArtistFromFullscreen() {
-    if (!track) return;
+  function openArtistRef(artist: ArtistRef) {
     playerStore.closeFullscreen();
-    modalStore.openArtist(track.artistId, "tracks");
+    modalStore.openArtist(artist.id, "tracks");
   }
 
   function handleSeek(event: Event) {
@@ -270,14 +271,12 @@
           >
             {track.title}
           </div>
-          <button
-            type="button"
-            class="mt-0.5 block max-w-full truncate text-left text-sm hover:underline"
-            style="color: var(--md-sys-color-on-surface-variant);"
-            onclick={openArtistFromFullscreen}
-          >
-            {track.artistName}
-          </button>
+          <ArtistLinks
+            artists={track.artists}
+            fallback={track.artistName}
+            onSelect={openArtistRef}
+            class="mt-0.5 max-w-full text-sm"
+          />
         </div>
 
         <div class="flex shrink-0 items-center gap-1">

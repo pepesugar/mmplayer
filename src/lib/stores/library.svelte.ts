@@ -559,7 +559,12 @@ export class LibraryStore {
   }
 
   getArtistTracks(artistId: number): Track[] {
-    return this.tracks.filter((t) => t.artistId === artistId);
+    // Треки, где артист основной (artistId) ИЛИ участник коллаборации
+    // (junction track_artists → track.artists).
+    return this.tracks.filter(
+      (t) =>
+        t.artistId === artistId || (t.artists ?? []).some((a) => a.id === artistId),
+    );
   }
 
   /** Треки конкретного жанра; UNTAGGED_GENRE возвращает треки без жанров. */
@@ -612,6 +617,7 @@ export class LibraryStore {
         title: album.title,
         subtitle: album.artistName,
         artistId: album.artistId,
+        artists: album.artists,
         year: album.year,
         coverUrl: album.coverUrl,
         accentColor: album.accentColor,

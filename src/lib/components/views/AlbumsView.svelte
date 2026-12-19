@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "$lib/components/ui/Icon.svelte";
+  import ArtistLinks from "$lib/components/ui/ArtistLinks.svelte";
   import MediaCard from "$lib/components/ui/MediaCard.svelte";
   import ViewModeMenu from "$lib/components/ui/ViewModeMenu.svelte";
   import { heroStore } from "$lib/stores/hero.svelte";
@@ -121,7 +122,8 @@
             heroKey={`release:album:${album.id}`}
             onOpen={() => modalStore.openRelease(String(album.id), "album")}
             onPlay={() => playAlbum(album.id)}
-            onSubtitleClick={() => modalStore.openArtist(album.artistId, "tracks")}
+            onSubtitleArtistClick={(artist) => modalStore.openArtist(artist.id, "tracks")}
+            subtitleArtists={album.artists ?? [{ id: album.artistId, name: album.artistName }]}
           />
         {/each}
       </div>
@@ -156,17 +158,12 @@
 
             <div class="min-w-0 flex-1">
               <div class="truncate text-sm font-medium">{album.title}</div>
-              <button
-                type="button"
-                class="truncate text-xs hover:underline"
-                style="color: var(--md-sys-color-on-surface-variant);"
-                onclick={(e) => {
-                  e.stopPropagation();
-                  modalStore.openArtist(album.artistId, "tracks");
-                }}
-              >
-                {album.artistName}
-              </button>
+              <ArtistLinks
+                artists={album.artists ?? [{ id: album.artistId, name: album.artistName }]}
+                fallback={album.artistName}
+                onSelect={(artist) => modalStore.openArtist(artist.id, "tracks")}
+                class="text-xs"
+              />
             </div>
 
             <span class="tabular-nums text-xs" style="color: var(--md-sys-color-on-surface-variant);">

@@ -1,6 +1,8 @@
 <script lang="ts">
+  import ArtistLinks from "$lib/components/ui/ArtistLinks.svelte";
   import CoverArt from "$lib/components/ui/CoverArt.svelte";
   import Icon from "$lib/components/ui/Icon.svelte";
+  import type { ArtistRef } from "$lib/types";
   import { heroStore } from "$lib/stores/hero.svelte";
 
   interface Props {
@@ -16,6 +18,9 @@
     onPlay: () => void;
     onShuffle?: () => void;
     onSubtitleClick?: () => void;
+    /** Артисты подзаголовка — каждый кликабелен отдельно. */
+    subtitleArtists?: ArtistRef[];
+    onSubtitleArtistClick?: (artist: ArtistRef) => void;
     onContextMenu?: (event: MouseEvent) => void;
   }
 
@@ -32,6 +37,8 @@
     onPlay,
     onShuffle,
     onSubtitleClick,
+    subtitleArtists,
+    onSubtitleArtistClick,
     onContextMenu,
   }: Props = $props();
 
@@ -126,7 +133,15 @@
       {title}
     </div>
     {#if subtitle}
-      {#if onSubtitleClick}
+      {#if subtitleArtists && onSubtitleArtistClick}
+        <div class="mt-0.5 max-w-full">
+          <ArtistLinks
+            artists={subtitleArtists}
+            fallback={subtitle}
+            onSelect={onSubtitleArtistClick}
+          />
+        </div>
+      {:else if onSubtitleClick}
         <button
           type="button"
           class="mt-0.5 block max-w-full truncate text-xs transition-colors hover:underline"
