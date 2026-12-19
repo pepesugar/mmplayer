@@ -476,19 +476,27 @@ pub fn scan_folder(
         }
     }
 
-    let tx = conn
-        .transaction()
-        .map_err(|e| format!("открытие транзакции: {e}"))?;
+    // Транзакция дробится на батчи: долгий скан не держит блокировку записи
+    // на всю папку, поэтому параллельные записи UI (лайки, плейлисты, история
+    // прослушиваний) не упираются в SQLITE_BUSY (busy_timeout 5 с).
+    const SCAN_COMMIT_BATCH: usize = 256;
     let mut added = 0usize;
     let mut updated = 0usize;
-    for rec in &records {
+
+    fn apply_record(
+        conn: &Connection,
+        rec: &TrackRecord,
+        album_artist_majority: &HashMap<(String, String), String>,
+        album_artist_fallback: &HashMap<(String, String), String>,
+        covers_dir: Option<&Path>,
+    ) -> Result<bool, String> {
         // Основной исполнитель трека: первый из разделённого списка артистов
         // (нативные многозначные теги либо разделение строки тега).
         let primary_artist = {
-            let names = db::track_artist_names(&tx, rec);
+            let names = db::track_artist_names(conn, rec);
             names
                 .first()
-                .map(|n| db::get_or_create_artist(&tx, n).map_err(|e| e.to_string()))
+                .map(|n| db::get_or_create_artist(conn, n).map_err(|e| e.to_string()))
                 .transpose()?
                 .flatten()
         };
@@ -496,7 +504,7 @@ pub fn scan_folder(
             Some(id) => Some(id),
             // Разбор не дал ни одного имени (пустой тег) — прежнее поведение:
             // создать артиста из «сырой» строки, чтобы не терять информацию.
-            None => db::get_or_create_artist(&tx, rec.artist.as_deref().unwrap_or(""))
+            None => db::get_or_create_artist(conn, rec.artist.as_deref().unwrap_or(""))
                 .map_err(|e| e.to_string())?,
         };
         // Исполнитель альбома: мажоритарный TPE2 группы -> первый исполнитель
@@ -524,15 +532,15 @@ pub fn scan_folder(
         // Основной исполнитель альбома: мажоритарный TPE2 (либо fallback)
         // делится как список, берём первое имя — согласовано с миграцией v3.
         let album_artist_names =
-            db::album_artist_names(&tx, album_artist_name.as_deref().unwrap_or(""));
+            db::album_artist_names(conn, album_artist_name.as_deref().unwrap_or(""));
         let album_artist_primary = album_artist_names
             .first()
             .cloned()
             .unwrap_or_else(|| album_artist_name.clone().unwrap_or_default());
         let album_artist_id =
-            db::get_or_create_artist(&tx, &album_artist_primary).map_err(|e| e.to_string())?;
+            db::get_or_create_artist(conn, &album_artist_primary).map_err(|e| e.to_string())?;
         let album_id = db::get_or_create_album(
-            &tx,
+            conn,
             rec.album.as_deref().unwrap_or(""),
             album_artist_id,
             rec.year,
@@ -541,18 +549,40 @@ pub fn scan_folder(
         // Полный список исполнителей альбома (порядок тега ALBUMARTIST) —
         // для отображения совместного альбома всеми участниками.
         if let Some(aid) = album_id {
-            db::update_album_artists(&tx, aid, &album_artist_names).map_err(|e| e.to_string())?;
+            db::update_album_artists(conn, aid, &album_artist_names).map_err(|e| e.to_string())?;
         }
-        let (_, created) = db::upsert_track(&tx, rec, artist_id, album_id)
+        let (_, created) = db::upsert_track(conn, rec, artist_id, album_id)
             .map_err(|e| e.to_string())?;
-        if created {
-            added += 1;
-        } else {
-            updated += 1;
-        }
-        maybe_update_album_cover(&tx, covers_dir, album_id, Path::new(&rec.path), rec.mtime_ms)?;
-
+        maybe_update_album_cover(conn, covers_dir, album_id, Path::new(&rec.path), rec.mtime_ms)?;
+        Ok(created)
     }
+
+    for chunk in records.chunks(SCAN_COMMIT_BATCH) {
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("открытие транзакции: {e}"))?;
+        for rec in chunk {
+            let created = apply_record(
+                &tx,
+                rec,
+                &album_artist_majority,
+                &album_artist_fallback,
+                covers_dir,
+            )?;
+            if created {
+                added += 1;
+            } else {
+                updated += 1;
+            }
+        }
+        tx.commit().map_err(|e| format!("commit: {e}"))?;
+    }
+
+    // Финальная фаза (backfill обложек, пометка отсутствующих, чистка сирот) —
+    // одной короткой транзакцией после батчей upsert.
+    let tx = conn
+        .transaction()
+        .map_err(|e| format!("открытие транзакции: {e}"))?;
 
     // Backfill covers for unchanged files whose album has no cover yet.
     let mut stmt = tx
