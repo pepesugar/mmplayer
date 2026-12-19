@@ -187,6 +187,8 @@ export class PlayerStore {
           await ipcPlayTracks(ids, nextIndex);
         } catch (err) {
           this.lastError = err instanceof Error ? err.message : String(err);
+          // Оптимистичную очередь нужно синхронизировать с бэкендом.
+          void this.resyncQueue();
         }
       })();
       return;
@@ -463,7 +465,10 @@ export class PlayerStore {
     this.shuffle = snapshot.shuffle;
     this.repeatMode = snapshot.repeat;
     if (snapshot.currentIndex === null || snapshot.trackIds.length === 0) {
-      if (this.playbackState === "stopped") {
+      // Очищаем активный трек всегда, когда очередь не указывает на трек,
+      // кроме случая активного воспроизведения (события могут приходить
+      // в произвольном порядке внутри одного тика эмиттера).
+      if (this.playbackState !== "playing") {
         this.activeTrackId = null;
       }
     } else if (
