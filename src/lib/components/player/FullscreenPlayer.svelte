@@ -63,6 +63,13 @@
   let lyricsContainer = $state<HTMLDivElement | null>(null);
   let lastScrolledIndex = -1;
 
+  // Сброс: при (пере)открытии плеера или текста нужно снова прокрутить к активной строке.
+  $effect(() => {
+    if (playerStore.fullscreenOpen && playerStore.lyricsVisible) {
+      lastScrolledIndex = -1;
+    }
+  });
+
   $effect(() => {
     if (
       !playerStore.fullscreenOpen ||
