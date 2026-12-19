@@ -295,6 +295,71 @@ describe("buildLibraryFromTrackItems cover resolution", () => {
     expect(kino!.artistName).toBe("Кино");
   });
 
+  it("exposes per-track artist refs in junction order for collab tracks", () => {
+    const items: TrackItem[] = [
+      makeItem(1, "Alpha, Beta", "Collab", null, 101, "Alpha", ["Alpha", "Beta"]),
+      // Дубликат в junction (та же сущность по имени без регистра) — дедуплицируется.
+      makeItem(2, "Alpha, Beta", "Collab", null, 101, "Alpha", ["Alpha", "alpha ", "Beta"]),
+      // Обычный трек: artists нет (моки) — fallback на одно имя.
+      makeItem(3, "Кино", "Группа крови"),
+    ];
+
+    const built = buildLibraryFromTrackItems(items, new Set(), new Set());
+
+    const collab = built.tracks[0].artists ?? [];
+    expect(collab.map((a) => a.name)).toEqual(["Alpha", "Beta"]);
+    // Ссылки указывают на реальные сущности исполнителей.
+    const alpha = built.artists.find((a) => a.name === "Alpha");
+    const beta = built.artists.find((a) => a.name === "Beta");
+    expect(collab[0].id).toBe(alpha!.id);
+    expect(collab[1].id).toBe(beta!.id);
+
+    // Дедупликация по имени без регистра.
+    expect((built.tracks[1].artists ?? []).map((a) => a.name)).toEqual([
+      "Alpha",
+      "Beta",
+    ]);
+
+    // Fallback: artists без junction — один ref на основного артиста.
+    const solo = built.tracks[2];
+    expect(solo.artists).toHaveLength(1);
+    expect(solo.artists![0].name).toBe("Кино");
+    expect(solo.artists![0].id).toBe(
+      built.artists.find((a) => a.name === "Кино")!.id
+    );
+  });
+
+  it("exposes album artist refs for collab albums only", () => {
+    const items: TrackItem[] = [
+      makeItem(
+        1,
+        "ROSÉ, Bruno Mars",
+        "APT",
+        null,
+        500,
+        "ROSÉ",
+        ["ROSÉ", "Bruno Mars"],
+        ["ROSÉ", "Bruno Mars"]
+      ),
+      makeItem(2, "ROSÉ", "APT", null, 500, "ROSÉ", ["ROSÉ"], ["ROSÉ", "Bruno Mars"]),
+      // Сольный альбом: один albumArtists — refs не выставляются (один артист).
+      makeItem(3, "Кино", "Группа крови", null, 501, "Кино", ["Кино"], ["Кино"]),
+    ];
+
+    const built = buildLibraryFromTrackItems(items, new Set(), new Set());
+
+    const apt = built.albums.find((a) => a.title === "APT")!;
+    expect(apt.artists?.map((a) => a.name)).toEqual(["ROSÉ", "Bruno Mars"]);
+    const rose = built.artists.find((a) => a.name === "ROSÉ");
+    const mars = built.artists.find((a) => a.name === "Bruno Mars");
+    expect(apt.artists![0].id).toBe(rose!.id);
+    expect(apt.artists![1].id).toBe(mars!.id);
+
+    // Сольный альбом — без refs.
+    const kino = built.albums.find((a) => a.title === "Группа крови")!;
+    expect(kino.artists).toBeUndefined();
+  });
+
   it("keeps the primary album artist display when backend album artists are absent", () => {
     // Моки/старый бэкенд без albumArtists: у альбома с гостевым треком
     // (feat./сборники) display-имя не собирается из артистов треков.
