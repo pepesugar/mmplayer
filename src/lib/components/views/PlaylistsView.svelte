@@ -6,9 +6,16 @@
   import { playerStore } from "$lib/stores/player.svelte";
   import { playlistEditStore } from "$lib/stores/playlistEdit.svelte";
   import { pluralize } from "$lib/utils/format";
+  import { WindowedList } from "$lib/utils/windowedList.svelte";
 
   const playlists = $derived(libraryStore.playlists);
   const lastImport = $derived(libraryStore.lastImport);
+  const gridWindow = new WindowedList();
+
+  $effect(() => {
+    void playlists.length;
+    gridWindow.reset(playlists.length);
+  });
 
   let newPlaylistName = $state("");
   let creating = $state(false);
@@ -133,9 +140,12 @@
       </p>
     </div>
   {:else}
-    <div class="flex-1 overflow-y-auto px-6 py-5">
+    <div
+      class="flex-1 overflow-y-auto px-6 py-5"
+      onscroll={(e) => gridWindow.maybeExpand(e.currentTarget, playlists.length)}
+    >
       <div class="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
-        {#each playlists as playlist (playlist.id)}
+        {#each gridWindow.visible(playlists) as playlist (playlist.id)}
           {@const subtitle = pluralize(playlist.trackIds.length, ["трек", "трека", "треков"])}
           <MediaCard
             title={playlist.name}

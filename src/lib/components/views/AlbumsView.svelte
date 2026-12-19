@@ -9,8 +9,17 @@
   import { formatDuration, pluralize } from "$lib/utils/format";
   import { coverFallback } from "$lib/utils/coverFallback";
   import type { AlbumSortField } from "$lib/types";
+  import { WindowedList } from "$lib/utils/windowedList.svelte";
 
   const albums = $derived(libraryStore.filteredAlbums);
+  const gridWindow = new WindowedList();
+  const listWindow = new WindowedList();
+
+  $effect(() => {
+    void albums.length;
+    gridWindow.reset(albums.length);
+    listWindow.reset(albums.length);
+  });
 
   const albumSortOptions: ReadonlyArray<{
     field: AlbumSortField;
@@ -99,9 +108,12 @@
       <p class="text-base font-medium">Альбомы не найдены</p>
     </div>
   {:else if libraryStore.albumsViewMode === "grid"}
-    <div class="flex-1 overflow-y-auto px-6 py-5">
+    <div
+      class="flex-1 overflow-y-auto px-6 py-5"
+      onscroll={(e) => gridWindow.maybeExpand(e.currentTarget, albums.length)}
+    >
       <div class="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
-        {#each albums as album (album.id)}
+        {#each gridWindow.visible(albums) as album (album.id)}
           <MediaCard
             title={album.title}
             subtitle={album.artistName}
@@ -115,9 +127,12 @@
       </div>
     </div>
   {:else}
-    <div class="flex-1 overflow-y-auto px-6 py-3">
+    <div
+      class="flex-1 overflow-y-auto px-6 py-3"
+      onscroll={(e) => listWindow.maybeExpand(e.currentTarget, albums.length)}
+    >
       <div class="space-y-1">
-        {#each albums as album (album.id)}
+        {#each listWindow.visible(albums) as album (album.id)}
           {@const rowHeroKey = `release:album:${album.id}`}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <!-- svelte-ignore a11y_no_static_element_interactions -->

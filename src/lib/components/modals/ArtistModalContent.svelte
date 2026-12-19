@@ -9,6 +9,7 @@
   import { trackMenuStore } from "$lib/stores/trackMenu.svelte";
   import type { ArtistTab } from "$lib/types";
   import { formatDuration, pluralize } from "$lib/utils/format";
+  import { WindowedList } from "$lib/utils/windowedList.svelte";
 
   interface Props {
     artistId: number;
@@ -22,6 +23,12 @@
   const albums = $derived(libraryStore.getArtistAlbums(artistId));
   const heroKey = $derived(`artist:${artistId}`);
   const avatarHidden = $derived(heroStore.isTargetHidden(heroKey));
+  const trackWindow = new WindowedList();
+
+  $effect(() => {
+    void tracks.length;
+    trackWindow.reset(tracks.length);
+  });
 
   function bindHeroTarget(node: HTMLElement) {
     const cleanup = heroStore.registerTarget(heroKey, node, {
@@ -138,10 +145,13 @@
       </div>
 
       <!-- Tab Content -->
-      <div class="min-h-0 flex-1 overflow-y-auto pr-2">
+      <div
+        class="min-h-0 flex-1 overflow-y-auto pr-2"
+        onscroll={(e) => trackWindow.maybeExpand(e.currentTarget, tracks.length)}
+      >
         {#if activeTab === "tracks"}
           <div class="space-y-1">
-            {#each tracks as track, idx (track.id)}
+            {#each trackWindow.visible(tracks) as track, idx (track.id)}
               {@const isActive = playerStore.currentTrackId === track.id}
               <!-- svelte-ignore a11y_click_events_have_key_events -->
               <!-- svelte-ignore a11y_no_static_element_interactions -->

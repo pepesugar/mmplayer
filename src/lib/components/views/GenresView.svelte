@@ -6,8 +6,15 @@
   import { playerStore } from "$lib/stores/player.svelte";
   import { pluralize } from "$lib/utils/format";
   import type { GenreSortField } from "$lib/types";
+  import { WindowedList } from "$lib/utils/windowedList.svelte";
 
   const genres = $derived(libraryStore.genreEntries);
+  const gridWindow = new WindowedList();
+
+  $effect(() => {
+    void genres.length;
+    gridWindow.reset(genres.length);
+  });
 
   const genreSortOptions: ReadonlyArray<{
     field: GenreSortField;
@@ -86,9 +93,12 @@
       </p>
     </div>
   {:else}
-    <div class="flex-1 overflow-y-auto px-6 py-5">
+    <div
+      class="flex-1 overflow-y-auto px-6 py-5"
+      onscroll={(e) => gridWindow.maybeExpand(e.currentTarget, genres.length)}
+    >
       <div class="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
-        {#each genres as genre (genre.name)}
+        {#each gridWindow.visible(genres) as genre (genre.name)}
           {@const subtitle = pluralize(genre.trackCount, ["трек", "трека", "треков"])}
           <MediaCard
             title={genre.name}
