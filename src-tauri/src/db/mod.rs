@@ -1994,6 +1994,49 @@ mod tests {
     }
 
     #[test]
+    fn schema_v6_creates_mix_snapshots_table() {
+        let conn = mem_conn();
+        let v6: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version = 6)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(v6, "схема v6 должна быть отмечена в schema_version");
+
+        conn.execute(
+            "INSERT INTO mix_snapshots (mix_id, kind, period, bucket, payload, built_at)
+             VALUES ('mix-daily', 'daily', 'day', 20000, '{}', '2026-12-19T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+        // CHECK-ограничения отклоняют неизвестные kind/period.
+        assert!(conn
+            .execute(
+                "INSERT INTO mix_snapshots (mix_id, kind, period, bucket, payload, built_at)
+                 VALUES ('mix-x', 'unknown', 'day', 1, '{}', '2026-12-19T00:00:00Z')",
+                [],
+            )
+            .is_err());
+        assert!(conn
+            .execute(
+                "INSERT INTO mix_snapshots (mix_id, kind, period, bucket, payload, built_at)
+                 VALUES ('mix-y', 'daily', 'month', 1, '{}', '2026-12-19T00:00:00Z')",
+                [],
+            )
+            .is_err());
+
+        // Повторный init идемпотентен и не теряет данные снимка.
+        init(&conn).unwrap();
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM mix_snapshots", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1);
+    }
+
+    #[test]
     fn folder_crud_roundtrip() {
         let conn = mem_conn();
         let tmp = std::env::temp_dir();
