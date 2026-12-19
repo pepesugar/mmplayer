@@ -68,7 +68,10 @@
   let resetBusy = $state(false);
 
   $effect(() => {
-    if (activeTab !== "storage") resetArmed = false;
+    if (activeTab !== "storage") {
+      resetArmed = false;
+      deleteFolderArmedId = null;
+    }
   });
 
   async function onResetLibraryClick() {
@@ -83,6 +86,18 @@
     } finally {
       resetBusy = false;
     }
+  }
+
+  // Удаление папки: двухшаговое подтверждение по аналогии с полным сбросом.
+  let deleteFolderArmedId = $state<number | null>(null);
+
+  function onDeleteFolderClick(folderId: number) {
+    if (deleteFolderArmedId !== folderId) {
+      deleteFolderArmedId = folderId;
+      return;
+    }
+    deleteFolderArmedId = null;
+    void libraryStore.removeFolder(folderId);
   }
 
   const tabs: Array<{ id: SettingsTab; label: string; icon: string; keywords: string }> = [
@@ -367,9 +382,9 @@
                     class="rounded-full border px-4 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
                     style="border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-error);"
                     title="Удаляет папку из списка и вычищает её треки из БД (включая историю прослушиваний)"
-                    onclick={() => libraryStore.removeFolder(folder.id)}
+                    onclick={() => onDeleteFolderClick(folder.id)}
                   >
-                    Удалить
+                    {deleteFolderArmedId === folder.id ? "Точно удалить?" : "Удалить"}
                   </button>
                 </div>
               </div>
