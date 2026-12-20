@@ -124,23 +124,26 @@
       </div>
 
       {#if release.artists && release.artists.length > 1}
-        <ArtistLinks
-          artists={release.artists}
-          onSelect={(artist) => modalStore.openArtist(artist.id, "tracks")}
-          class="mt-0.5 text-sm font-medium"
-          color="var(--md-sys-color-primary)"
-        />
+        <div class="mt-0.5 flex w-full max-w-[270px] justify-center">
+          <ArtistLinks
+            artists={release.artists}
+            onSelect={(artist) => modalStore.openArtist(artist.id, "tracks")}
+            class="max-w-full text-sm font-medium"
+            color="var(--md-sys-color-primary)"
+            maxVisible={2}
+          />
+        </div>
       {:else if release.artistId !== null}
         <button
           type="button"
-          class="mt-0.5 text-sm font-medium hover:underline"
+          class="mt-0.5 w-full max-w-[270px] truncate text-center text-sm font-medium hover:underline"
           style="color: var(--md-sys-color-primary);"
           onclick={() => modalStore.openArtist(release.artistId!, "tracks")}
         >
           {release.subtitle}
         </button>
       {:else}
-        <p class="mt-0.5 text-sm" style="color: var(--md-sys-color-on-surface-variant);">
+        <p class="mt-0.5 w-full max-w-[270px] truncate text-center text-sm" style="color: var(--md-sys-color-on-surface-variant);">
           {release.subtitle}
         </p>
       {/if}
