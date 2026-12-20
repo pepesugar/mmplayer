@@ -168,7 +168,7 @@
     </header>
 
     {#if loading}
-      <div class="grid gap-4 md:grid-cols-[minmax(0,1fr)_2fr]">
+      <div class="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         {#each [0, 1, 2, 3] as item (item)}
           <div
             class="h-24 animate-pulse rounded-2xl"
@@ -210,7 +210,7 @@
         </button>
       </div>
     {:else}
-      <div class="grid gap-4 pb-2 md:grid-cols-[minmax(0,1fr)_2fr]">
+      <div class="grid gap-4 pb-2 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <!-- Left column: path + statistics -->
         <aside class="flex min-w-0 flex-col gap-4">
           <section

@@ -12,6 +12,7 @@
   import { trackMenuStore } from "$lib/stores/trackMenu.svelte";
   import type { FavoritesTab, ReleaseKind } from "$lib/types";
   import { formatDuration, pluralize } from "$lib/utils/format";
+  import { titleMarquee } from "$lib/utils/titleOverflow";
   import { WindowedList } from "$lib/utils/windowedList.svelte";
 
   interface Props {
@@ -57,7 +58,7 @@
 </script>
 
 {#if release}
-  <div class="grid h-full grid-cols-1 gap-6 p-7 pt-14 md:grid-cols-[310px_1fr]">
+  <div class="grid h-full grid-cols-1 gap-6 p-7 pt-14 md:grid-cols-[310px_minmax(0,1fr)]">
     <!-- Left Column: Cover + Info + Play/Shuffle -->
     <div class="flex flex-col items-center text-center">
       <div
@@ -124,23 +125,26 @@
       </div>
 
       {#if release.artists && release.artists.length > 1}
-        <ArtistLinks
-          artists={release.artists}
-          onSelect={(artist) => modalStore.openArtist(artist.id, "tracks")}
-          class="mt-0.5 text-sm font-medium"
-          color="var(--md-sys-color-primary)"
-        />
+        <div class="mt-0.5 flex w-full max-w-[270px] justify-center">
+          <ArtistLinks
+            artists={release.artists}
+            onSelect={(artist) => modalStore.openArtist(artist.id, "tracks")}
+            class="max-w-full text-sm font-medium"
+            color="var(--md-sys-color-primary)"
+            maxVisible={2}
+          />
+        </div>
       {:else if release.artistId !== null}
         <button
           type="button"
-          class="mt-0.5 text-sm font-medium hover:underline"
+          class="mt-0.5 w-full max-w-[270px] truncate text-center text-sm font-medium hover:underline"
           style="color: var(--md-sys-color-primary);"
           onclick={() => modalStore.openArtist(release.artistId!, "tracks")}
         >
           {release.subtitle}
         </button>
       {:else}
-        <p class="mt-0.5 text-sm" style="color: var(--md-sys-color-on-surface-variant);">
+        <p class="mt-0.5 w-full max-w-[270px] truncate text-center text-sm" style="color: var(--md-sys-color-on-surface-variant);">
           {release.subtitle}
         </p>
       {/if}
@@ -310,7 +314,9 @@
                 </div>
 
                 <div class="min-w-0 flex-1">
-                  <div class="truncate text-sm font-medium">{track.title}</div>
+                  <div class="min-w-0 overflow-hidden whitespace-nowrap" use:titleMarquee title={track.title}>
+                    <span class="title-marquee text-sm font-medium">{track.title}</span>
+                  </div>
                   {#if release.kind !== "album"}
                     <ArtistLinks
                       artists={track.artists}
@@ -321,7 +327,7 @@
                   {/if}
                 </div>
 
-                <div class="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100" class:opacity-100={track.isFavorite}>
+                <div class="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100" class:opacity-100={track.isFavorite}>
                   <button
                     type="button"
                     class="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/10"
@@ -366,7 +372,7 @@
                   {/if}
                 </div>
 
-                <span class="tabular-nums w-11 text-right text-xs opacity-80">
+                <span class="tabular-nums w-11 shrink-0 text-right text-xs opacity-80">
                   {formatDuration(track.durationMs)}
                 </span>
               </div>

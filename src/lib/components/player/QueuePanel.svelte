@@ -10,6 +10,7 @@
   import { coverFallback } from "$lib/utils/coverFallback";
   import { formatDuration } from "$lib/utils/format";
   import { m3Modal } from "$lib/utils/motion";
+  import { titleMarquee } from "$lib/utils/titleOverflow";
   import {
     computeAutoScrollDelta,
     computeInsertIndexFromRects,
@@ -367,13 +368,14 @@
     <!-- 3. Track Title -->
     <div class="min-w-0">
       <div
-        class="truncate text-sm font-medium"
+        class="min-w-0 overflow-hidden whitespace-nowrap"
+        use:titleMarquee
         style="color: {isCurrent
           ? 'var(--md-sys-color-primary)'
           : 'var(--md-sys-color-on-surface)'};"
         title={track?.title ?? `Трек #${entry.trackId}`}
       >
-        {track?.title ?? `Трек #${entry.trackId}`}
+        <span class="title-marquee text-sm font-medium">{track?.title ?? `Трек #${entry.trackId}`}</span>
       </div>
     </div>
 

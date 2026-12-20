@@ -8,6 +8,7 @@
   import { trackMenuStore } from "$lib/stores/trackMenu.svelte";
   import { formatDuration, pluralize } from "$lib/utils/format";
   import { coverFallback } from "$lib/utils/coverFallback";
+  import { titleMarquee } from "$lib/utils/titleOverflow";
 
   const hasSearch = $derived(libraryStore.searchQuery.trim().length > 0);
 
@@ -77,7 +78,9 @@
                   {/if}
                 </div>
                 <div class="min-w-0 flex-1">
-                  <div class="truncate text-sm font-medium">{track.title}</div>
+                  <div class="min-w-0 overflow-hidden whitespace-nowrap" use:titleMarquee title={track.title}>
+                    <span class="title-marquee text-sm font-medium">{track.title}</span>
+                  </div>
                   <div class="truncate text-xs opacity-75">
                     <ArtistLinks
                       artists={track.artists}
@@ -98,7 +101,7 @@
                     </button>
                   </div>
                 </div>
-                <span class="tabular-nums text-xs opacity-75">{formatDuration(track.durationMs)}</span>
+                <span class="tabular-nums shrink-0 text-xs opacity-75">{formatDuration(track.durationMs)}</span>
               </div>
             {/each}
           </div>

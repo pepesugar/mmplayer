@@ -131,7 +131,7 @@
   });
 </script>
 
-<div class="grid h-full grid-cols-[240px_1fr] overflow-hidden">
+<div class="grid h-full grid-cols-[240px_minmax(0,1fr)] overflow-hidden">
   <!-- Left Column: Local Settings Search + Sections -->
   <div
     class="flex flex-col border-r p-4 pt-14"
