@@ -98,7 +98,7 @@
                     </button>
                   </div>
                 </div>
-                <span class="tabular-nums text-xs opacity-75">{formatDuration(track.durationMs)}</span>
+                <span class="tabular-nums shrink-0 text-xs opacity-75">{formatDuration(track.durationMs)}</span>
               </div>
             {/each}
           </div>

@@ -178,7 +178,7 @@
 
             <button
               type="button"
-              class="flex h-9 w-9 items-center justify-center rounded-full opacity-0 transition-opacity group-hover:opacity-100"
+              class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full opacity-0 transition-opacity group-hover:opacity-100"
               style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
               onclick={(e) => {
                 e.stopPropagation();

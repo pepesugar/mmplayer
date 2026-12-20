@@ -324,7 +324,7 @@
                   {/if}
                 </div>
 
-                <div class="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100" class:opacity-100={track.isFavorite}>
+                <div class="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100" class:opacity-100={track.isFavorite}>
                   <button
                     type="button"
                     class="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/10"
@@ -369,7 +369,7 @@
                   {/if}
                 </div>
 
-                <span class="tabular-nums w-11 text-right text-xs opacity-80">
+                <span class="tabular-nums w-11 shrink-0 text-right text-xs opacity-80">
                   {formatDuration(track.durationMs)}
                 </span>
               </div>
