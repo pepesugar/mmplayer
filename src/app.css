@@ -218,6 +218,39 @@ button:not(:disabled):hover > .material-symbol[data-icon="tune"] {
   }
 }
 
+/* Right-edge fade for overflowing track titles (see utils/titleOverflow.ts) */
+.title-overflow {
+  mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
+}
+
+.title-overflow > .title-marquee {
+  display: inline-block;
+  will-change: transform;
+}
+
+/* Smooth hover scroll: hold at start, glide to the end, glide back */
+.title-overflow:hover > .title-marquee {
+  animation: title-marquee-scroll var(--marquee-duration, 9s) linear infinite;
+}
+
+@keyframes title-marquee-scroll {
+  0%,
+  20% {
+    transform: translateX(0);
+  }
+  80%,
+  100% {
+    transform: translateX(calc(-1 * var(--marquee-distance, 0px)));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title-overflow:hover > .title-marquee {
+    animation: none !important;
+  }
+}
+
 /* M3 Styled scrollbars */
 ::-webkit-scrollbar {
   width: 7px;

@@ -9,6 +9,7 @@
   import { trackMenuStore } from "$lib/stores/trackMenu.svelte";
   import type { ArtistTab } from "$lib/types";
   import { formatDuration, pluralize } from "$lib/utils/format";
+  import { titleMarquee } from "$lib/utils/titleOverflow";
   import { WindowedList } from "$lib/utils/windowedList.svelte";
 
   interface Props {
@@ -179,7 +180,9 @@
                 </div>
 
                 <div class="min-w-0 flex-1">
-                  <div class="truncate text-sm font-medium">{track.title}</div>
+                  <div class="min-w-0 overflow-hidden whitespace-nowrap" use:titleMarquee title={track.title}>
+                    <span class="title-marquee text-sm font-medium">{track.title}</span>
+                  </div>
                 </div>
 
                 <div class="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100" class:opacity-100={track.isFavorite}>

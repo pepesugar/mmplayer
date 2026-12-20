@@ -9,6 +9,7 @@
   import { playerStore } from "$lib/stores/player.svelte";
   import { formatDuration, pluralize } from "$lib/utils/format";
   import { coverFallback } from "$lib/utils/coverFallback";
+  import { titleMarquee } from "$lib/utils/titleOverflow";
   import type { AlbumSortField } from "$lib/types";
   import { WindowedList } from "$lib/utils/windowedList.svelte";
 
@@ -157,7 +158,9 @@
             </div>
 
             <div class="min-w-0 flex-1">
-              <div class="truncate text-sm font-medium">{album.title}</div>
+              <div class="min-w-0 overflow-hidden whitespace-nowrap" use:titleMarquee title={album.title}>
+                <span class="title-marquee text-sm font-medium">{album.title}</span>
+              </div>
               <ArtistLinks
                 artists={album.artists ?? [{ id: album.artistId, name: album.artistName }]}
                 fallback={album.artistName}

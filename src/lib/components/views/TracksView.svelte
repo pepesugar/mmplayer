@@ -13,6 +13,7 @@
   import { trackMenuStore } from "$lib/stores/trackMenu.svelte";
   import type { Track, TrackSortField } from "$lib/types";
   import { formatDuration } from "$lib/utils/format";
+  import { titleMarquee } from "$lib/utils/titleOverflow";
   import { m3Popover } from "$lib/utils/motion";
   import {
     computeCenteredScrollTop,
@@ -288,8 +289,8 @@
             </div>
 
             <!-- Title -->
-            <div class="truncate text-sm font-medium" title={track.title}>
-              {track.title}
+            <div class="min-w-0 overflow-hidden whitespace-nowrap" use:titleMarquee title={track.title}>
+              <span class="title-marquee text-sm font-medium">{track.title}</span>
             </div>
 
             <!-- Artist (opens Artist Modal 09) -->

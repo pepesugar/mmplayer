@@ -12,6 +12,7 @@
   import { trackMenuStore } from "$lib/stores/trackMenu.svelte";
   import type { FavoritesTab, ReleaseKind } from "$lib/types";
   import { formatDuration, pluralize } from "$lib/utils/format";
+  import { titleMarquee } from "$lib/utils/titleOverflow";
   import { WindowedList } from "$lib/utils/windowedList.svelte";
 
   interface Props {
@@ -313,7 +314,9 @@
                 </div>
 
                 <div class="min-w-0 flex-1">
-                  <div class="truncate text-sm font-medium">{track.title}</div>
+                  <div class="min-w-0 overflow-hidden whitespace-nowrap" use:titleMarquee title={track.title}>
+                    <span class="title-marquee text-sm font-medium">{track.title}</span>
+                  </div>
                   {#if release.kind !== "album"}
                     <ArtistLinks
                       artists={track.artists}
