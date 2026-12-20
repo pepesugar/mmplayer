@@ -50,7 +50,7 @@
 </script>
 
 {#if artist}
-  <div class="grid h-full grid-cols-1 gap-6 p-7 pt-14 md:grid-cols-[300px_1fr]">
+  <div class="grid h-full grid-cols-1 gap-6 p-7 pt-14 md:grid-cols-[300px_minmax(0,1fr)]">
     <!-- Left Column: Circular Avatar + Artist Info + Play/Shuffle -->
     <div class="flex flex-col items-center text-center">
       <div

@@ -58,7 +58,7 @@
 </script>
 
 {#if release}
-  <div class="grid h-full grid-cols-1 gap-6 p-7 pt-14 md:grid-cols-[310px_1fr]">
+  <div class="grid h-full grid-cols-1 gap-6 p-7 pt-14 md:grid-cols-[310px_minmax(0,1fr)]">
     <!-- Left Column: Cover + Info + Play/Shuffle -->
     <div class="flex flex-col items-center text-center">
       <div
