@@ -1,8 +1,23 @@
 import { api } from "$lib/api/client";
-import { EQ_FREQUENCIES, type DspState } from "$lib/types";
+import {
+  EQ_FREQUENCIES,
+  type DspState,
+  type EqMode,
+  type ParamBand,
+  type ParamBandType,
+  type ReplayGainMode,
+} from "$lib/types";
 import { clamp } from "$lib/utils/format";
 
 const DEFAULT_BANDS = () => EQ_FREQUENCIES.map(() => 0);
+
+export const PARAM_BAND_LIMIT = 8;
+const PARAM_MIN_FREQ_HZ = 20.0;
+const PARAM_MAX_FREQ_HZ = 20000.0;
+const PARAM_MIN_Q = 0.1;
+const PARAM_MAX_Q = 8.0;
+const EQ_MIN_GAIN_DB = -12;
+const EQ_MAX_GAIN_DB = 12;
 
 function roundTenth(value: number): number {
   return Math.round(value * 10) / 10;
@@ -24,6 +39,9 @@ export class DspStore {
   crossfadeSec = $state<number>(2.0);
   preampDb = $state<number>(0.0);
   bands = $state<number[]>(DEFAULT_BANDS());
+  eqMode = $state<EqMode>("graphic");
+  parametricBands = $state<ParamBand[]>([]);
+  replayGainMode = $state<ReplayGainMode>("off");
 
   /** Цепочка сохранений: IPC-запросы уходят строго в порядке вызовов,
    * чтобы быстрое движение слайдера не перезаписало состояние старым. */
@@ -42,6 +60,9 @@ export class DspStore {
     crossfadeSec: this.crossfadeSec,
     preampDb: this.preampDb,
     bands: [...this.bands],
+    eqMode: this.eqMode,
+    parametricBands: this.parametricBands.map((band) => ({ ...band })),
+    replayGainMode: this.replayGainMode,
   });
 
   async init(): Promise<void> {
@@ -63,6 +84,15 @@ export class DspStore {
       const finite = typeof raw === "number" && Number.isFinite(raw) ? raw : 0;
       return roundTenth(clamp(finite, -12, 12));
     });
+    this.eqMode =
+      state.eqMode === "parametric" || state.eqMode === "graphic"
+        ? state.eqMode
+        : "graphic";
+    this.parametricBands = normalizeParamBands(state.parametricBands);
+    this.replayGainMode =
+      state.replayGainMode === "track" || state.replayGainMode === "album"
+        ? state.replayGainMode
+        : "off";
   }
 
   setBypass(bypass: boolean): void {
@@ -112,6 +142,77 @@ export class DspStore {
     this.bands = DEFAULT_BANDS();
     this.sync();
   }
+
+  setEqMode(mode: EqMode): void {
+    if (mode !== "graphic" && mode !== "parametric") return;
+    this.eqMode = mode;
+    if (this.bypass) this.bypass = false;
+    this.sync();
+  }
+
+  setReplayGainMode(mode: ReplayGainMode): void {
+    if (mode !== "off" && mode !== "track" && mode !== "album") return;
+    this.replayGainMode = mode;
+    if (mode !== "off" && this.bypass) this.bypass = false;
+    this.sync();
+  }
+
+  addParamBand(bandType: ParamBandType = "peaking"): void {
+    if (this.parametricBands.length >= PARAM_BAND_LIMIT) return;
+    this.parametricBands = [
+      ...this.parametricBands,
+      {
+        bandType,
+        freqHz: bandType === "lowCut" || bandType === "highCut" ? 80 : 1000,
+        gainDb: 0,
+        q: 1.0,
+      },
+    ];
+    if (this.bypass) this.bypass = false;
+    this.sync();
+  }
+
+  updateParamBand(index: number, patch: Partial<ParamBand>): void {
+    if (index < 0 || index >= this.parametricBands.length) return;
+    const next = [...this.parametricBands];
+    next[index] = normalizeParamBand({ ...next[index], ...patch });
+    this.parametricBands = next;
+    if (this.bypass) this.bypass = false;
+    this.sync();
+  }
+
+  removeParamBand(index: number): void {
+    if (index < 0 || index >= this.parametricBands.length) return;
+    this.parametricBands = this.parametricBands.filter((_, i) => i !== index);
+    this.sync();
+  }
+
+  resetParametricBands(): void {
+    this.parametricBands = [];
+    this.sync();
+  }
+}
+
+/** Клампит полосу к допустимым границам (зеркало Rust ParamBand::normalized). */
+export function normalizeParamBand(band: ParamBand): ParamBand {
+  const freqHz = Number.isFinite(band.freqHz)
+    ? clamp(band.freqHz, PARAM_MIN_FREQ_HZ, PARAM_MAX_FREQ_HZ)
+    : 1000;
+  const q = Number.isFinite(band.q)
+    ? clamp(band.q, PARAM_MIN_Q, PARAM_MAX_Q)
+    : 1.0;
+  const gainDb = Number.isFinite(band.gainDb)
+    ? clamp(band.gainDb, EQ_MIN_GAIN_DB, EQ_MAX_GAIN_DB)
+    : 0;
+  return { ...band, freqHz, q, gainDb };
+}
+
+/** Нормализует массив полос: лимит 8, каждая полоса клампится. */
+export function normalizeParamBands(
+  bands: ParamBand[] | undefined
+): ParamBand[] {
+  if (!Array.isArray(bands)) return [];
+  return bands.slice(0, PARAM_BAND_LIMIT).map(normalizeParamBand);
 }
 
 export const dspStore = new DspStore();

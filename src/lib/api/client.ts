@@ -7,6 +7,7 @@ import type {
   TrackAudioInfo,
   TrackLyrics,
   TrackProperties,
+  VstPluginInfo,
 } from "$lib/types";
 import { INITIAL_LYRICS } from "./mockData";
 
@@ -167,5 +168,58 @@ export const api = {
       }
     }
     await safeInvoke("set_dsp_state", { state }, () => undefined);
+  },
+
+  /** Выбрать DLL-файл VST-плагина (возвращает путь или null). */
+  async pickVstDll(): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const selected = await open({
+      multiple: false,
+      title: "Добавить VST-плагин",
+      filters: [{ name: "VST-плагин", extensions: ["dll"] }],
+    });
+    return typeof selected === "string" ? selected : null;
+  },
+
+  async getVstPlugins(): Promise<VstPluginInfo[]> {
+    return safeInvoke<VstPluginInfo[]>("list_vst_plugins", undefined, () => []);
+  },
+
+  /** Добавить плагин по пути; возвращает созданный spec или null при ошибке. */
+  async addVstPlugin(path: string): Promise<VstPluginInfo | null> {
+    return safeInvoke<VstPluginInfo | null>(
+      "add_vst_plugin",
+      { path },
+      () => null
+    );
+  },
+
+  async removeVstPlugin(id: number): Promise<boolean> {
+    return safeInvoke<boolean>("remove_vst_plugin", { id }, () => true);
+  },
+
+  async setVstPluginEnabled(id: number, enabled: boolean): Promise<boolean> {
+    return safeInvoke<boolean>(
+      "set_vst_plugin_enabled",
+      { id, enabled },
+      () => true
+    );
+  },
+
+  async reorderVstPlugins(ids: number[]): Promise<boolean> {
+    return safeInvoke<boolean>("reorder_vst_plugins", { ids }, () => true);
+  },
+
+  async setVstPluginParams(
+    id: number,
+    index: number,
+    value: number
+  ): Promise<boolean> {
+    return safeInvoke<boolean>(
+      "set_vst_plugin_params",
+      { id, index, value },
+      () => true
+    );
   },
 };
