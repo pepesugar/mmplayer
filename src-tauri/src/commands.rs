@@ -59,7 +59,7 @@ pub struct TrackAudioInfo {
 }
 
 /// Сведения о треке из библиотеки для экрана «Свойства трека».
-#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackLibraryInfo {
     pub path: String,
@@ -85,6 +85,11 @@ pub struct TrackLibraryInfo {
     pub rating: i64,
     pub available: bool,
     pub genres: Vec<String>,
+    /// ReplayGain из тегов (дБ / линейный peak); `None` — тега нет.
+    pub rg_track_gain_db: Option<f64>,
+    pub rg_album_gain_db: Option<f64>,
+    pub rg_track_peak: Option<f64>,
+    pub rg_album_peak: Option<f64>,
     pub lyrics_source: Option<String>,
     pub lyrics_synced: bool,
     pub lyrics_offset_ms: i64,
@@ -92,7 +97,7 @@ pub struct TrackLibraryInfo {
 
 /// Полные свойства трека: библиотечные данные, параметры файла и теговые блоки.
 /// `file` = `None` при ошибке чтения файла, причина остаётся в `file_error`.
-#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackProperties {
     pub track_id: i64,
@@ -465,6 +470,10 @@ fn library_info(row: &db::TrackDetailsRow) -> TrackLibraryInfo {
         rating: row.rating,
         available: row.available,
         genres: row.genres.clone(),
+        rg_track_gain_db: row.rg_track_gain_db,
+        rg_album_gain_db: row.rg_album_gain_db,
+        rg_track_peak: row.rg_track_peak,
+        rg_album_peak: row.rg_album_peak,
         lyrics_source: row.lyrics_source.clone(),
         lyrics_synced: row.lyrics_synced,
         lyrics_offset_ms: row.lyrics_offset_ms,
@@ -1694,6 +1703,10 @@ mod tests {
             rating: 5,
             available: true,
             genres: vec!["Jazz".into()],
+            rg_track_gain_db: None,
+            rg_album_gain_db: None,
+            rg_track_peak: None,
+            rg_album_peak: None,
             lyrics_source: Some("lrc".into()),
             lyrics_synced: true,
             lyrics_offset_ms: 120,

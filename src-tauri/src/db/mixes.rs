@@ -921,6 +921,10 @@ mod tests {
             file_size: 20_000_000,
             mtime_ms: 1_700_000_000_000,
             genres: genres.iter().map(|g| g.to_string()).collect(),
+            rg_track_gain_db: None,
+            rg_album_gain_db: None,
+            rg_track_peak: None,
+            rg_album_peak: None,
         };
         upsert_track(conn, &rec, artist_id, album_id).unwrap().0
     }
@@ -1247,6 +1251,10 @@ mod tests {
             file_size: 20_000_000,
             mtime_ms: 1_700_000_000_000,
             genres: vec!["Rock".to_string()],
+            rg_track_gain_db: None,
+            rg_album_gain_db: None,
+            rg_track_peak: None,
+            rg_album_peak: None,
         };
         upsert_track(conn, &rec, None, None).unwrap().0
     }
