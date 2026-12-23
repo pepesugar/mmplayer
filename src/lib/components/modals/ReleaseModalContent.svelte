@@ -207,7 +207,7 @@
             role="tab"
             aria-controls="release-tab-panel"
             aria-selected={activeTab === "tracks"}
-            class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-5 text-sm font-semibold transition-all duration-150"
+            class="flex h-8 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-5 text-sm font-semibold transition-all duration-150"
             style="background-color: {activeTab === 'tracks'
               ? 'var(--md-sys-color-secondary-container)'
               : 'transparent'}; color: {activeTab === 'tracks'
@@ -228,7 +228,7 @@
             role="tab"
             aria-controls="release-tab-panel"
             aria-selected={activeTab === "albums"}
-            class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-5 text-sm font-semibold transition-all duration-150"
+            class="flex h-8 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-5 text-sm font-semibold transition-all duration-150"
             style="background-color: {activeTab === 'albums'
               ? 'var(--md-sys-color-secondary-container)'
               : 'transparent'}; color: {activeTab === 'albums'

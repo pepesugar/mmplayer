@@ -84,7 +84,7 @@
 
       <button
         type="button"
-        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-corner-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         style="color: var(--md-sys-color-on-surface-variant);"
         onclick={() => playerStore.closeAudioPanel()}
         aria-label="Закрыть аудио панель"
@@ -134,7 +134,7 @@
             type="button"
             role="radio"
             aria-checked={selected}
-            class="flex h-10 items-center gap-1 rounded-[var(--md-sys-shape-pill)] px-3 text-[11px] font-semibold transition-all duration-150"
+            class="flex h-8 items-center gap-1 rounded-[var(--md-sys-shape-pill)] px-3 text-[11px] font-semibold transition-all duration-150"
             style="background-color: {selected
               ? 'var(--md-sys-color-secondary-container)'
               : 'transparent'}; color: {selected
@@ -168,12 +168,12 @@
           Пред. усиление
         </button>
         <div
-          class="flex items-center gap-1 rounded-[var(--md-sys-shape-button-small)] border p-1"
+          class="flex items-center gap-1 rounded-[var(--md-sys-shape-pill)] border p-1"
           style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
         >
           <button
             type="button"
-            class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] text-sm leading-none transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-35"
+            class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-pill)] text-sm leading-none transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-35"
             style="color: var(--md-sys-color-on-surface-variant);"
             onclick={() => dspStore.stepPreamp(-0.5)}
             disabled={preampLocked || dspStore.preampDb <= -12}
@@ -197,7 +197,7 @@
           <span class="text-[11px] opacity-65">дБ</span>
           <button
             type="button"
-            class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] text-sm leading-none transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-35"
+            class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-pill)] text-sm leading-none transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-35"
             style="color: var(--md-sys-color-on-surface-variant);"
             onclick={() => dspStore.stepPreamp(0.5)}
             disabled={preampLocked || dspStore.preampDb >= 12}
@@ -210,7 +210,7 @@
 
       <button
         type="button"
-        class="inline-flex h-10 shrink-0 items-center rounded-[var(--md-sys-shape-button-small)] border px-4 text-xs font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="inline-flex h-10 shrink-0 items-center rounded-[var(--md-sys-shape-corner-small)] border px-4 text-xs font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         style="border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
         onclick={openSoundSettings}
         title="Эквалайзер, параметрические полосы и VST-плагины — в настройках звука"

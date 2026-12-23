@@ -22,7 +22,7 @@
     type="button"
     role="radio"
     aria-checked={value === "grid"}
-    class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-4 text-xs font-semibold transition-all duration-150"
+    class="flex h-8 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-4 text-xs font-semibold transition-all duration-150"
     style="background-color: {value === 'grid'
       ? 'var(--md-sys-color-secondary-container)'
       : 'transparent'}; color: {value === 'grid'
@@ -38,7 +38,7 @@
     type="button"
     role="radio"
     aria-checked={value === "list"}
-    class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-4 text-xs font-semibold transition-all duration-150"
+    class="flex h-8 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-4 text-xs font-semibold transition-all duration-150"
     style="background-color: {value === 'list'
       ? 'var(--md-sys-color-secondary-container)'
       : 'transparent'}; color: {value === 'list'

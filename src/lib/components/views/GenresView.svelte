@@ -62,7 +62,7 @@
         {@const active = libraryStore.genreSortField === opt.field}
         <button
           type="button"
-          class="flex h-10 items-center gap-1 rounded-[var(--md-sys-shape-pill)] px-3 text-xs font-semibold transition-all duration-150"
+          class="flex h-8 items-center gap-1 rounded-[var(--md-sys-shape-pill)] px-3 text-xs font-semibold transition-all duration-150"
           style="background-color: {active
             ? 'var(--md-sys-color-secondary-container)'
             : 'transparent'}; color: {active

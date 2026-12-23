@@ -141,7 +141,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
     style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
   >
     <div
-      class="mb-4 flex h-10 items-center gap-2 rounded-[var(--md-sys-shape-search)] border px-3"
+      class="mb-4 flex h-10 items-center gap-2 rounded-[var(--md-sys-shape-pill)] border px-3"
       style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
     >
       <Icon name="search" size={18} class="opacity-70" />
@@ -204,7 +204,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
               type="button"
               role="radio"
               aria-checked={selected}
-              class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-5 text-sm font-semibold transition-all duration-150"
+              class="flex h-8 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-5 text-sm font-semibold transition-all duration-150"
               style="background-color: {selected
                 ? 'var(--md-sys-color-secondary-container)'
                 : 'transparent'}; color: {selected
@@ -248,7 +248,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
               type="button"
               role="radio"
               aria-checked={selected}
-              class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-5 text-sm font-semibold transition-all duration-150"
+              class="flex h-8 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-5 text-sm font-semibold transition-all duration-150"
               style="background-color: {selected
                 ? 'var(--md-sys-color-secondary-container)'
                 : 'transparent'}; color: {selected
