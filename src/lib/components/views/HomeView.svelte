@@ -168,7 +168,7 @@
           </p>
           <button
             type="button"
-            class="mt-5 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-medium transition-transform hover:scale-[1.02] active:scale-95"
+            class="mt-5 inline-flex items-center gap-2 rounded-[var(--md-sys-shape-button-small)] px-5 py-2.5 text-sm font-medium transition-transform hover:scale-[1.02] active:scale-95"
             style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
             onclick={() => modalStore.openSettings("storage")}
           >

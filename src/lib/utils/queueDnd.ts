@@ -1,4 +1,4 @@
-export const QUEUE_ROW_HEIGHT = 56;
+export const QUEUE_ROW_HEIGHT = 52;
 export const QUEUE_HISTORY_PREVIEW = 3;
 export const QUEUE_MAX_HISTORY = 3;
 export const QUEUE_MAX_UPCOMING = 20;

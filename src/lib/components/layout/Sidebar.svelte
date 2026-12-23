@@ -36,7 +36,7 @@
     {/if}
     <button
       type="button"
-      class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+      class="flex h-11 w-11 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
       style="color: var(--md-sys-color-on-surface-variant);"
       onclick={() => libraryStore.toggleSidebar()}
       title={expanded ? "Свернуть панель" : "Развернуть панель"}
@@ -50,7 +50,7 @@
   <div class="mb-4 px-3">
     <button
       type="button"
-      class="flex h-12 w-full items-center rounded-[var(--md-sys-shape-fab)] font-medium shadow-sm transition-transform hover:brightness-105 active:scale-[0.98]"
+      class="flex h-11 w-full items-center rounded-[var(--md-sys-shape-fab)] font-medium shadow-sm transition-transform hover:brightness-105 active:scale-[0.98]"
       class:justify-center={!expanded}
       class:gap-2.5={expanded}
       class:px-4={expanded}
@@ -72,7 +72,7 @@
       {@const active = libraryStore.activeSection === item.id}
       <button
         type="button"
-        class="flex h-12 w-full items-center rounded-full transition-colors {active
+        class="flex h-11 w-full items-center rounded-full transition-colors {active
           ? ''
           : 'hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]'}"
         class:justify-center={!expanded}
@@ -99,7 +99,7 @@
   <div class="mt-auto px-3 pt-2">
     <button
       type="button"
-      class="flex h-12 w-full items-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+      class="flex h-11 w-full items-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
       class:justify-center={!expanded}
       class:gap-3={expanded}
       class:px-4={expanded}

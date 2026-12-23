@@ -123,7 +123,7 @@
         <div class="flex justify-end gap-2">
           <button
             type="button"
-            class="rounded-full px-4 py-2 text-sm font-semibold transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+            class="rounded-[var(--md-sys-shape-button-small)] px-4 py-2 text-sm font-semibold transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="color: var(--md-sys-color-primary);"
             onclick={() => playlistEditStore.closeRename()}
           >
@@ -131,7 +131,7 @@
           </button>
           <button
             type="submit"
-            class="rounded-full px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-40"
+            class="rounded-[var(--md-sys-shape-button-small)] px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-40"
             style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
             disabled={!renameValue.trim()}
           >
@@ -181,7 +181,7 @@
         <button
           type="button"
           bind:this={deleteCancel}
-          class="rounded-full px-4 py-2 text-sm font-semibold transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+          class="rounded-[var(--md-sys-shape-button-small)] px-4 py-2 text-sm font-semibold transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
           style="color: var(--md-sys-color-primary);"
           onclick={() => playlistEditStore.closeDelete()}
         >
@@ -189,7 +189,7 @@
         </button>
         <button
           type="button"
-          class="rounded-full px-4 py-2 text-sm font-semibold transition-colors"
+          class="rounded-[var(--md-sys-shape-button-small)] px-4 py-2 text-sm font-semibold transition-colors"
           style="background-color: var(--md-sys-color-error); color: var(--md-sys-color-on-error);"
           onclick={confirmDelete}
         >

@@ -415,7 +415,7 @@
       {#if track}
         <button
           type="button"
-          class="flex h-12 w-12 items-center justify-center rounded-full transition-opacity duration-100 hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] {track.isFavorite
+          class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-opacity duration-100 hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] {track.isFavorite
             ? 'opacity-100'
             : 'opacity-0 group-hover:opacity-100'}"
           style="color: {track.isFavorite
@@ -430,7 +430,7 @@
 
         <button
           type="button"
-          class="flex h-12 w-12 items-center justify-center rounded-full opacity-0 transition-opacity duration-100 hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] group-hover:opacity-100"
+          class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] opacity-0 transition-opacity duration-100 hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] group-hover:opacity-100"
           style="color: var(--md-sys-color-on-surface-variant);"
           onclick={(e) =>
             trackMenuStore.openFromButton(
@@ -451,7 +451,7 @@
     <!-- 7. Remove from queue -->
     <button
       type="button"
-      class="flex h-12 w-12 items-center justify-center rounded-full opacity-65 transition-opacity duration-100 hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] hover:opacity-100"
+      class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] opacity-65 transition-opacity duration-100 hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] hover:opacity-100"
       style="color: var(--md-sys-color-on-surface-variant);"
       onclick={() => playerStore.removeFromQueue(idx)}
       title="Удалить из очереди"
@@ -530,7 +530,7 @@
           {#if totalCount > 0}
             <button
               type="button"
-              class="flex h-12 items-center gap-1.5 rounded-full px-4 text-xs font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+              class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-button-small)] px-4 text-xs font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
               style="color: var(--md-sys-color-on-surface-variant);"
               onclick={() => playerStore.clearQueue()}
               title="Очистить очередь"
@@ -543,7 +543,7 @@
 
           <button
             type="button"
-            class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+            class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="background-color: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface);"
             onclick={() => playerStore.closeQueue()}
             title="Закрыть (Esc)"
@@ -558,7 +558,7 @@
       {#if sections.visibleCount === 0}
         <div class="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <div
-            class="flex h-16 w-16 items-center justify-center rounded-[var(--md-sys-shape-fab)]"
+            class="flex h-14 w-14 items-center justify-center rounded-[var(--md-sys-shape-fab)]"
             style="background-color: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface-variant);"
           >
             <Icon name="queue_music" size={34} />

@@ -67,7 +67,7 @@
 
     <div class="flex items-center gap-2.5">
       <div
-        class="inline-flex items-center rounded-full border p-1"
+        class="inline-flex items-center rounded-[var(--md-sys-shape-button-small)] border p-1"
         style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
         role="group"
         aria-label="Сортировка альбомов"
@@ -76,7 +76,7 @@
           {@const active = libraryStore.albumSortField === opt.field}
           <button
             type="button"
-            class="flex h-10 items-center gap-1 rounded-full px-3 text-xs font-semibold transition-all duration-150"
+            class="flex h-10 items-center gap-1 rounded-[var(--md-sys-shape-corner-extra-small)] px-3 text-xs font-semibold transition-all duration-150"
             style="background-color: {active
               ? 'var(--md-sys-color-secondary-container)'
               : 'transparent'}; color: {active
@@ -145,7 +145,7 @@
           >
             <div
               data-hero-source={rowHeroKey}
-              class="relative h-12 w-12 shrink-0 overflow-hidden rounded-[var(--md-sys-shape-corner-extra-small)] border"
+              class="relative h-11 w-11 shrink-0 overflow-hidden rounded-[var(--md-sys-shape-corner-extra-small)] border"
               style="border-color: var(--md-sys-color-outline-variant); visibility: {heroStore.isCoverHidden(rowHeroKey) ? 'hidden' : 'visible'};"
             >
               {#if album.coverUrl}
@@ -181,7 +181,7 @@
 
             <button
               type="button"
-              class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full opacity-0 transition-opacity group-hover:opacity-100"
+              class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--md-sys-shape-button-small)] opacity-0 transition-opacity group-hover:opacity-100"
               style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
               onclick={(e) => {
                 e.stopPropagation();

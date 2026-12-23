@@ -83,7 +83,7 @@
       <span class="min-w-0 flex-1">{playerStore.lastError}</span>
       <button
         type="button"
-        class="-my-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-error-container)_12%,transparent)]"
+        class="-my-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-error-container)_12%,transparent)]"
         onclick={() => playerStore.clearError()}
         aria-label="Скрыть ошибку"
       >

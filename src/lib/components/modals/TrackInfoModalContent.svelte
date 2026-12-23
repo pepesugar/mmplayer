@@ -186,7 +186,7 @@
         <p class="max-w-xl break-all text-xs opacity-80">{error}</p>
         <button
           type="button"
-          class="mt-1 flex h-10 items-center gap-2 rounded-full px-4 text-xs font-semibold"
+          class="mt-1 flex h-10 items-center gap-2 rounded-[var(--md-sys-shape-button-small)] px-4 text-xs font-semibold"
           style="background-color: var(--md-sys-color-error); color: var(--md-sys-color-on-error);"
           onclick={() => load(trackId)}
         >
@@ -202,7 +202,7 @@
         <p>Данные о треке недоступны.</p>
         <button
           type="button"
-          class="h-10 rounded-full px-4 text-xs font-semibold"
+          class="h-10 rounded-[var(--md-sys-shape-button-small)] px-4 text-xs font-semibold"
           style="background-color: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);"
           onclick={() => load(trackId)}
         >
@@ -229,7 +229,7 @@
             </p>
             <button
               type="button"
-              class="mt-3 flex h-10 items-center gap-2 rounded-full px-4 text-xs font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+              class="mt-3 flex h-10 items-center gap-2 rounded-[var(--md-sys-shape-button-small)] px-4 text-xs font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
               style="background-color: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface);"
               onclick={copyPath}
             >

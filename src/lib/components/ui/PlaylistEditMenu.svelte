@@ -19,8 +19,8 @@
       return `left: ${playlistEditStore.anchorX}px; top: ${playlistEditStore.anchorY}px;`;
     }
     const width = 224;
-    // Оценка высоты: заголовок ~26 + пункты 48dp (h-12) + разделители ~9 + паддинги.
-    const height = playlist?.customCoverUrl ? 288 : 240;
+    // Оценка высоты: заголовок ~26 + пункты 40dp (h-10) + разделители ~9 + паддинги.
+    const height = playlist?.customCoverUrl ? 240 : 200;
     const left = Math.max(
       12,
       Math.min(playlistEditStore.anchorX, window.innerWidth - width - 12)
@@ -116,7 +116,7 @@
       <button
         type="button"
         role="menuitem"
-        class="flex h-12 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleRename}
       >
         <Icon name="edit" size={18} />
@@ -126,7 +126,7 @@
       <button
         type="button"
         role="menuitem"
-        class="flex h-12 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleChangeCover}
       >
         <Icon name="image" size={18} />
@@ -137,7 +137,7 @@
         <button
           type="button"
           role="menuitem"
-          class="flex h-12 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+          class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
           onclick={handleClearCover}
         >
           <Icon name="hide_image" size={18} />
@@ -153,7 +153,7 @@
       <button
         type="button"
         role="menuitem"
-        class="flex h-12 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleExport}
       >
         <Icon name="file_download" size={18} />
@@ -168,7 +168,7 @@
       <button
         type="button"
         role="menuitem"
-        class="flex h-12 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-error)_14%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-error)_14%,transparent)]"
         style="color: var(--md-sys-color-error);"
         onclick={handleDelete}
       >

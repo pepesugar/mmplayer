@@ -12,7 +12,7 @@
 </script>
 
 <div
-  class="inline-flex items-center rounded-full border p-1"
+  class="inline-flex items-center rounded-[var(--md-sys-shape-button-small)] border p-1"
   style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
   role="radiogroup"
   aria-label="Вид отображения"
@@ -22,7 +22,7 @@
     type="button"
     role="radio"
     aria-checked={value === "grid"}
-    class="flex h-10 items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-all duration-150"
+    class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-corner-extra-small)] px-4 text-xs font-semibold transition-all duration-150"
     style="background-color: {value === 'grid'
       ? 'var(--md-sys-color-secondary-container)'
       : 'transparent'}; color: {value === 'grid'
@@ -38,7 +38,7 @@
     type="button"
     role="radio"
     aria-checked={value === "list"}
-    class="flex h-10 items-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-all duration-150"
+    class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-corner-extra-small)] px-4 text-xs font-semibold transition-all duration-150"
     style="background-color: {value === 'list'
       ? 'var(--md-sys-color-secondary-container)'
       : 'transparent'}; color: {value === 'list'

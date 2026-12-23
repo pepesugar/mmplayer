@@ -78,7 +78,7 @@
           {#if modalStore.canGoBack}
             <button
               type="button"
-              class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+              class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
               style="background-color: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface);"
               onclick={() => modalStore.back()}
               title="Назад"
@@ -92,7 +92,7 @@
         <div class="pointer-events-auto">
           <button
             type="button"
-            class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+            class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="background-color: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface);"
             onclick={() => modalStore.close()}
             title="Закрыть (Esc)"

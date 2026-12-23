@@ -98,7 +98,7 @@
           >
             <div
               data-hero-source={rowHeroKey}
-              class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border"
+              class="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border"
               style="border-color: var(--md-sys-color-outline-variant); background-color: var(--md-sys-color-surface-container-high); visibility: {heroStore.isCoverHidden(rowHeroKey) ? 'hidden' : 'visible'};"
             >
               {#if artist.avatarUrl}
@@ -119,7 +119,7 @@
             <div class="flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100">
               <button
                 type="button"
-                class="flex h-12 w-12 items-center justify-center rounded-full"
+                class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)]"
                 style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
                 onclick={(e) => {
                   e.stopPropagation();
@@ -131,7 +131,7 @@
               </button>
               <button
                 type="button"
-                class="flex h-12 w-12 items-center justify-center rounded-full"
+                class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)]"
                 style="background-color: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);"
                 onclick={(e) => {
                   e.stopPropagation();

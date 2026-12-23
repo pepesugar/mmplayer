@@ -349,7 +349,7 @@
             <div class="flex items-center justify-end gap-1">
               <button
                 type="button"
-                class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+                class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
                 style="color: {track.isFavorite
                   ? isActive
                     ? 'var(--md-sys-color-on-primary-container)'
@@ -367,7 +367,7 @@
 
               <button
                 type="button"
-                class="flex h-12 w-12 items-center justify-center rounded-full opacity-80 transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] hover:opacity-100"
+                class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] opacity-80 transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] hover:opacity-100"
                 onclick={(e) => {
                   e.stopPropagation();
                   playlistMenuStore.open(track.id, e);
@@ -380,7 +380,7 @@
 
               <button
                 type="button"
-                class="flex h-12 w-12 items-center justify-center rounded-full opacity-80 transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] hover:opacity-100"
+                class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] opacity-80 transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] hover:opacity-100"
                 onclick={(e) => openTrackMenuFromButton(track, vRow.index, e)}
                 title="Ещё"
                 aria-label="Действия с треком"

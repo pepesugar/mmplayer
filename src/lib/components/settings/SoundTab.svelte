@@ -97,7 +97,7 @@
   </div>
 
   <div
-    class="inline-flex items-center rounded-full border p-1"
+    class="inline-flex items-center rounded-[var(--md-sys-shape-button-small)] border p-1"
     style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
     role="radiogroup"
     aria-label="Тип эквалайзера"
@@ -109,7 +109,7 @@
         type="button"
         role="radio"
         aria-checked={selected}
-        class="flex h-10 items-center gap-1.5 rounded-full px-5 text-sm font-semibold transition-all duration-150"
+        class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-corner-extra-small)] px-5 text-sm font-semibold transition-all duration-150"
         style="background-color: {selected
           ? 'var(--md-sys-color-secondary-container)'
           : 'transparent'}; color: {selected
@@ -274,7 +274,7 @@
 
               <button
                 type="button"
-                class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
+                class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
                 style="color: var(--md-sys-color-error);"
                 aria-label="Удалить полосу {idx + 1}"
                 onclick={() => dspStore.removeParamBand(idx)}
@@ -351,7 +351,7 @@
 
       <button
         type="button"
-        class="mt-3 h-10 rounded-full border px-4 text-xs font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="mt-3 h-10 rounded-[var(--md-sys-shape-button-small)] border px-4 text-xs font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         style="border-color: var(--md-sys-color-outline); color: var(--md-sys-color-on-surface);"
         onclick={() => dspStore.resetParametricBands()}
       >
@@ -387,7 +387,7 @@
 
   <button
     type="button"
-    class="inline-flex h-12 items-center gap-2 rounded-[var(--md-sys-shape-fab)] px-5 text-sm font-medium transition-transform hover:scale-[1.02] active:scale-95 disabled:opacity-40"
+    class="inline-flex h-10 items-center gap-2 rounded-[var(--md-sys-shape-fab)] px-5 text-sm font-medium transition-transform hover:scale-[1.02] active:scale-95 disabled:opacity-40"
     style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
     disabled={vstStore.loading || vstStore.plugins.length >= MAX_VST_PLUGINS}
     onclick={() => void vstStore.addViaDialog()}
@@ -416,7 +416,7 @@
 
             <button
               type="button"
-              class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-30"
+              class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-30"
               style="color: var(--md-sys-color-on-surface-variant);"
               disabled={idx === 0}
               aria-label="Выше в цепочке"
@@ -426,7 +426,7 @@
             </button>
             <button
               type="button"
-              class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-30"
+              class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-30"
               style="color: var(--md-sys-color-on-surface-variant);"
               disabled={idx === vstStore.plugins.length - 1}
               aria-label="Ниже в цепочке"
@@ -450,7 +450,7 @@
 
             <button
               type="button"
-              class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
+              class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
               style="color: var(--md-sys-color-error);"
               title="Удаляет плагин из цепочки"
               onclick={() => onDeleteVstClick(plugin.id)}

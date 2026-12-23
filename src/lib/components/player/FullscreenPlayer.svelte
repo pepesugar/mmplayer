@@ -120,7 +120,7 @@
     >
       <button
         type="button"
-        class="flex h-12 items-center justify-center rounded-full px-4 text-sm font-semibold tracking-tight transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] px-4 text-sm font-semibold tracking-tight transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         style="background-color: {playerStore.lyricsVisible
           ? 'var(--md-sys-color-secondary-container)'
           : 'color-mix(in srgb, var(--md-sys-color-surface-container-high) 80%, transparent)'}; color: {playerStore.lyricsVisible
@@ -135,7 +135,7 @@
 
       <button
         type="button"
-        class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-40"
+        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-40"
         style="background-color: color-mix(in srgb, var(--md-sys-color-surface-container-high) 80%, transparent); color: var(--md-sys-color-on-surface-variant);"
         onclick={() => track && modalStore.openTrackInfo(track.id)}
         disabled={!track}
@@ -147,7 +147,7 @@
 
       <button
         type="button"
-        class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         style="background-color: color-mix(in srgb, var(--md-sys-color-surface-container-high) 80%, transparent); color: var(--md-sys-color-on-surface-variant);"
         onclick={() => playerStore.closeFullscreen()}
         title="Свернуть плеер (Esc)"
@@ -231,7 +231,7 @@
           {:else}
             <div class="m-auto flex flex-col items-center justify-center gap-3 text-center">
               <div
-                class="flex h-20 w-20 items-center justify-center rounded-[var(--md-sys-shape-fab)]"
+                class="flex h-16 w-16 items-center justify-center rounded-[var(--md-sys-shape-fab)]"
                 style="background-color: color-mix(in srgb, var(--md-sys-color-surface-container-high) 70%, transparent); color: var(--md-sys-color-on-surface-variant);"
               >
                 <Icon name="lyrics" size={42} />
@@ -282,7 +282,7 @@
         <div class="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+            class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="color: {track.isFavorite
               ? 'var(--md-sys-color-primary)'
               : 'var(--md-sys-color-on-surface-variant)'};"
@@ -295,7 +295,7 @@
 
           <button
             type="button"
-            class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+            class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="color: var(--md-sys-color-on-surface-variant);"
             onclick={(e) => playlistMenuStore.open(track.id, e)}
             title="Добавить в плейлист"
@@ -311,7 +311,7 @@
         <div class="flex items-center gap-3">
           <button
             type="button"
-            class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+            class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="color: {playerStore.shuffle
               ? 'var(--md-sys-color-primary)'
               : 'var(--md-sys-color-on-surface-variant)'};"
@@ -324,7 +324,7 @@
 
           <button
             type="button"
-            class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+            class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="color: var(--md-sys-color-on-surface);"
             onclick={() => playerStore.previous()}
             title="Предыдущий трек"
@@ -335,7 +335,7 @@
 
           <button
             type="button"
-            class="flex h-14 items-center justify-center rounded-[var(--md-sys-shape-fab)] px-8 shadow-md transition-transform hover:scale-105 active:scale-95"
+            class="flex h-12 items-center justify-center rounded-[var(--md-sys-shape-fab)] px-8 shadow-md transition-transform hover:scale-105 active:scale-95"
             style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
             onclick={() => playerStore.togglePlayPause()}
             title={playerStore.isPlaying ? "Пауза" : "Воспроизвести"}
@@ -346,7 +346,7 @@
 
           <button
             type="button"
-            class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+            class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="color: var(--md-sys-color-on-surface);"
             onclick={() => playerStore.next()}
             title="Следующий трек"
@@ -357,7 +357,7 @@
 
           <button
             type="button"
-            class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+            class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="color: {playerStore.repeatMode !== 'off'
               ? 'var(--md-sys-color-primary)'
               : 'var(--md-sys-color-on-surface-variant)'};"
@@ -399,7 +399,7 @@
       <div class="flex items-center justify-end gap-2.5">
         <button
           type="button"
-          class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+          class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
           style="background-color: {playerStore.queueOpen
             ? 'var(--md-sys-color-secondary-container)'
             : 'transparent'}; color: {playerStore.queueOpen
@@ -414,7 +414,7 @@
 
         <button
           type="button"
-          class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+          class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
           style="color: var(--md-sys-color-on-surface-variant);"
           onclick={() => playerStore.toggleMute()}
           title="Громкость"
@@ -444,7 +444,7 @@
 
         <button
           type="button"
-          class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+          class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
           style="background-color: {playerStore.audioPanelOpen
             ? 'var(--md-sys-color-secondary-container)'
             : 'transparent'}; color: {playerStore.audioPanelOpen

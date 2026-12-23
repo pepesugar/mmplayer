@@ -34,7 +34,7 @@
       return `left: ${playlistMenuStore.anchorX}px; top: ${playlistMenuStore.anchorY}px;`;
     }
     const width = 264;
-    const height = 368;
+    const height = 352;
     const left = Math.max(12, Math.min(playlistMenuStore.anchorX - width + 36, window.innerWidth - width - 12));
     const top =
       playlistMenuStore.anchorY + height > window.innerHeight - 12
@@ -96,7 +96,7 @@
         </span>
         <button
           type="button"
-          class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+          class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
           style="color: var(--md-sys-color-on-surface-variant);"
           onclick={() => playlistMenuStore.close()}
           aria-label="Закрыть"
@@ -121,7 +121,7 @@
           <button
             type="button"
             role="menuitem"
-            class="flex h-12 w-full items-center justify-between px-4 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+            class="flex h-10 w-full items-center justify-between px-4 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="color: var(--md-sys-color-on-surface);"
             onclick={() => handleAdd(playlist.id)}
           >
@@ -154,7 +154,7 @@
         />
         <button
           type="submit"
-          class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full transition-opacity disabled:opacity-40"
+          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-opacity disabled:opacity-40"
           style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
           disabled={!newName.trim()}
           aria-label="Создать плейлист"

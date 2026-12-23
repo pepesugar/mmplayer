@@ -74,7 +74,7 @@
 
       <button
         type="button"
-        class="flex h-12 items-center gap-1.5 rounded-full border px-4 text-sm font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-button-small)] border px-4 text-sm font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         style="border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
         onclick={importPlaylist}
         disabled={importing}
@@ -90,13 +90,13 @@
         bind:value={newPlaylistName}
         placeholder="Название плейлиста"
         maxlength="80"
-        class="h-12 w-56 rounded-full border px-4 text-sm outline-none transition-[width] transition-colors placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:w-72"
+        class="h-10 w-56 rounded-[var(--md-sys-shape-text-field)] border px-4 text-sm outline-none transition-[width] transition-colors placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:w-72"
         style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
         aria-label="Название нового плейлиста"
       />
       <button
         type="submit"
-        class="flex h-12 items-center gap-1.5 rounded-full px-4 text-sm font-semibold shadow-sm transition-transform hover:brightness-105 active:scale-95 disabled:opacity-50"
+        class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-button-small)] px-4 text-sm font-semibold shadow-sm transition-transform hover:brightness-105 active:scale-95 disabled:opacity-50"
         style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
         disabled={!newPlaylistName.trim() || creating}
       >
@@ -122,7 +122,7 @@
       </span>
       <button
         type="button"
-        class="-my-2 ml-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_12%,transparent)]"
+        class="-my-2 ml-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_12%,transparent)]"
         onclick={dismissImport}
         aria-label="Скрыть результат импорта"
       >

@@ -84,7 +84,7 @@
 
       <button
         type="button"
-        class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         style="color: var(--md-sys-color-on-surface-variant);"
         onclick={() => playerStore.closeAudioPanel()}
         aria-label="Закрыть аудио панель"
@@ -122,7 +122,7 @@
         <span style="color: var(--md-sys-color-on-surface);">Предусиление</span>
       </div>
       <div
-        class="inline-flex items-center rounded-full border p-1"
+        class="inline-flex items-center rounded-[var(--md-sys-shape-button-small)] border p-1"
         style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
         role="radiogroup"
         aria-label="Режим предусиления"
@@ -134,7 +134,7 @@
             type="button"
             role="radio"
             aria-checked={selected}
-            class="flex h-10 items-center gap-1 rounded-full px-3 text-[11px] font-semibold transition-all duration-150"
+            class="flex h-10 items-center gap-1 rounded-[var(--md-sys-shape-corner-extra-small)] px-3 text-[11px] font-semibold transition-all duration-150"
             style="background-color: {selected
               ? 'var(--md-sys-color-secondary-container)'
               : 'transparent'}; color: {selected
@@ -210,7 +210,7 @@
 
       <button
         type="button"
-        class="inline-flex h-10 shrink-0 items-center rounded-full border px-4 text-xs font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="inline-flex h-10 shrink-0 items-center rounded-[var(--md-sys-shape-button-small)] border px-4 text-xs font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         style="border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
         onclick={openSoundSettings}
         title="Эквалайзер, параметрические полосы и VST-плагины — в настройках звука"

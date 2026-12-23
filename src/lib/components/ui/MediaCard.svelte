@@ -103,7 +103,7 @@
     >
       <button
         type="button"
-        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-fab)] shadow-lg transition-transform hover:scale-105 active:scale-95"
+        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] shadow-lg transition-transform hover:scale-105 active:scale-95"
         style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
         onclick={(e) => {
           e.stopPropagation();
@@ -118,7 +118,7 @@
       {#if showShuffle && onShuffle}
         <button
           type="button"
-          class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-fab)] shadow-lg transition-transform hover:scale-105 active:scale-95"
+          class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] shadow-lg transition-transform hover:scale-105 active:scale-95"
           style="background-color: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);"
           onclick={(e) => {
             e.stopPropagation();

@@ -78,7 +78,7 @@
         {#if isEditablePlaylist}
           <button
             type="button"
-            class="absolute right-3 bottom-3 flex h-12 w-12 items-center justify-center rounded-[var(--md-sys-shape-corner-extra-small)] opacity-0 shadow-lg transition-all duration-200 group-hover:opacity-100"
+            class="absolute right-3 bottom-3 flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-corner-extra-small)] opacity-0 shadow-lg transition-all duration-200 group-hover:opacity-100"
             style="background-color: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);"
             onclick={(e) => playlistEditStore.open(release.id, e)}
             title="Управление плейлистом"
@@ -100,7 +100,7 @@
         {#if !isFavorites && kind !== "genre" && kind !== "mix" && kind !== "playlist"}
           <button
             type="button"
-            class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="color: {release.isFavorite
               ? 'var(--md-sys-color-primary)'
               : 'var(--md-sys-color-on-surface-variant)'};"
@@ -114,7 +114,7 @@
         {#if isEditablePlaylist}
           <button
             type="button"
-            class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="color: var(--md-sys-color-on-surface-variant);"
             onclick={(e) => playlistEditStore.open(release.id, e)}
             title="Управление плейлистом"
@@ -168,7 +168,7 @@
       <div class="mt-5 flex items-center gap-3">
         <button
           type="button"
-          class="flex h-14 min-w-[140px] items-center justify-center gap-2 rounded-[var(--md-sys-shape-fab)] px-8 font-medium shadow-sm transition-transform hover:scale-[1.02] active:scale-95 disabled:opacity-40"
+          class="flex h-12 min-w-[140px] items-center justify-center gap-2 rounded-[var(--md-sys-shape-fab)] px-8 font-medium shadow-sm transition-transform hover:scale-[1.02] active:scale-95 disabled:opacity-40"
           style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
           onclick={() => playerStore.playTracks(release.tracks, 0, { shuffle: false })}
           disabled={release.tracks.length === 0}
@@ -179,7 +179,7 @@
 
         <button
           type="button"
-          class="flex h-14 w-14 items-center justify-center rounded-[var(--md-sys-shape-fab)] transition-transform hover:scale-105 active:scale-95 disabled:opacity-40"
+          class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-transform hover:scale-105 active:scale-95 disabled:opacity-40"
           style="background-color: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);"
           onclick={() => playerStore.playTracks(release.tracks, 0, { shuffle: true })}
           disabled={release.tracks.length === 0}
@@ -196,7 +196,7 @@
       {#if isFavorites}
         <!-- M3 Segmented Button (matching ArtistModalContent) -->
         <div
-          class="mb-4 inline-flex w-fit items-center rounded-full border p-1"
+          class="mb-4 inline-flex w-fit items-center rounded-[var(--md-sys-shape-button-small)] border p-1"
           style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
           role="tablist"
           aria-label="Вкладки релиза"
@@ -207,7 +207,7 @@
             role="tab"
             aria-controls="release-tab-panel"
             aria-selected={activeTab === "tracks"}
-            class="flex h-10 items-center gap-1.5 rounded-full px-5 text-sm font-semibold transition-all duration-150"
+            class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-corner-extra-small)] px-5 text-sm font-semibold transition-all duration-150"
             style="background-color: {activeTab === 'tracks'
               ? 'var(--md-sys-color-secondary-container)'
               : 'transparent'}; color: {activeTab === 'tracks'
@@ -226,7 +226,7 @@
             role="tab"
             aria-controls="release-tab-panel"
             aria-selected={activeTab === "albums"}
-            class="flex h-10 items-center gap-1.5 rounded-full px-5 text-sm font-semibold transition-all duration-150"
+            class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-corner-extra-small)] px-5 text-sm font-semibold transition-all duration-150"
             style="background-color: {activeTab === 'albums'
               ? 'var(--md-sys-color-secondary-container)'
               : 'transparent'}; color: {activeTab === 'albums'
@@ -346,7 +346,7 @@
                 <div class="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100" class:opacity-100={track.isFavorite}>
                   <button
                     type="button"
-                    class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+                    class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
                     style="color: {track.isFavorite
                       ? isActive
                         ? 'var(--md-sys-color-on-primary-container)'
@@ -362,7 +362,7 @@
                   </button>
                   <button
                     type="button"
-                    class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+                    class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
                     onclick={(e) => {
                       e.stopPropagation();
                       playlistMenuStore.open(track.id, e);
@@ -375,7 +375,7 @@
                   {#if release.kind === "playlist" && !isFavorites}
                     <button
                       type="button"
-                      class="flex h-12 w-12 items-center justify-center rounded-full opacity-80 transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] hover:opacity-100"
+                      class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] opacity-80 transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] hover:opacity-100"
                       onclick={(e) => {
                         e.stopPropagation();
                         libraryStore.removeTrackFromPlaylist(release.id, track.id);
