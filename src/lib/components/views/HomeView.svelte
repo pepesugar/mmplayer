@@ -81,7 +81,7 @@
                   <div class="min-w-0 overflow-hidden whitespace-nowrap" use:titleMarquee title={track.title}>
                     <span class="title-marquee text-sm font-medium">{track.title}</span>
                   </div>
-                  <div class="truncate text-xs opacity-75">
+                  <div class="truncate text-xs text-[color:var(--md-sys-color-on-surface-variant)]">
                     <ArtistLinks
                       artists={track.artists}
                       fallback={track.artistName}
@@ -101,7 +101,7 @@
                     </button>
                   </div>
                 </div>
-                <span class="tabular-nums shrink-0 text-xs opacity-75">{formatDuration(track.durationMs)}</span>
+                <span class="tabular-nums shrink-0 text-xs text-[color:var(--md-sys-color-on-surface-variant)]">{formatDuration(track.durationMs)}</span>
               </div>
             {/each}
           </div>

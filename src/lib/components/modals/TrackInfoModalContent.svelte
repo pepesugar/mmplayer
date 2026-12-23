@@ -393,7 +393,7 @@
                             <span class="text-xs font-medium">{entry.key}</span>
                             {#if entry.nativeKey}
                               <code
-                                class="rounded px-1 py-0.5 font-mono text-[10px]"
+                                class="rounded px-1 py-0.5 font-mono text-[11px]"
                                 style="background-color: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant);"
                               >
                                 {entry.nativeKey}

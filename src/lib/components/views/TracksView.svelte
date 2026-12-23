@@ -291,7 +291,7 @@
               {#if isActive && playerStore.isPlaying}
                 <Icon name="graphic_eq" size={18} />
               {:else}
-                <span class="tabular-nums text-xs opacity-70 group-hover:hidden">
+                <span class="tabular-nums text-xs text-[color:var(--md-sys-color-on-surface-variant)] group-hover:hidden">
                   {vRow.index + 1}.
                 </span>
                 <Icon name="play_arrow" filled size={20} class="hidden group-hover:inline-flex" />
@@ -311,7 +311,7 @@
                 onSelect={(artist) => {
                   modalStore.openArtist(artist.id, "tracks");
                 }}
-                class="max-w-full text-sm opacity-85"
+                class="max-w-full text-sm"
               />
             </div>
 
@@ -319,7 +319,7 @@
             <div class="min-w-0">
               <button
                 type="button"
-                class="block max-w-full truncate text-left text-sm opacity-85 hover:underline"
+                class="block max-w-full truncate text-left text-sm hover:underline"
                 onclick={(e) => {
                   e.stopPropagation();
                   modalStore.openRelease(String(track.albumId), "album");
@@ -331,12 +331,12 @@
             </div>
 
             <!-- Genre -->
-            <div class="truncate text-xs opacity-75" title={track.genre}>
+            <div class="truncate text-xs text-[color:var(--md-sys-color-on-surface-variant)]" title={track.genre}>
               {track.genre}
             </div>
 
             <!-- Year -->
-            <div class="tabular-nums text-xs opacity-75">
+            <div class="tabular-nums text-xs text-[color:var(--md-sys-color-on-surface-variant)]">
               {track.year ?? "—"}
             </div>
 

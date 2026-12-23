@@ -250,7 +250,7 @@
       >
         {#if isFavorites && activeTab === "albums"}
           {#if favoriteAlbums.length === 0}
-            <div class="flex flex-1 flex-col items-center justify-center gap-2 text-center text-sm opacity-70">
+            <div class="flex flex-1 flex-col items-center justify-center gap-2 text-center text-sm text-[color:var(--md-sys-color-on-surface-variant)]">
               <Icon name="album" size={36} class="opacity-60" />
               <span>В избранном пока нет альбомов</span>
             </div>
@@ -272,7 +272,7 @@
             </div>
           {/if}
         {:else if release.tracks.length === 0}
-          <div class="flex flex-1 flex-col items-center justify-center gap-2 text-center text-sm opacity-70">
+          <div class="flex flex-1 flex-col items-center justify-center gap-2 text-center text-sm text-[color:var(--md-sys-color-on-surface-variant)]">
             {#if isFavorites}
               <Icon name="favorite" size={36} class="opacity-60" />
               <span>В избранном пока нет треков</span>
@@ -322,7 +322,7 @@
                   {#if isActive && playerStore.isPlaying}
                     <Icon name="graphic_eq" size={18} />
                   {:else}
-                    <span class="tabular-nums text-xs opacity-70 group-hover:hidden">
+                    <span class="tabular-nums text-xs text-[color:var(--md-sys-color-on-surface-variant)] group-hover:hidden">
                       {idx + 1}.
                     </span>
                     <Icon name="play_arrow" filled size={20} class="hidden group-hover:inline-flex" />
@@ -338,7 +338,7 @@
                       artists={track.artists}
                       fallback={track.artistName}
                       onSelect={(artist) => modalStore.openArtist(artist.id, "tracks")}
-                      class="max-w-full text-xs opacity-75"
+                      class="max-w-full text-xs text-[color:var(--md-sys-color-on-surface-variant)]"
                     />
                   {/if}
                 </div>
@@ -399,7 +399,7 @@
     </div>
   </div>
 {:else}
-  <div class="flex h-full items-center justify-center text-sm opacity-70">
+  <div class="flex h-full items-center justify-center text-sm text-[color:var(--md-sys-color-on-surface-variant)]">
     Релиз не найден
   </div>
 {/if}

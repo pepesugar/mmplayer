@@ -153,7 +153,7 @@
       <div class="mb-1.5 grid grid-cols-10 gap-1">
         {#each EQ_FREQUENCIES as freq, idx (freq)}
           <span
-            class="tabular-nums text-center text-[10px]"
+            class="tabular-nums text-center text-[11px]"
             style="color: var(--md-sys-color-on-surface-variant);"
           >
             {formatBandDb(dspStore.bands[idx])}
@@ -188,7 +188,7 @@
       <div class="mt-1.5 grid grid-cols-10 gap-1">
         {#each EQ_FREQUENCIES as freq (freq)}
           <span
-            class="tabular-nums text-center text-[10px] font-medium"
+            class="tabular-nums text-center text-[11px] font-medium"
             style="color: var(--md-sys-color-on-surface-variant);"
           >
             {freq}

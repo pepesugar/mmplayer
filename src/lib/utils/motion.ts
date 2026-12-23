@@ -1,4 +1,3 @@
-import { cubicOut } from "svelte/easing";
 import type { TransitionConfig } from "svelte/transition";
 
 export interface RectLike {
@@ -33,14 +32,52 @@ export function prefersReducedMotion(): boolean {
 }
 
 /**
- * Custom M3 emphasized easing function for Svelte JS transitions.
- * Approximates cubic-bezier(0.2, 0, 0, 1).
+ * Solves a CSS cubic-bezier(…, …, …, …) curve as an easing function
+ * (Newton-Raphson with bisection fallback — precise, not an approximation).
  */
-export function m3EmphasizedEase(t: number): number {
-  if (t <= 0) return 0;
-  if (t >= 1) return 1;
-  return 1 - Math.pow(1 - t, 3.6);
+export function cubicBezierEase(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): (t: number) => number {
+  if (x1 === y1 && x2 === y2) return (t: number) => t;
+  const cx = 3 * x1;
+  const bx = 3 * (x2 - x1) - cx;
+  const ax = 1 - cx - bx;
+  const cy = 3 * y1;
+  const by = 3 * (y2 - y1) - cy;
+  const ay = 1 - cy - by;
+  const sampleX = (t: number) => ((ax * t + bx) * t + cx) * t;
+  const sampleY = (t: number) => ((ay * t + by) * t + cy) * t;
+  const sampleDX = (t: number) => (3 * ax * t + 2 * bx) * t + cx;
+  return (x: number): number => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let t = x;
+    for (let i = 0; i < 8; i++) {
+      const err = sampleX(t) - x;
+      if (Math.abs(err) < 1e-6) return sampleY(t);
+      const d = sampleDX(t);
+      if (Math.abs(d) < 1e-6) break;
+      t -= err / d;
+    }
+    // Bisection fallback (curve with flat slope region).
+    let lo = 0;
+    let hi = 1;
+    while (hi - lo > 1e-7) {
+      const mid = (lo + hi) / 2;
+      if (sampleX(mid) < x) lo = mid;
+      else hi = mid;
+    }
+    return sampleY((lo + hi) / 2);
+  };
 }
+
+/**
+ * Material Design 3 Emphasized easing as a precise cubic-bezier solver.
+ */
+export const m3EmphasizedEase = cubicBezierEase(0.2, 0, 0, 1);
 
 export interface M3PopOptions {
   duration?: number;
@@ -57,7 +94,7 @@ export interface M3PopOptions {
 export function m3Modal(
   _node: Element,
   {
-    duration = 260,
+    duration = 300,
     delay = 0,
     startScale = 0.94,
     y = 14,
@@ -89,7 +126,7 @@ export function m3Modal(
 export function m3Popover(
   _node: Element,
   {
-    duration = 210,
+    duration = 250, // M3 medium1
     delay = 0,
     startScale = 0.93,
     y = 10,
@@ -107,7 +144,7 @@ export function m3Popover(
   return {
     duration,
     delay,
-    easing: cubicOut,
+    easing: m3EmphasizedEase,
     css: (t, u) => {
       const scale = startScale + (1 - startScale) * t;
       const ty = y * u;
@@ -122,7 +159,7 @@ export function m3Popover(
  */
 export function m3Toast(
   _node: Element,
-  { duration = 220, y = 16 }: Pick<M3PopOptions, "duration" | "y"> = {}
+  { duration = 200, y = 16 }: Pick<M3PopOptions, "duration" | "y"> = {}
 ): TransitionConfig {
   if (prefersReducedMotion()) {
     return {

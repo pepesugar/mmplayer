@@ -188,7 +188,7 @@
                   {#if isActive && playerStore.isPlaying}
                     <Icon name="graphic_eq" size={18} />
                   {:else}
-                    <span class="tabular-nums text-xs opacity-70 group-hover:hidden">
+                    <span class="tabular-nums text-xs text-[color:var(--md-sys-color-on-surface-variant)] group-hover:hidden">
                       {idx + 1}.
                     </span>
                     <Icon name="play_arrow" filled size={20} class="hidden group-hover:inline-flex" />
@@ -256,7 +256,7 @@
     </div>
   </div>
 {:else}
-  <div class="flex h-full items-center justify-center text-sm opacity-70">
+  <div class="flex h-full items-center justify-center text-sm text-[color:var(--md-sys-color-on-surface-variant)]">
     Исполнитель не найден
   </div>
 {/if}
