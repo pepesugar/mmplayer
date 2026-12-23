@@ -58,4 +58,42 @@ describe("DspStore", () => {
     expect(formatBandDb(-0.5)).toBe("-0.5");
     expect(formatBandDb(Number.NaN)).toBe("0");
   });
+
+  it("accepts manual pre-gain mode but only auto-enables DSP for ReplayGain modes", () => {
+    const store = new DspStore();
+    store.setReplayGainMode("manual");
+    expect(store.replayGainMode).toBe("manual");
+    expect(store.bypass).toBe(true);
+
+    store.setReplayGainMode("track");
+    expect(store.replayGainMode).toBe("track");
+    expect(store.bypass).toBe(false);
+
+    store.setBypass(true);
+    store.setReplayGainMode("album");
+    expect(store.bypass).toBe(false);
+
+    store.setReplayGainMode("off");
+    expect(store.replayGainMode).toBe("off");
+  });
+
+  it("hydrates manual replay gain mode and falls back for unknown values", () => {
+    const store = new DspStore();
+    store.hydrate({
+      bypass: false,
+      crossfadeSec: 2,
+      preampDb: 0,
+      bands: [],
+      replayGainMode: "manual",
+    });
+    expect(store.replayGainMode).toBe("manual");
+    store.hydrate({
+      bypass: false,
+      crossfadeSec: 2,
+      preampDb: 0,
+      bands: [],
+      replayGainMode: "bogus" as unknown as "manual",
+    });
+    expect(store.replayGainMode).toBe("off");
+  });
 });

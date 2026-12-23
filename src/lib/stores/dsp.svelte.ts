@@ -90,7 +90,9 @@ export class DspStore {
         : "graphic";
     this.parametricBands = normalizeParamBands(state.parametricBands);
     this.replayGainMode =
-      state.replayGainMode === "track" || state.replayGainMode === "album"
+      state.replayGainMode === "track" ||
+      state.replayGainMode === "album" ||
+      state.replayGainMode === "manual"
         ? state.replayGainMode
         : "off";
   }
@@ -151,9 +153,11 @@ export class DspStore {
   }
 
   setReplayGainMode(mode: ReplayGainMode): void {
-    if (mode !== "off" && mode !== "track" && mode !== "album") return;
+    if (mode !== "off" && mode !== "track" && mode !== "album" && mode !== "manual") return;
     this.replayGainMode = mode;
-    if (mode !== "off" && this.bypass) this.bypass = false;
+    // Авто-включение DSP — только для ReplayGain-режимов; Manual сам по себе
+    // нейтрален (preamp применяет DspProcessor, setPreamp включит DSP при ≠0).
+    if (mode !== "off" && mode !== "manual" && this.bypass) this.bypass = false;
     this.sync();
   }
 

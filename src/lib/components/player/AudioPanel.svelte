@@ -10,9 +10,13 @@
 
   const replayGainOptions: Array<{ value: ReplayGainMode; label: string }> = [
     { value: "off", label: "Выкл" },
-    { value: "track", label: "По треку" },
-    { value: "album", label: "По альбому" },
+    { value: "track", label: "RG трек" },
+    { value: "album", label: "RG альбом" },
+    { value: "manual", label: "Ручное" },
   ];
+
+  // Ручное предусиление разблокировано только в режиме «Ручное».
+  const preampLocked = $derived(dspStore.replayGainMode !== "manual");
 
   function handleCrossfade(event: Event) {
     const val = Number((event.currentTarget as HTMLInputElement).value);
@@ -111,19 +115,16 @@
       />
     </div>
 
-    <!-- ReplayGain -->
+    <!-- Предусиление: режим (Выкл / RG / Ручное) -->
     <div class="mb-5">
-      <div class="mb-2 flex items-center justify-between text-xs font-medium">
-        <span style="color: var(--md-sys-color-on-surface);">ReplayGain</span>
-        <span class="text-[11px]" style="color: var(--md-sys-color-on-surface-variant);">
-          нормализация громкости
-        </span>
+      <div class="mb-2 text-xs font-medium">
+        <span style="color: var(--md-sys-color-on-surface);">Предусиление</span>
       </div>
       <div
         class="inline-flex items-center rounded-full border p-1"
         style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
         role="radiogroup"
-        aria-label="Режим ReplayGain"
+        aria-label="Режим предусиления"
       >
         {#each replayGainOptions as option (option.value)}
           {@const selected = dspStore.replayGainMode === option.value}
@@ -148,14 +149,18 @@
       </div>
     </div>
 
-    <!-- Bottom: Preamp + Sound settings -->
+    <!-- Bottom: ручное предусиление + переход в настройки звука -->
     <div class="flex items-center justify-between gap-3">
-      <div class="flex items-center gap-2.5 text-xs font-medium">
+      <div
+        class="flex items-center gap-2.5 text-xs font-medium transition-opacity duration-150"
+        class:opacity-45={preampLocked}
+      >
         <button
           type="button"
-          class="cursor-pointer bg-transparent p-0 text-left font-medium"
+          class="cursor-pointer bg-transparent p-0 text-left font-medium disabled:cursor-default"
           style="color: var(--md-sys-color-on-surface);"
           ondblclick={() => dspStore.setPreamp(0)}
+          disabled={preampLocked}
           title="Двойной клик — сбросить в 0 дБ"
         >
           Пред. усиление
@@ -169,7 +174,7 @@
             class="flex h-6 w-6 items-center justify-center rounded-lg text-sm leading-none transition-colors hover:bg-white/10 disabled:opacity-35"
             style="color: var(--md-sys-color-on-surface-variant);"
             onclick={() => dspStore.stepPreamp(-0.5)}
-            disabled={dspStore.preampDb <= -12}
+            disabled={preampLocked || dspStore.preampDb <= -12}
             aria-label="Уменьшить предусиление на 0.5 дБ"
           >
             −
@@ -182,8 +187,9 @@
             value={dspStore.preampDb}
             oninput={handlePreampInput}
             onchange={handlePreampChange}
+            disabled={preampLocked}
             aria-label="Предварительное усиление (дБ)"
-            class="tabular-nums w-11 bg-transparent text-center text-xs outline-none"
+            class="tabular-nums w-11 bg-transparent text-center text-xs outline-none disabled:opacity-100"
             style="color: var(--md-sys-color-on-surface);"
           />
           <span class="text-[11px] opacity-65">дБ</span>
@@ -192,7 +198,7 @@
             class="flex h-6 w-6 items-center justify-center rounded-lg text-sm leading-none transition-colors hover:bg-white/10 disabled:opacity-35"
             style="color: var(--md-sys-color-on-surface-variant);"
             onclick={() => dspStore.stepPreamp(0.5)}
-            disabled={dspStore.preampDb >= 12}
+            disabled={preampLocked || dspStore.preampDb >= 12}
             aria-label="Увеличить предусиление на 0.5 дБ"
           >
             +
@@ -202,13 +208,12 @@
 
       <button
         type="button"
-        class="inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-medium transition-colors hover:bg-white/10"
-        style="border-color: var(--md-sys-color-outline); color: var(--md-sys-color-on-surface);"
+        class="inline-flex shrink-0 items-center rounded-full border px-4 py-1.5 text-xs font-medium transition-colors hover:bg-white/10"
+        style="border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
         onclick={openSoundSettings}
         title="Эквалайзер, параметрические полосы и VST-плагины — в настройках звука"
       >
-        <Icon name="settings" size={16} />
-        <span>Настройки звука</span>
+        Настройки звука
       </button>
     </div>
   </div>

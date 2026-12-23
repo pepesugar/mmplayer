@@ -432,7 +432,7 @@ export interface ParamBand {
   q: number;
 }
 
-export type ReplayGainMode = "off" | "track" | "album";
+export type ReplayGainMode = "off" | "track" | "album" | "manual";
 
 export interface DspState {
   bypass: boolean;
