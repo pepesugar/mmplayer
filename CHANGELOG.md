@@ -2,6 +2,16 @@
 
 Все значимые изменения проекта MMPlayer документируются в этом файле.
 
+## 9.0.0 — 2026-12-23
+
+### Добавлено (обработка звука; миграция схемы БД 6 → 7)
+- **ReplayGain по треку/альбому (`src-tauri`):** индексатор читает теги `REPLAYGAIN_TRACK_GAIN` / `REPLAYGAIN_ALBUM_GAIN` (+ пики) и `R128_TRACK_GAIN` / `R128_ALBUM_GAIN` (Opus, Q7.8 → дБ); в таблицу `tracks` добавлены `rg_track_gain_db`, `rg_album_gain_db` (схема v7, миграция без потери данных). Режим `Off | Track | Album` (DspState), усиление применяется в decode-воркере до кроссфейда (у треков в кроссфейде разные гейны), плавная рампа ~50 мс на старте трека и при смене режима; при `Bypass` гейн честно съезжает к 1.0 (atomic check из аудиоколбэка). Очередь (`QueueItem`) несёт гейны, подгруженные из БД.
+- **Параметрический эквалайзер (`src-tauri/src/dsp/mod.rs`):** режим `eq_mode: graphic | parametric` и до 8 полос (`ParamBand`: типы Peaking / LowShelf / HighShelf / LowCut / HighCut по Audio EQ Cookbook, частота 20–20000 Гц, Q 0.1–8, гейн ±12 дБ); новые biquad-формулы (шелфы, срезы), атомик-слоты в `DspPipeline`, обратная совместимость старого сохранённого JSON (по умолчанию `graphic`, пустые полосы). RMS-тесты АЧХ.
+- **VST2-хост (`src-tauri/src/dsp/vst.rs`):** загрузка .dll через крейты `vst 0.4` + `libloading` в командном потоке (не в аудио); цепочка до 4 плагинов обрабатывается в cpal-колбэке после встроенного DSP; параметры через `set_parameter` (0..1), имена плагинов — из `get_info`. Персист в settings ключ `vst_chain` (JSON: id/путь/включён/порядок/параметры), восстановление при запуске. Команды: `list_vst_plugins`, `add_vst_plugin`, `remove_vst_plugin`, `set_vst_plugin_enabled`, `reorder_vst_plugins`, `set_vst_plugin_params`.
+- **Вкладка настроек «Звук» (`src/lib/components/settings/SoundTab.svelte`):** выбор типа EQ, графический 10-полосный эквалайзер (перенесён из аудио-панели), параметрический редактор (карточки полос: тип/частота/гейн/Q, добавление/удаление) и менеджер VST-плагинов (добавление через файловый диалог `tauri-plugin-dialog`, вкл/выкл, порядок, слайдеры параметров, двухшаговое удаление).
+- **Аудио-панель (`AudioPanel.svelte`):** остались кроссфейд, предусиление и переключатель Bypass/DSP Active; добавлены селектор ReplayGain (Выкл / По треку / По альбому) и кнопка перехода в настройки звука; EQ-блок и Reset переехали во вкладку «Звук».
+- **Фронтенд-контракты:** `EqMode`, `ParamBand`, `ReplayGainMode`, `VstPluginInfo`, `SettingsTab += "sound"` (`src/lib/types`); API-клиент (`getVstPlugins` и др., `pickVstDll`); сторы `dsp.svelte.ts` (eqMode/parametricBands/replayGainMode + нормализация полос) и новый `vst.svelte.ts`.
+
 ## 8.2.0 — 2026-12-20
 
 ### Исправлено

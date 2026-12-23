@@ -184,6 +184,16 @@ mmplayer/
 
 ---
 
+## Обработка звука (9.0.0)
+
+Реализовано в итерации `feature/sound-processing`.
+
+* **ReplayGain:** теги `REPLAYGAIN_*` (FLAC/MP3/OGG) и `R128_*` (Opus, Q7.8) читаются при индексации в колонки `rg_track_gain_db` / `rg_album_gain_db` (схема БД v7); режим `Off | Track | Album` выбирается в аудио-панели, гейн применяется в decode-воркере до кроссфейда с рампой ~50 мс; `Bypass` гасит усиление к 1.0.
+* **Параметрический эквалайзер:** `eq_mode: graphic | parametric`, до 8 полос (`Peaking`, `LowShelf`, `HighShelf`, `LowCut`, `HighCut`, 20 Гц–20 кГц, Q 0.1–8, ±12 дБ) — редактор во вкладке настроек «Звук».
+* **VST2-плагины (`dsp/vst.rs`):** до 4 .dll (крейты `vst` + `libloading`), загрузка и выгрузка в командном потоке, обработка в аудиоколбэке после DSP, параметры 0..1, порядок и включённость сохраняются в settings (`vst_chain`); менеджер — во вкладке «Звук».
+* **Навигация:** вкладка «Звук» в настройках (тип EQ, графический/параметрический EQ, VST); в аудио-панели — кроссфейд, preamp, Bypass/DSP Active, ReplayGain и кнопка перехода в настройки звука.
+* **Tauri-команды:** `list_vst_plugins`, `add_vst_plugin`, `remove_vst_plugin`, `set_vst_plugin_enabled`, `reorder_vst_plugins`, `set_vst_plugin_params`; `get/set_dsp_state` расширен (`eqMode`, `parametricBands`, `replayGainMode`).
+
 ## Чтение тегов, обложек и текстов (текущая итерация)
 
 Реализовано в текущей итерации (ветка `file-tags`) и готово к использованию через IPC.

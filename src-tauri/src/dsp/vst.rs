@@ -643,7 +643,7 @@ mod tests {
 
     #[test]
     fn probe_name_reports_effect_name() {
-        let mut engine = VstEngine::with_loader(mock_loader());
+        let engine = VstEngine::with_loader(mock_loader());
         assert_eq!(engine.probe_name("mock:gain:0.5").unwrap(), "MockGain 0.5");
         assert!(engine.probe_name("mock:bogus").is_err());
         // Зонд не меняет цепочку.
