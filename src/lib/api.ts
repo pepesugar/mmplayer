@@ -327,3 +327,21 @@ export async function onTrackError(
     handler(event.payload);
   });
 }
+
+// ---------------------------------------------------------------------------
+// Спектроанализатор (визуальный параметрический EQ)
+// ---------------------------------------------------------------------------
+
+/** Payload события `spectrum`: 256 лог-бинов 20 Гц..20 кГц в дБ (−60..0). */
+export interface SpectrumPayload {
+  bins: number[];
+}
+
+export async function onSpectrum(
+  handler: (p: SpectrumPayload) => void
+): Promise<() => void> {
+  return listen<SpectrumPayload>("spectrum", (event) => {
+    handler(event.payload);
+  });
+}
+

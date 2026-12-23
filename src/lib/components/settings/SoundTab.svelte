@@ -1,6 +1,12 @@
 <script lang="ts">
   import Icon from "$lib/components/ui/Icon.svelte";
-  import { dspStore, formatBandDb, PARAM_BAND_LIMIT } from "$lib/stores/dsp.svelte";
+  import ParametricEqCanvas from "$lib/components/settings/ParametricEqCanvas.svelte";
+  import {
+    dspStore,
+    formatBandDb,
+    normalizeParamBand,
+    PARAM_BAND_LIMIT,
+  } from "$lib/stores/dsp.svelte";
   import { vstStore, MAX_VST_PLUGINS } from "$lib/stores/vst.svelte";
   import { EQ_FREQUENCIES, type EqMode, type ParamBandType } from "$lib/types";
 
@@ -219,12 +225,23 @@
       {/each}
     </div>
 
+    <!-- Визуальный канвас: кривая АЧХ, спектр, ручки полос -->
+    <ParametricEqCanvas />
+
     {#if dspStore.parametricBands.length === 0}
-      <p class="text-xs" style="color: var(--md-sys-color-on-surface-variant);">
+      <p class="mt-3 text-xs" style="color: var(--md-sys-color-on-surface-variant);">
         Полосы не заданы — параметрический эквалайзер нейтрален.
       </p>
     {:else}
-      <div class="space-y-3">
+      <!-- Точное значение: слайдеры-карточки, сворачиваемый a11y-fallback -->
+      <details class="mt-3 rounded-2xl border" style="border-color: var(--md-sys-color-outline-variant);">
+        <summary
+          class="cursor-pointer select-none px-4 py-2.5 text-xs font-medium"
+          style="color: var(--md-sys-color-on-surface);"
+        >
+          Точное значение
+        </summary>
+        <div class="space-y-3 p-3 pt-1">
         {#each dspStore.parametricBands as band, idx (idx)}
           <div
             class="rounded-2xl border p-3"
@@ -327,7 +344,8 @@
             </div>
           </div>
         {/each}
-      </div>
+        </div>
+      </details>
 
       <button
         type="button"

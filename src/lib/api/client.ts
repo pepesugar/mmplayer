@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { isTauriRuntime } from "$lib/api";
+import { isTauriRuntime, onSpectrum as onSpectrumEvent } from "$lib/api";
 import type {
   DynamicColorScope,
   DspState,
@@ -221,5 +221,22 @@ export const api = {
       { id, index, value },
       () => true
     );
+  },
+
+  /** Включить/выключить спектроанализатор (события `spectrum`). */
+  async setSpectrumEnabled(enabled: boolean): Promise<boolean> {
+    return safeInvoke<boolean>(
+      "set_spectrum_enabled",
+      { enabled },
+      () => true
+    );
+  },
+
+  /** Подписка на спектр (256 лог-бинов в дБ). Возвращает функцию отписки. */
+  async onSpectrum(
+    handler: (bins: number[]) => void
+  ): Promise<() => void> {
+    if (!isTauriRuntime()) return () => undefined;
+    return onSpectrumEvent((payload) => handler(payload.bins));
   },
 };
