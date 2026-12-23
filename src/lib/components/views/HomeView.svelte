@@ -32,7 +32,7 @@
   {#if hasSearch}
     <div class="space-y-7">
       <div class="flex items-center justify-between">
-        <h1 class="text-xl font-semibold" style="color: var(--md-sys-color-on-surface);">
+        <h1 class="text-[length:var(--md-sys-typescale-title-large)] font-semibold" style="color: var(--md-sys-color-on-surface);">
           Результаты поиска: «{libraryStore.searchQuery.trim()}»
         </h1>
       </div>

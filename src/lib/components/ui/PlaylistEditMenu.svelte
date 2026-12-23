@@ -19,8 +19,9 @@
       return `left: ${playlistEditStore.anchorX}px; top: ${playlistEditStore.anchorY}px;`;
     }
     const width = 224;
-    // Оценка высоты: заголовок ~26 + пункты 40dp (h-10) + разделители ~9 + паддинги.
-    const height = playlist?.customCoverUrl ? 240 : 200;
+    // Высота по константам разметки (R6): 5-6 пунктов h-10 (40dp) + заголовок.
+    const MENU_ITEM_H = 40;
+    const height = MENU_ITEM_H * (playlist?.customCoverUrl ? 6 : 5) + 26;
     const left = Math.max(
       12,
       Math.min(playlistEditStore.anchorX, window.innerWidth - width - 12)

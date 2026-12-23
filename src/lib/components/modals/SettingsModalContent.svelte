@@ -179,7 +179,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
   <!-- Right Column: Section Content -->
   <div class="flex flex-col overflow-y-auto p-6 pt-14">
     {#if activeTab === "themes"}
-      <h2 class="mb-6 text-xl font-semibold" style="color: var(--md-sys-color-on-surface);">
+      <h2 class="mb-6 text-[length:var(--md-sys-typescale-title-large)] font-semibold" style="color: var(--md-sys-color-on-surface);">
         Темы
       </h2>
 
@@ -214,6 +214,8 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
             >
               {#if selected}
                 <Icon name="check" size={16} />
+              {:else}
+                <Icon name="check" size={16} class="invisible" />
               {/if}
               <span>{option.label}</span>
             </button>
@@ -256,6 +258,8 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
             >
               {#if selected}
                 <Icon name="check" size={16} />
+              {:else}
+                <Icon name="check" size={16} class="invisible" />
               {/if}
               <span>{option.label}</span>
             </button>
@@ -271,7 +275,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
     {:else if activeTab === "sound"}
       <SoundTab />
     {:else}
-      <h2 class="mb-5 text-xl font-semibold" style="color: var(--md-sys-color-on-surface);">
+      <h2 class="mb-5 text-[length:var(--md-sys-typescale-title-large)] font-semibold" style="color: var(--md-sys-color-on-surface);">
         Медиатека
       </h2>
 

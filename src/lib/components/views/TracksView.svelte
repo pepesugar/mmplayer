@@ -210,7 +210,7 @@
     style="border-color: var(--md-sys-color-outline-variant);"
   >
     <div class="flex items-baseline gap-2.5">
-      <h1 class="text-xl font-semibold tracking-tight" style="color: var(--md-sys-color-on-surface);">
+      <h1 class="text-[length:var(--md-sys-typescale-title-large)] font-semibold tracking-tight" style="color: var(--md-sys-color-on-surface);">
         Треки
       </h1>
       <span class="tabular-nums text-xs" style="color: var(--md-sys-color-on-surface-variant);">
@@ -235,7 +235,7 @@
   {:else if libraryStore.tracksViewMode === "list"}
     <!-- Sticky Table Header -->
     <div
-      class="grid shrink-0 grid-cols-[44px_minmax(140px,2.1fr)_minmax(100px,1.3fr)_minmax(100px,1.4fr)_minmax(72px,0.85fr)_56px_104px_104px] items-center gap-3 border-b py-2.5 pl-6 pr-[31px] text-xs font-medium"
+      class="track-grid track-grid--header items-center border-b py-2.5 text-xs font-medium"
       style="background-color: var(--md-sys-color-surface); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface-variant);"
     >
       <span class="text-center">№</span>
@@ -267,7 +267,7 @@
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
-            class="group absolute left-0 top-0 grid w-full cursor-pointer grid-cols-[44px_minmax(140px,2.1fr)_minmax(100px,1.3fr)_minmax(100px,1.4fr)_minmax(72px,0.85fr)_56px_104px_104px] items-center gap-3 rounded-[var(--md-sys-shape-card)] px-2 transition-colors"
+            class="track-grid group absolute left-0 top-0 w-full cursor-pointer items-center rounded-[var(--md-sys-shape-card)] px-2 transition-colors"
             style="height: {vRow.size}px; transform: translateY({vRow.start}px); background-color: {isActive
               ? 'var(--md-sys-color-primary-container)'
               : 'transparent'}; color: {isActive

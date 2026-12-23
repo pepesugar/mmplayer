@@ -237,7 +237,7 @@
                 <Icon name="lyrics" size={42} />
               </div>
               <p
-                class="text-2xl font-bold tracking-tight"
+                class="text-[length:var(--md-sys-typescale-headline-small)] font-bold tracking-tight"
                 style="color: var(--md-sys-color-on-surface); opacity: 0.85;"
               >
                 Текст песни не найден

@@ -66,7 +66,7 @@
         {/if}
       </div>
 
-      <h2 class="mt-4 text-xl font-semibold" style="color: var(--md-sys-color-on-surface);">
+      <h2 class="mt-4 text-[length:var(--md-sys-typescale-title-large)] font-semibold" style="color: var(--md-sys-color-on-surface);">
         {artist.name}
       </h2>
 
@@ -126,6 +126,8 @@
         >
           {#if activeTab === "tracks"}
             <Icon name="check" size={16} />
+          {:else}
+            <Icon name="check" size={16} class="invisible" />
           {/if}
           <span>Треки</span>
         </button>
@@ -145,6 +147,8 @@
         >
           {#if activeTab === "albums"}
             <Icon name="check" size={16} />
+          {:else}
+            <Icon name="check" size={16} class="invisible" />
           {/if}
           <span>Альбомы</span>
         </button>

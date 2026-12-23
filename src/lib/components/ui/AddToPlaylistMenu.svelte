@@ -34,7 +34,11 @@
       return `left: ${playlistMenuStore.anchorX}px; top: ${playlistMenuStore.anchorY}px;`;
     }
     const width = 264;
-    const height = 352;
+    // Высота по константам разметки (R6): шапка 40 + pt-3(12); список pt-1(4)
+    // + max-h-56(224); форма mt-3(12) + py-3(24) + строка формы 40.
+    const MENU_ROW_H = 40;
+    const MENU_LIST_MAX = 224;
+    const height = MENU_ROW_H + 12 + 4 + MENU_LIST_MAX + 12 + 24 + MENU_ROW_H;
     const left = Math.max(12, Math.min(playlistMenuStore.anchorX - width + 36, window.innerWidth - width - 12));
     const top =
       playlistMenuStore.anchorY + height > window.innerHeight - 12

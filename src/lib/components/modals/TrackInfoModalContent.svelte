@@ -138,7 +138,7 @@
       </div>
       <div class="min-w-0">
         <h1
-          class="truncate text-2xl font-semibold"
+          class="truncate text-[length:var(--md-sys-typescale-headline-small)] font-semibold"
           style="color: var(--md-sys-color-on-surface);"
         >
           {title}

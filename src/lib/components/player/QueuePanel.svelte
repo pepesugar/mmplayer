@@ -281,22 +281,14 @@
   {@const track = entry.track}
   {@const isCurrent = entry.section === "current"}
   {@const isHistory = entry.section === "history"}
-  {@const isOldestFading =
-    isHistory && entry.localIndex === 0 && queueWindow.hiddenBefore > 0}
   {@const isDragged = drag?.active === true && drag.fromQueueIndex === idx}
 
   <div
     data-queue-row={idx}
-    class="queue-row group grid grid-cols-[36px_44px_minmax(0,1.4fr)_minmax(110px,0.75fr)_52px_68px_34px] items-center gap-3 rounded-[var(--md-sys-shape-card)] px-2 transition-colors duration-100 hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] hover:!opacity-100"
+    class="queue-row group grid grid-cols-[36px_44px_minmax(0,1.4fr)_minmax(110px,0.75fr)_52px_68px_34px] items-center gap-3 rounded-[var(--md-sys-shape-card)] px-2 transition-colors duration-100 hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
     style="height: {QUEUE_ROW_HEIGHT}px; background-color: {isCurrent
       ? 'color-mix(in srgb, var(--md-sys-color-primary-container) 34%, transparent)'
-      : ''}; opacity: {isDragged
-      ? 0.3
-      : isOldestFading
-        ? 0.42
-        : isHistory
-          ? 0.62
-          : 1}; cursor: {drag?.active ? 'grabbing' : 'grab'};"
+      : ''}; opacity: {isDragged ? 0.3 : 1}; cursor: {drag?.active ? 'grabbing' : 'grab'};"
     onpointerdown={(e) => handleRowPointerDown(e, entry)}
     ondblclick={() => playerStore.playQueueIndex(idx)}
     oncontextmenu={(e) => {
@@ -381,7 +373,9 @@
         use:titleMarquee
         style="color: {isCurrent
           ? 'var(--md-sys-color-primary)'
-          : 'var(--md-sys-color-on-surface)'};"
+          : isHistory
+            ? 'var(--md-sys-color-on-surface-variant)'
+            : 'var(--md-sys-color-on-surface)'};"
         title={track?.title ?? `Трек #${entry.trackId}`}
       >
         <span class="title-marquee text-sm font-medium">{track?.title ?? `Трек #${entry.trackId}`}</span>

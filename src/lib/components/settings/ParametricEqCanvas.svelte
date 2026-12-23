@@ -151,7 +151,8 @@
   }
 
   function nodeRadius(q: number): number {
-    return Math.min(9.5, Math.max(4.5, 10 - q));
+    // Фидбек-минимум 6px: ручки заметнее на глаз, хит-зона прежняя (20px).
+    return Math.min(11, Math.max(6, 12 - q));
   }
 
   function nearestNode(px: number, py: number, maxDist: number): number | null {
@@ -561,7 +562,7 @@
 >
   <canvas
     bind:this={canvas}
-    class="block h-[300px] w-full rounded-[var(--md-sys-shape-button-small)]"
+    class="block h-[300px] w-full rounded-[var(--md-sys-shape-corner-small)]"
     style="touch-action: none;"
     onpointerdown={handlePointerDown}
     onpointermove={handlePointerMove}

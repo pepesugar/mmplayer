@@ -132,6 +132,24 @@ textarea:focus-visible,
       color 180ms ease,
       opacity 180ms ease;
   }
+
+  /* Единая сетка таблицы треков (TracksView: шапка + строки).
+     Один источник правды вместо дублированного Tailwind grid-cols. */
+  .track-grid {
+    display: grid;
+    grid-template-columns:
+      44px minmax(140px, 2.1fr) minmax(100px, 1.3fr) minmax(100px, 1.4fr)
+      minmax(72px, 0.85fr) 56px 104px 104px;
+    gap: var(--md-sys-spacing-sm-plus); /* 12px */
+  }
+
+  /* Шапка: компенсация px-2 строк + скругления, чтобы колонки совпали. */
+  .track-grid--header {
+    position: sticky;
+    flex-shrink: 0;
+    padding-left: var(--md-sys-spacing-md); /* 16px */
+    padding-right: 31px;
+  }
 }
 
 /* Interactive button icon micro-animations */

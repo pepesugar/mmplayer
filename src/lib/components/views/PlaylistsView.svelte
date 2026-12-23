@@ -64,7 +64,7 @@
     style="border-color: var(--md-sys-color-outline-variant);"
   >
     <div class="flex items-baseline gap-2.5">
-      <h1 class="text-xl font-semibold tracking-tight" style="color: var(--md-sys-color-on-surface);">
+      <h1 class="text-[length:var(--md-sys-typescale-title-large)] font-semibold tracking-tight" style="color: var(--md-sys-color-on-surface);">
         Плейлисты
       </h1>
       <span class="tabular-nums text-xs" style="color: var(--md-sys-color-on-surface-variant);">
@@ -90,7 +90,7 @@
         bind:value={newPlaylistName}
         placeholder="Название плейлиста"
         maxlength="80"
-        class="h-10 w-56 rounded-[var(--md-sys-shape-search)] border px-4 text-sm outline-none transition-[width] transition-colors placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:w-72"
+        class="h-10 w-72 rounded-[var(--md-sys-shape-search)] border px-4 text-sm outline-none transition-colors placeholder:text-[var(--md-sys-color-on-surface-variant)]"
         style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
         aria-label="Название нового плейлиста"
       />

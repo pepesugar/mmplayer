@@ -112,9 +112,15 @@
   --md-sys-min-touch-target: 48px;
   --md-sys-min-touch-gap: 8px; /* = spacing-sm */
 
-  /* ── Type scale (R6 named exception) ─────────────────────────────── */
-  /* text-[11px] — это канонический M3 label-small (крупные подписи, дБ-метки,
-     чипы 32dp). Использовать именно text-[11px], а не text-[10px]; прочие
-     размеры — стандартные Tailwind-ступени (text-xs/sm/base/lg…). */
+  /* ── Type scale (M3, применённые роли) ───────────────────────────── */
+  /* Ролей всего четыре: heading вьюх/секций — title-large (22px),
+     крупные названия трека — headline-small (24px), подписи-метки —
+     label-small (11px), обычный текст — стандартные ступени Tailwind
+     (text-xs/sm/base). Промежуточные text-[13px]/[15px]/[10px] запрещены. */
+  --md-sys-typescale-headline-small: 24px;
+  --md-sys-typescale-title-large: 22px;
+  --md-sys-typescale-title-medium: 16px;
+  --md-sys-typescale-body-medium: 14px;
+  --md-sys-typescale-label-large: 14px;
   --md-sys-typescale-label-small: 11px;
 }

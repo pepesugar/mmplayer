@@ -83,7 +83,7 @@
   }
 </script>
 
-<h2 class="mb-5 text-xl font-semibold" style="color: var(--md-sys-color-on-surface);">
+<h2 class="mb-5 text-[length:var(--md-sys-typescale-title-large)] font-semibold" style="color: var(--md-sys-color-on-surface);">
   Звук
 </h2>
 
@@ -119,6 +119,8 @@
       >
         {#if selected}
           <Icon name="check" size={16} />
+        {:else}
+          <Icon name="check" size={16} class="invisible" />
         {/if}
         <span>{option.label}</span>
       </button>

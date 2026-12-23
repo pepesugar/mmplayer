@@ -217,6 +217,8 @@
           >
             {#if activeTab === "tracks"}
               <Icon name="check" size={16} />
+            {:else}
+              <Icon name="check" size={16} class="invisible" />
             {/if}
             <span>Треки</span>
           </button>
@@ -236,6 +238,8 @@
           >
             {#if activeTab === "albums"}
               <Icon name="check" size={16} />
+            {:else}
+              <Icon name="check" size={16} class="invisible" />
             {/if}
             <span>Альбомы</span>
           </button>
