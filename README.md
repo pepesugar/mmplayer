@@ -192,7 +192,8 @@ mmplayer/
 * **Параметрический эквалайзер:** `eq_mode: graphic | parametric`, до 8 полос (`Peaking`, `LowShelf`, `HighShelf`, `LowCut`, `HighCut`, 20 Гц–20 кГц, Q 0.1–8, ±12 дБ) — редактор во вкладке настроек «Звук».
 * **VST2-плагины (`dsp/vst.rs`):** до 4 .dll (крейты `vst` + `libloading`), загрузка и выгрузка в командном потоке, обработка в аудиоколбэке после DSP, параметры 0..1, порядок и включённость сохраняются в settings (`vst_chain`); менеджер — во вкладке «Звук».
 * **Навигация:** вкладка «Звук» в настройках (тип EQ, графический/параметрический EQ, VST); в аудио-панели — кроссфейд, preamp, Bypass/DSP Active, ReplayGain и кнопка перехода в настройки звука.
-* **Tauri-команды:** `list_vst_plugins`, `add_vst_plugin`, `remove_vst_plugin`, `set_vst_plugin_enabled`, `reorder_vst_plugins`, `set_vst_plugin_params`; `get/set_dsp_state` расширен (`eqMode`, `parametricBands`, `replayGainMode`).
+* **Визуальный параметрический EQ:** канвас с кривой АЧХ и спектроанализатором (`ParametricEqCanvas.svelte`, `dsp/spectrum.rs`, собственный radix-2 FFT, событие `spectrum` 256 лог-бинов при 33 мс); ручки полос тянутся мышью, колесо — Q, двойной клик — сброс/новая полоса; работает только при видимом параметрическом режиме, карточки-слайдеры — сворачиваемый fallback «Точное значение».
+* **Tauri-команды:** `list_vst_plugins`, `add_vst_plugin`, `remove_vst_plugin`, `set_vst_plugin_enabled`, `reorder_vst_plugins`, `set_vst_plugin_params`, `set_spectrum_enabled`; `get/set_dsp_state` расширен (`eqMode`, `parametricBands`, `replayGainMode`).
 
 ## Чтение тегов, обложек и текстов (текущая итерация)
 
