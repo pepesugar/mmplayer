@@ -55,7 +55,7 @@ use super::resampler::Resampler;
 use super::ring::{SpscRing, CAPACITY};
 use super::RepeatMode;
 use crate::dsp::{
-    compute_crossfade_frames, mix_crossfade_stereo, DspPipeline, DspState,
+    compute_crossfade_frames, mix_crossfade_stereo, EqMode, DspPipeline, DspState,
 };
 
 /// Ёмкость командного канала (`SyncSender`, bounded).
@@ -3156,6 +3156,8 @@ mod tests {
             crossfade_sec: 4.0,
             preamp_db: 2.5,
             bands: vec![6.0, 3.0, 0.0, -2.0, 0.0, 1.5, 0.0, 0.0, 4.0, 15.0],
+            eq_mode: EqMode::Graphic,
+            parametric_bands: vec![],
         });
         assert!(!applied.bypass);
         assert_eq!(applied.preamp_db, 2.5);
@@ -3176,6 +3178,8 @@ mod tests {
             crossfade_sec: 0.5,
             preamp_db: 0.0,
             bands: vec![0.0; 10],
+            eq_mode: EqMode::Graphic,
+            parametric_bands: vec![],
         });
 
         let drain_stop = Arc::new(AtomicBool::new(false));

@@ -1422,6 +1422,7 @@ fn _compile_check(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dsp::EqMode;
 
     fn mem_conn() -> Connection {
         let conn = Connection::open_in_memory().expect("in-memory соединение должно открываться");
@@ -1669,6 +1670,8 @@ mod tests {
             crossfade_sec: 3.5,
             preamp_db: -2.0,
             bands: vec![4.0, 2.5, 0.0, -1.5, 0.0, 1.0, 2.0, 3.0, 1.5, 0.5],
+            eq_mode: EqMode::Graphic,
+            parametric_bands: vec![],
         };
         persist_dsp_state(&conn, &custom).unwrap();
         assert_eq!(load_persisted_dsp_state(&conn), custom);

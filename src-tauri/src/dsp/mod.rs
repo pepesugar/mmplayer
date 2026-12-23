@@ -1,4 +1,4 @@
-//! DSP-пайплайн MMPlayer: 10-полосный графический эквалайзер (Biquad IIR) + Preamp + честный Bypass.
+//! DSP-пайплайн MMPlayer: графический (10 полос) и параметрический эквалайзер (Biquad IIR) + Preamp + честный Bypass.
 //!
 //! ## Архитектура и real-time гарантии
 //! * [`DspPipeline`] — потокобезопасное хранилище параметров на базе атомиков
@@ -21,6 +21,21 @@ pub const EQ_BAND_COUNT: usize = 10;
 pub const EQ_BAND_FREQUENCIES: [f64; EQ_BAND_COUNT] = [
     32.0, 64.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
 ];
+
+/// Максимальное количество полос параметрического эквалайзера.
+pub const MAX_PARAM_BANDS: usize = 8;
+
+/// Минимальная частота полосы параметрического эквалайзера, Гц.
+pub const PARAM_MIN_FREQ_HZ: f64 = 20.0;
+
+/// Максимальная частота полосы параметрического эквалайзера, Гц.
+pub const PARAM_MAX_FREQ_HZ: f64 = 20000.0;
+
+/// Минимальная добротность Q полосы параметрического эквалайзера.
+pub const PARAM_MIN_Q: f64 = 0.1;
+
+/// Максимальная добротность Q полосы параметрического эквалайзера.
+pub const PARAM_MAX_Q: f64 = 8.0;
 
 /// Нижняя граница усиления полосы и предусиления, дБ.
 pub const EQ_MIN_GAIN_DB: f32 = -12.0;
@@ -50,6 +65,122 @@ const PREAMP_RAMP_MS: f64 = 10.0;
 /// Количество аудиоканалов (стерео interleaved: L, R, L, R...).
 const STEREO_CHANNELS: usize = 2;
 
+/// Режим эквалайзера: графический (10 фиксированных полос) или параметрический.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EqMode {
+    /// 10-полосный графический эквалайзер (ISO 1-octave).
+    Graphic,
+    /// Параметрический эквалайзер (до [`MAX_PARAM_BANDS`] полос произвольного типа).
+    Parametric,
+}
+
+impl Default for EqMode {
+    fn default() -> Self {
+        Self::Graphic
+    }
+}
+
+impl EqMode {
+    /// Числовое представление для атомика `DspPipeline`.
+    pub fn as_u32(self) -> u32 {
+        match self {
+            Self::Graphic => 0,
+            Self::Parametric => 1,
+        }
+    }
+
+    /// Восстановление из числового представления.
+    pub fn from_u32(value: u32) -> Self {
+        match value {
+            1 => Self::Parametric,
+            _ => Self::Graphic,
+        }
+    }
+}
+
+/// Тип фильтра полосы параметрического эквалайзера (Audio EQ Cookbook).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ParamBandType {
+    /// Peaking EQ — колоколообразный подъём/спад на центральной частоте.
+    Peaking,
+    /// LowShelf — полочное усиление ниже частоты среза.
+    LowShelf,
+    /// HighShelf — полочное усиление выше частоты среза.
+    HighShelf,
+    /// LowCut — фильтр низких частот (обрезает всё ниже частоты среза).
+    LowCut,
+    /// HighCut — фильтр высоких частот (обрезает всё выше частоты среза).
+    HighCut,
+}
+
+impl ParamBandType {
+    /// Числовое представление для атомика `DspPipeline`.
+    pub fn as_u32(self) -> u32 {
+        match self {
+            Self::Peaking => 0,
+            Self::LowShelf => 1,
+            Self::HighShelf => 2,
+            Self::LowCut => 3,
+            Self::HighCut => 4,
+        }
+    }
+
+    /// Восстановление из числового представления (неизвестные значения → Peaking).
+    pub fn from_u32(value: u32) -> Self {
+        match value {
+            1 => Self::LowShelf,
+            2 => Self::HighShelf,
+            3 => Self::LowCut,
+            4 => Self::HighCut,
+            _ => Self::Peaking,
+        }
+    }
+}
+
+/// Полоса параметрического эквалайзера (serde-контракт camelCase).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParamBand {
+    /// Тип фильтра полосы.
+    pub band_type: ParamBandType,
+    /// Частота (среза или центра), Гц (20..=20000).
+    pub freq_hz: f64,
+    /// Усиление, дБ (-12..=12; игнорируется для LowCut/HighCut).
+    pub gain_db: f64,
+    /// Добротность Q (0.1..=8).
+    pub q: f64,
+}
+
+impl ParamBand {
+    /// Приводит полосу к допустимым границам; возвращает `None`, если частота нечисловая.
+    pub fn normalized(self) -> Option<Self> {
+        if !self.freq_hz.is_finite() {
+            return None;
+        }
+        let gain_db = if self.gain_db.is_finite() {
+            self.gain_db.clamp(
+                f64::from(EQ_MIN_GAIN_DB),
+                f64::from(EQ_MAX_GAIN_DB),
+            )
+        } else {
+            0.0
+        };
+        let q = if self.q.is_finite() {
+            self.q.clamp(PARAM_MIN_Q, PARAM_MAX_Q)
+        } else {
+            1.0
+        };
+        Some(Self {
+            band_type: self.band_type,
+            freq_hz: self.freq_hz.clamp(PARAM_MIN_FREQ_HZ, PARAM_MAX_FREQ_HZ),
+            gain_db,
+            q,
+        })
+    }
+}
+
 /// Сериализуемое состояние DSP-пайплайна (serde-контракт — camelCase, совпадает с UI `DspState`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,8 +191,14 @@ pub struct DspState {
     pub crossfade_sec: f32,
     /// Предусиление, дБ (-12..=12).
     pub preamp_db: f32,
-    /// Усиление по 10 полосам эквалайзера, дБ (-12..=12).
+    /// Усиление по 10 полосам графического эквалайзера, дБ (-12..=12).
     pub bands: Vec<f32>,
+    /// Режим эквалайзера (default — Graphic для совместимости со старым JSON).
+    #[serde(default)]
+    pub eq_mode: EqMode,
+    /// Полосы параметрического эквалайзера (default — пусто для совместимости со старым JSON).
+    #[serde(default)]
+    pub parametric_bands: Vec<ParamBand>,
 }
 
 impl Default for DspState {
@@ -71,6 +208,8 @@ impl Default for DspState {
             crossfade_sec: 2.0,
             preamp_db: 0.0,
             bands: vec![0.0; EQ_BAND_COUNT],
+            eq_mode: EqMode::default(),
+            parametric_bands: Vec::new(),
         }
     }
 }
@@ -86,11 +225,19 @@ impl DspState {
             let raw = self.bands.get(idx).copied().unwrap_or(0.0);
             bands.push(normalize_gain_db(raw));
         }
+        let mut parametric_bands = Vec::with_capacity(MAX_PARAM_BANDS);
+        for band in self.parametric_bands.into_iter().take(MAX_PARAM_BANDS) {
+            if let Some(norm) = band.normalized() {
+                parametric_bands.push(norm);
+            }
+        }
         Self {
             bypass: self.bypass,
             crossfade_sec,
             preamp_db,
             bands,
+            eq_mode: self.eq_mode,
+            parametric_bands,
         }
     }
 }
@@ -179,6 +326,176 @@ impl BiquadCoeffs {
             active: true,
         }
     }
+
+    /// Вычисляет коэффициенты LowShelf по Audio EQ Cookbook (shelf slope S = 1).
+    /// При нулевом усилении или частоте вблизи/выше Найквиста возвращает единичный фильтр.
+    fn low_shelf(sample_rate: f64, freq_hz: f64, q: f64, gain_db: f64) -> Self {
+        if !sample_rate.is_finite()
+            || !freq_hz.is_finite()
+            || !q.is_finite()
+            || !gain_db.is_finite()
+            || sample_rate <= 0.0
+            || freq_hz <= 0.0
+            || q <= 0.0
+            || freq_hz >= sample_rate * 0.49
+            || gain_db.abs() < GAIN_EPSILON_DB
+        {
+            return Self::identity();
+        }
+
+        let a = 10.0_f64.powf(gain_db / 40.0);
+        let omega0 = 2.0 * PI * freq_hz / sample_rate;
+        let cos_w0 = omega0.cos();
+        let sin_w0 = omega0.sin();
+        // Shelf slope S = 1 (мягкий полочный переход, без выделенного Q): sqrt((A + 1/A) * 0 + 2).
+        let alpha = sin_w0 / 2.0 * SQRT_2;
+
+        let b0 = a * ((a + 1.0) - (a - 1.0) * cos_w0 + 2.0 * alpha);
+        let b1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * cos_w0);
+        let b2 = a * ((a + 1.0) - (a - 1.0) * cos_w0 - 2.0 * alpha);
+        let a0 = (a + 1.0) + (a - 1.0) * cos_w0 + 2.0 * alpha;
+        let a1 = -2.0 * ((a - 1.0) + (a + 1.0) * cos_w0);
+        let a2 = (a + 1.0) + (a - 1.0) * cos_w0 - 2.0 * alpha;
+
+        let inv_a0 = 1.0 / a0;
+        Self {
+            b0: b0 * inv_a0,
+            b1: b1 * inv_a0,
+            b2: b2 * inv_a0,
+            a1: a1 * inv_a0,
+            a2: a2 * inv_a0,
+            active: true,
+        }
+    }
+
+    /// Вычисляет коэффициенты HighShelf по Audio EQ Cookbook (shelf slope S = 1).
+    fn high_shelf(sample_rate: f64, freq_hz: f64, q: f64, gain_db: f64) -> Self {
+        if !sample_rate.is_finite()
+            || !freq_hz.is_finite()
+            || !q.is_finite()
+            || !gain_db.is_finite()
+            || sample_rate <= 0.0
+            || freq_hz <= 0.0
+            || q <= 0.0
+            || freq_hz >= sample_rate * 0.49
+            || gain_db.abs() < GAIN_EPSILON_DB
+        {
+            return Self::identity();
+        }
+
+        let a = 10.0_f64.powf(gain_db / 40.0);
+        let omega0 = 2.0 * PI * freq_hz / sample_rate;
+        let cos_w0 = omega0.cos();
+        let sin_w0 = omega0.sin();
+        let alpha = sin_w0 / 2.0 * SQRT_2;
+
+        let b0 = a * ((a + 1.0) + (a - 1.0) * cos_w0 + 2.0 * alpha);
+        let b1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cos_w0);
+        let b2 = a * ((a + 1.0) + (a - 1.0) * cos_w0 - 2.0 * alpha);
+        let a0 = (a + 1.0) - (a - 1.0) * cos_w0 + 2.0 * alpha;
+        let a1 = 2.0 * ((a - 1.0) - (a + 1.0) * cos_w0);
+        let a2 = (a + 1.0) - (a - 1.0) * cos_w0 - 2.0 * alpha;
+
+        let inv_a0 = 1.0 / a0;
+        Self {
+            b0: b0 * inv_a0,
+            b1: b1 * inv_a0,
+            b2: b2 * inv_a0,
+            a1: a1 * inv_a0,
+            a2: a2 * inv_a0,
+            active: true,
+        }
+    }
+
+    /// Вычисляет коэффициенты LowCut (обрезка ниже среза = highpass) по Audio EQ Cookbook.
+    fn low_cut(sample_rate: f64, freq_hz: f64, q: f64) -> Self {
+        if !sample_rate.is_finite()
+            || !freq_hz.is_finite()
+            || !q.is_finite()
+            || sample_rate <= 0.0
+            || freq_hz <= 0.0
+            || q <= 0.0
+            || freq_hz >= sample_rate * 0.49
+        {
+            return Self::identity();
+        }
+
+        let omega0 = 2.0 * PI * freq_hz / sample_rate;
+        let cos_w0 = omega0.cos();
+        let sin_w0 = omega0.sin();
+        let alpha = sin_w0 / (2.0 * q);
+
+        let b0 = (1.0 + cos_w0) / 2.0;
+        let b1 = -(1.0 + cos_w0);
+        let b2 = (1.0 + cos_w0) / 2.0;
+        let a0 = 1.0 + alpha;
+        let a1 = -2.0 * cos_w0;
+        let a2 = 1.0 - alpha;
+
+        let inv_a0 = 1.0 / a0;
+        Self {
+            b0: b0 * inv_a0,
+            b1: b1 * inv_a0,
+            b2: b2 * inv_a0,
+            a1: a1 * inv_a0,
+            a2: a2 * inv_a0,
+            active: true,
+        }
+    }
+
+    /// Вычисляет коэффициенты HighCut (обрезка выше среза = lowpass) по Audio EQ Cookbook.
+    fn high_cut(sample_rate: f64, freq_hz: f64, q: f64) -> Self {
+        if !sample_rate.is_finite()
+            || !freq_hz.is_finite()
+            || !q.is_finite()
+            || sample_rate <= 0.0
+            || freq_hz <= 0.0
+            || q <= 0.0
+            || freq_hz >= sample_rate * 0.49
+        {
+            return Self::identity();
+        }
+
+        let omega0 = 2.0 * PI * freq_hz / sample_rate;
+        let cos_w0 = omega0.cos();
+        let sin_w0 = omega0.sin();
+        let alpha = sin_w0 / (2.0 * q);
+
+        let b0 = (1.0 - cos_w0) / 2.0;
+        let b1 = 1.0 - cos_w0;
+        let b2 = (1.0 - cos_w0) / 2.0;
+        let a0 = 1.0 + alpha;
+        let a1 = -2.0 * cos_w0;
+        let a2 = 1.0 - alpha;
+
+        let inv_a0 = 1.0 / a0;
+        Self {
+            b0: b0 * inv_a0,
+            b1: b1 * inv_a0,
+            b2: b2 * inv_a0,
+            a1: a1 * inv_a0,
+            a2: a2 * inv_a0,
+            active: true,
+        }
+    }
+
+    /// Строит коэффициенты фильтра из полосы параметрического эквалайзера.
+    /// Полоса предварительно проходит `ParamBand::normalized`.
+    fn from_param_band(sample_rate: f64, band: &ParamBand) -> Self {
+        match band.band_type {
+            ParamBandType::Peaking => {
+                Self::peaking(sample_rate, band.freq_hz, band.q, band.gain_db)
+            }
+            ParamBandType::LowShelf => {
+                Self::low_shelf(sample_rate, band.freq_hz, band.q, band.gain_db)
+            }
+            ParamBandType::HighShelf => {
+                Self::high_shelf(sample_rate, band.freq_hz, band.q, band.gain_db)
+            }
+            ParamBandType::LowCut => Self::low_cut(sample_rate, band.freq_hz, band.q),
+            ParamBandType::HighCut => Self::high_cut(sample_rate, band.freq_hz, band.q),
+        }
+    }
 }
 
 /// Внутреннее состояние Biquad-фильтра для одного канала (Direct Form II Transposed).
@@ -225,6 +542,18 @@ pub struct DspPipeline {
     crossfade_sec: AtomicU32,
     preamp_db: AtomicU32,
     bands: [AtomicU32; EQ_BAND_COUNT],
+    /// Режим эквалайзера (0 = Graphic, 1 = Parametric).
+    eq_mode: AtomicU32,
+    /// Количество активных параметрических полос (0..=MAX_PARAM_BANDS).
+    param_count: AtomicU32,
+    /// Тип полосы параметрического эквалайзера (числовое `ParamBandType`).
+    param_type: [AtomicU32; MAX_PARAM_BANDS],
+    /// Частота полосы, Гц (f32 bits).
+    param_freq: [AtomicU32; MAX_PARAM_BANDS],
+    /// Усиление полосы, дБ (f32 bits).
+    param_gain: [AtomicU32; MAX_PARAM_BANDS],
+    /// Добротность полосы (f32 bits).
+    param_q: [AtomicU32; MAX_PARAM_BANDS],
     generation: AtomicU64,
     reset_counter: AtomicU64,
 }
@@ -244,6 +573,12 @@ impl DspPipeline {
             crossfade_sec: AtomicU32::new(initial.crossfade_sec.to_bits()),
             preamp_db: AtomicU32::new(initial.preamp_db.to_bits()),
             bands: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
+            eq_mode: AtomicU32::new(initial.eq_mode.as_u32()),
+            param_count: AtomicU32::new(0),
+            param_type: std::array::from_fn(|_| AtomicU32::new(0)),
+            param_freq: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
+            param_gain: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
+            param_q: std::array::from_fn(|_| AtomicU32::new(1.0_f32.to_bits())),
             generation: AtomicU64::new(1),
             reset_counter: AtomicU64::new(0),
         }
@@ -260,6 +595,25 @@ impl DspPipeline {
         for (slot, &gain) in self.bands.iter().zip(norm.bands.iter()) {
             slot.store(gain.to_bits(), Ordering::Relaxed);
         }
+        self.eq_mode.store(norm.eq_mode.as_u32(), Ordering::Relaxed);
+        self.param_count
+            .store(norm.parametric_bands.len() as u32, Ordering::Relaxed);
+        for idx in 0..MAX_PARAM_BANDS {
+            match norm.parametric_bands.get(idx) {
+                Some(band) => {
+                    self.param_type[idx].store(band.band_type.as_u32(), Ordering::Relaxed);
+                    self.param_freq[idx].store((band.freq_hz as f32).to_bits(), Ordering::Relaxed);
+                    self.param_gain[idx].store((band.gain_db as f32).to_bits(), Ordering::Relaxed);
+                    self.param_q[idx].store((band.q as f32).to_bits(), Ordering::Relaxed);
+                }
+                None => {
+                    self.param_type[idx].store(ParamBandType::Peaking.as_u32(), Ordering::Relaxed);
+                    self.param_freq[idx].store(0.0_f32.to_bits(), Ordering::Relaxed);
+                    self.param_gain[idx].store(0.0_f32.to_bits(), Ordering::Relaxed);
+                    self.param_q[idx].store(1.0_f32.to_bits(), Ordering::Relaxed);
+                }
+            }
+        }
         self.generation.fetch_add(1, Ordering::Release);
         norm
     }
@@ -275,11 +629,24 @@ impl DspPipeline {
             .iter()
             .map(|slot| f32::from_bits(slot.load(Ordering::Relaxed)))
             .collect();
+        let eq_mode = EqMode::from_u32(self.eq_mode.load(Ordering::Relaxed));
+        let param_count = (self.param_count.load(Ordering::Relaxed) as usize)
+            .min(MAX_PARAM_BANDS);
+        let parametric_bands = (0..param_count)
+            .map(|idx| ParamBand {
+                band_type: ParamBandType::from_u32(self.param_type[idx].load(Ordering::Relaxed)),
+                freq_hz: f64::from(f32::from_bits(self.param_freq[idx].load(Ordering::Relaxed))),
+                gain_db: f64::from(f32::from_bits(self.param_gain[idx].load(Ordering::Relaxed))),
+                q: f64::from(f32::from_bits(self.param_q[idx].load(Ordering::Relaxed))),
+            })
+            .collect();
         DspState {
             bypass,
             crossfade_sec,
             preamp_db,
             bands,
+            eq_mode,
+            parametric_bands,
         }
     }
 
@@ -314,11 +681,14 @@ pub struct DspProcessor {
     preamp_current: f64,
     preamp_target: f64,
     preamp_step: f64,
-    coeffs: [BiquadCoeffs; EQ_BAND_COUNT],
-    states: [[BiquadState; STEREO_CHANNELS]; EQ_BAND_COUNT],
+    coeffs: [BiquadCoeffs; TOTAL_FILTERS],
+    states: [[BiquadState; STEREO_CHANNELS]; TOTAL_FILTERS],
     applied_generation: u64,
     applied_reset: u64,
 }
+
+/// Общее число Biquad-фильтров процессора: 10 графических + до 8 параметрических.
+const TOTAL_FILTERS: usize = EQ_BAND_COUNT + MAX_PARAM_BANDS;
 
 impl DspProcessor {
     /// Создаёт процессор для заданной частоты дискретизации.
@@ -336,8 +706,8 @@ impl DspProcessor {
             preamp_current: 1.0,
             preamp_target: 1.0,
             preamp_step: 4.0 / ramp_frames,
-            coeffs: [BiquadCoeffs::identity(); EQ_BAND_COUNT],
-            states: [[BiquadState::default(); STEREO_CHANNELS]; EQ_BAND_COUNT],
+            coeffs: [BiquadCoeffs::identity(); TOTAL_FILTERS],
+            states: [[BiquadState::default(); STEREO_CHANNELS]; TOTAL_FILTERS],
             applied_generation: 0,
             applied_reset: 0,
         }
@@ -369,14 +739,48 @@ impl DspProcessor {
         let preamp_db = f64::from(f32::from_bits(pipeline.preamp_db.load(Ordering::Relaxed)));
         self.preamp_target = db_to_linear(preamp_db);
 
-        for idx in 0..EQ_BAND_COUNT {
-            let gain_db = f64::from(f32::from_bits(pipeline.bands[idx].load(Ordering::Relaxed)));
-            self.coeffs[idx] = BiquadCoeffs::peaking(
-                self.sample_rate,
-                EQ_BAND_FREQUENCIES[idx],
-                EQ_PEAKING_Q,
-                gain_db,
-            );
+        let eq_mode = EqMode::from_u32(pipeline.eq_mode.load(Ordering::Relaxed));
+        let param_count = (pipeline.param_count.load(Ordering::Relaxed) as usize)
+            .min(MAX_PARAM_BANDS);
+
+        // Сбрасываем все слоты в identity, затем заполняем только активные.
+        for coeffs in &mut self.coeffs {
+            *coeffs = BiquadCoeffs::identity();
+        }
+
+        match eq_mode {
+            EqMode::Graphic => {
+                for idx in 0..EQ_BAND_COUNT {
+                    let gain_db =
+                        f64::from(f32::from_bits(pipeline.bands[idx].load(Ordering::Relaxed)));
+                    self.coeffs[idx] = BiquadCoeffs::peaking(
+                        self.sample_rate,
+                        EQ_BAND_FREQUENCIES[idx],
+                        EQ_PEAKING_Q,
+                        gain_db,
+                    );
+                }
+            }
+            EqMode::Parametric => {
+                for idx in 0..param_count {
+                    let band = ParamBand {
+                        band_type: ParamBandType::from_u32(
+                            pipeline.param_type[idx].load(Ordering::Relaxed),
+                        ),
+                        freq_hz: f64::from(f32::from_bits(
+                            pipeline.param_freq[idx].load(Ordering::Relaxed),
+                        )),
+                        gain_db: f64::from(f32::from_bits(
+                            pipeline.param_gain[idx].load(Ordering::Relaxed),
+                        )),
+                        q: f64::from(f32::from_bits(
+                            pipeline.param_q[idx].load(Ordering::Relaxed),
+                        )),
+                    };
+                    self.coeffs[EQ_BAND_COUNT + idx] =
+                        BiquadCoeffs::from_param_band(self.sample_rate, &band);
+                }
+            }
         }
 
         // Если это первая синхронизация, ставим preamp сразу в целевое значение.
@@ -419,7 +823,7 @@ impl DspProcessor {
             let mut left = f64::from(frame[0]) * self.preamp_current;
             let mut right = f64::from(frame[1]) * self.preamp_current;
 
-            for band_idx in 0..EQ_BAND_COUNT {
+            for band_idx in 0..TOTAL_FILTERS {
                 let c = &self.coeffs[band_idx];
                 if !c.active {
                     continue;
@@ -566,6 +970,8 @@ mod tests {
             crossfade_sec: 2.0,
             preamp_db: 6.0,
             bands: vec![12.0; EQ_BAND_COUNT],
+            eq_mode: EqMode::Graphic,
+            parametric_bands: vec![],
         });
         let mut processor = pipeline.create_processor(TEST_SR);
 
@@ -586,6 +992,8 @@ mod tests {
             crossfade_sec: 0.0,
             preamp_db: 3.0,
             bands: vec![3.0; EQ_BAND_COUNT],
+            eq_mode: EqMode::Graphic,
+            parametric_bands: vec![],
         });
         let mut processor = pipeline.create_processor(TEST_SR);
 
@@ -608,6 +1016,8 @@ mod tests {
             crossfade_sec: 2.0,
             preamp_db: 0.0,
             bands: vec![0.0; EQ_BAND_COUNT],
+            eq_mode: EqMode::Graphic,
+            parametric_bands: vec![],
         });
         let mut processor = pipeline.create_processor(TEST_SR);
 
@@ -628,6 +1038,8 @@ mod tests {
             crossfade_sec: 0.0,
             preamp_db: 0.0,
             bands,
+            eq_mode: EqMode::Graphic,
+            parametric_bands: vec![],
         });
 
         let gain_1k = measure_gain_db(&pipeline, 1000.0, TEST_SR);
@@ -655,6 +1067,8 @@ mod tests {
             crossfade_sec: 0.0,
             preamp_db: 0.0,
             bands,
+            eq_mode: EqMode::Graphic,
+            parametric_bands: vec![],
         });
 
         let gain_32 = measure_gain_db(&pipeline, 32.0, TEST_SR);
@@ -679,6 +1093,8 @@ mod tests {
             crossfade_sec: 0.0,
             preamp_db: -6.0,
             bands: vec![0.0; EQ_BAND_COUNT],
+            eq_mode: EqMode::Graphic,
+            parametric_bands: vec![],
         });
 
         let gain_500 = measure_gain_db(&pipeline, 500.0, TEST_SR);
@@ -699,6 +1115,8 @@ mod tests {
             crossfade_sec: 0.0,
             preamp_db: 0.0,
             bands,
+            eq_mode: EqMode::Graphic,
+            parametric_bands: vec![],
         });
         let mut processor = pipeline.create_processor(TEST_SR);
 
@@ -726,6 +1144,8 @@ mod tests {
             crossfade_sec: f32::NAN,
             preamp_db: 42.0,
             bands: vec![-20.0, f32::INFINITY, 3.5],
+            eq_mode: EqMode::Graphic,
+            parametric_bands: vec![],
         };
         let norm = raw.normalized();
         assert_eq!(norm.crossfade_sec, 0.0);
@@ -743,6 +1163,364 @@ mod tests {
         let coeffs = BiquadCoeffs::peaking(24_000.0, 16_000.0, EQ_PEAKING_Q, 12.0);
         assert!(!coeffs.active);
         assert_eq!(coeffs, BiquadCoeffs::identity());
+    }
+
+    // ===== Параметрический эквалайзер =====
+
+    /// Параметрический Peaking на 1 кГц: +9 дБ усиливают целевую частоту на ~+9 дБ.
+    #[test]
+    fn parametric_peaking_boosts_target_frequency() {
+        let pipeline = DspPipeline::new();
+        pipeline.apply_state(DspState {
+            bypass: false,
+            crossfade_sec: 0.0,
+            preamp_db: 0.0,
+            bands: vec![0.0; EQ_BAND_COUNT],
+            eq_mode: EqMode::Parametric,
+            parametric_bands: vec![ParamBand {
+                band_type: ParamBandType::Peaking,
+                freq_hz: 1000.0,
+                gain_db: 9.0,
+                q: 1.0,
+            }],
+        });
+
+        let gain_1k = measure_gain_db(&pipeline, 1000.0, TEST_SR);
+        let gain_64 = measure_gain_db(&pipeline, 64.0, TEST_SR);
+
+        assert!(
+            (gain_1k - 9.0).abs() < 0.3,
+            "expected ~+9.0 dB at 1 kHz, got {gain_1k:.3} dB"
+        );
+        assert!(
+            gain_64.abs() < 0.3,
+            "expected ~0.0 dB at 64 Hz, got {gain_64:.3} dB"
+        );
+    }
+
+    /// LowShelf поднимает всё, что ниже частоты среза, почти не задевая верх.
+    #[test]
+    fn parametric_low_shelf_boosts_low_frequencies() {
+        let pipeline = DspPipeline::new();
+        pipeline.apply_state(DspState {
+            bypass: false,
+            crossfade_sec: 0.0,
+            preamp_db: 0.0,
+            bands: vec![0.0; EQ_BAND_COUNT],
+            eq_mode: EqMode::Parametric,
+            parametric_bands: vec![ParamBand {
+                band_type: ParamBandType::LowShelf,
+                freq_hz: 200.0,
+                gain_db: 6.0,
+                q: 0.7,
+            }],
+        });
+
+        let gain_64 = measure_gain_db(&pipeline, 64.0, TEST_SR);
+        let gain_2k = measure_gain_db(&pipeline, 2000.0, TEST_SR);
+
+        assert!(
+            (gain_64 - 6.0).abs() < 0.5,
+            "expected ~+6.0 dB at 64 Hz, got {gain_64:.3} dB"
+        );
+        assert!(
+            gain_2k.abs() < 0.5,
+            "expected ~0.0 dB at 2 kHz, got {gain_2k:.3} dB"
+        );
+    }
+
+    /// HighShelf поднимает всё, что выше частоты среза, почти не задевая низ.
+    #[test]
+    fn parametric_high_shelf_boosts_high_frequencies() {
+        let pipeline = DspPipeline::new();
+        pipeline.apply_state(DspState {
+            bypass: false,
+            crossfade_sec: 0.0,
+            preamp_db: 0.0,
+            bands: vec![0.0; EQ_BAND_COUNT],
+            eq_mode: EqMode::Parametric,
+            parametric_bands: vec![ParamBand {
+                band_type: ParamBandType::HighShelf,
+                freq_hz: 4000.0,
+                gain_db: 6.0,
+                q: 0.7,
+            }],
+        });
+
+        let gain_8k = measure_gain_db(&pipeline, 8000.0, TEST_SR);
+        let gain_200 = measure_gain_db(&pipeline, 200.0, TEST_SR);
+
+        assert!(
+            (gain_8k - 6.0).abs() < 0.5,
+            "expected ~+6.0 dB at 8 kHz, got {gain_8k:.3} dB"
+        );
+        assert!(
+            gain_200.abs() < 0.5,
+            "expected ~0.0 dB at 200 Hz, got {gain_200:.3} dB"
+        );
+    }
+
+    /// LowCut на 500 Гц сильно ослабляет 64 Гц и почти не влияет на 4 кГц.
+    #[test]
+    fn parametric_low_cut_attenuates_low_frequencies() {
+        let pipeline = DspPipeline::new();
+        pipeline.apply_state(DspState {
+            bypass: false,
+            crossfade_sec: 0.0,
+            preamp_db: 0.0,
+            bands: vec![0.0; EQ_BAND_COUNT],
+            eq_mode: EqMode::Parametric,
+            parametric_bands: vec![ParamBand {
+                band_type: ParamBandType::LowCut,
+                freq_hz: 500.0,
+                gain_db: 0.0,
+                q: 0.71,
+            }],
+        });
+
+        let gain_64 = measure_gain_db(&pipeline, 64.0, TEST_SR);
+        let gain_4k = measure_gain_db(&pipeline, 4000.0, TEST_SR);
+
+        assert!(
+            gain_64 < -20.0,
+            "expected strong attenuation at 64 Hz, got {gain_64:.3} dB"
+        );
+        assert!(
+            gain_4k.abs() < 0.3,
+            "expected ~0.0 dB at 4 kHz, got {gain_4k:.3} dB"
+        );
+    }
+
+    /// HighCut на 2 кГц сильно ослабляет 8 кГц и почти не влияет на 200 Гц.
+    #[test]
+    fn parametric_high_cut_attenuates_high_frequencies() {
+        let pipeline = DspPipeline::new();
+        pipeline.apply_state(DspState {
+            bypass: false,
+            crossfade_sec: 0.0,
+            preamp_db: 0.0,
+            bands: vec![0.0; EQ_BAND_COUNT],
+            eq_mode: EqMode::Parametric,
+            parametric_bands: vec![ParamBand {
+                band_type: ParamBandType::HighCut,
+                freq_hz: 2000.0,
+                gain_db: 0.0,
+                q: 0.71,
+            }],
+        });
+
+        let gain_8k = measure_gain_db(&pipeline, 8000.0, TEST_SR);
+        let gain_200 = measure_gain_db(&pipeline, 200.0, TEST_SR);
+
+        assert!(
+            gain_8k < -20.0,
+            "expected strong attenuation at 8 kHz, got {gain_8k:.3} dB"
+        );
+        assert!(
+            gain_200.abs() < 0.3,
+            "expected ~0.0 dB at 200 Hz, got {gain_200:.3} dB"
+        );
+    }
+
+    /// Несколько параметрических полос работают каскадом (до MAX_PARAM_BANDS).
+    #[test]
+    fn parametric_multiple_bands_cascade() {
+        let pipeline = DspPipeline::new();
+        pipeline.apply_state(DspState {
+            bypass: false,
+            crossfade_sec: 0.0,
+            preamp_db: 0.0,
+            bands: vec![0.0; EQ_BAND_COUNT],
+            eq_mode: EqMode::Parametric,
+            parametric_bands: vec![
+                ParamBand {
+                    band_type: ParamBandType::Peaking,
+                    freq_hz: 100.0,
+                    gain_db: 6.0,
+                    q: 1.0,
+                },
+                ParamBand {
+                    band_type: ParamBandType::Peaking,
+                    freq_hz: 5000.0,
+                    gain_db: 6.0,
+                    q: 1.0,
+                },
+            ],
+        });
+
+        let gain_100 = measure_gain_db(&pipeline, 100.0, TEST_SR);
+        let gain_5k = measure_gain_db(&pipeline, 5000.0, TEST_SR);
+
+        assert!(
+            (gain_100 - 6.0).abs() < 0.3,
+            "expected ~+6.0 dB at 100 Hz, got {gain_100:.3} dB"
+        );
+        assert!(
+            (gain_5k - 6.0).abs() < 0.3,
+            "expected ~+6.0 dB at 5 kHz, got {gain_5k:.3} dB"
+        );
+    }
+
+    /// В Parametric-режиме графические полосы полностью игнорируются и наоборот.
+    #[test]
+    fn parametric_mode_ignores_graphic_bands() {
+        let pipeline = DspPipeline::new();
+        pipeline.apply_state(DspState {
+            bypass: false,
+            crossfade_sec: 0.0,
+            preamp_db: 0.0,
+            bands: vec![12.0; EQ_BAND_COUNT],
+            eq_mode: EqMode::Parametric,
+            parametric_bands: vec![ParamBand {
+                band_type: ParamBandType::Peaking,
+                freq_hz: 1000.0,
+                gain_db: 0.0,
+                q: 1.0,
+            }],
+        });
+
+        // Графический boost 12 дБ на всех полосах не должен применяться:
+        // на 64 Гц остаётся ~0 дБ (плоский параметрический).
+        let gain_64 = measure_gain_db(&pipeline, 64.0, TEST_SR);
+        assert!(
+            gain_64.abs() < 0.3,
+            "graphic bands must be ignored in parametric mode, got {gain_64:.3} dB"
+        );
+    }
+
+    /// Нормализация клампит параметры полос, обрезает список до MAX_PARAM_BANDS,
+    /// отбрасывает полосы с нечисловой частотой.
+    #[test]
+    fn param_band_normalization_clamps_and_sanitizes() {
+        let raw = DspState {
+            bypass: false,
+            crossfade_sec: 2.0,
+            preamp_db: 0.0,
+            bands: vec![0.0; EQ_BAND_COUNT],
+            eq_mode: EqMode::Parametric,
+            parametric_bands: vec![
+                ParamBand {
+                    band_type: ParamBandType::Peaking,
+                    freq_hz: 5.0,
+                    gain_db: 99.0,
+                    q: 100.0,
+                },
+                ParamBand {
+                    band_type: ParamBandType::LowCut,
+                    freq_hz: f64::NAN,
+                    gain_db: 0.0,
+                    q: 1.0,
+                },
+                ParamBand {
+                    band_type: ParamBandType::HighCut,
+                    freq_hz: f64::INFINITY,
+                    gain_db: 0.0,
+                    q: 1.0,
+                },
+            ],
+        };
+        let norm = raw.normalized();
+        assert_eq!(norm.parametric_bands.len(), 1);
+        let band = norm.parametric_bands[0];
+        assert_eq!(band.freq_hz, PARAM_MIN_FREQ_HZ);
+        assert_eq!(band.gain_db, f64::from(EQ_MAX_GAIN_DB));
+        assert_eq!(band.q, PARAM_MAX_Q);
+
+        // Больше MAX_PARAM_BANDS полос обрезается.
+        let many = DspState {
+            bypass: false,
+            crossfade_sec: 2.0,
+            preamp_db: 0.0,
+            bands: vec![0.0; EQ_BAND_COUNT],
+            eq_mode: EqMode::Parametric,
+            parametric_bands: vec![
+                ParamBand {
+                    band_type: ParamBandType::Peaking,
+                    freq_hz: 1000.0,
+                    gain_db: 0.0,
+                    q: 1.0,
+                };
+                MAX_PARAM_BANDS + 4
+            ],
+        };
+        assert_eq!(many.normalized().parametric_bands.len(), MAX_PARAM_BANDS);
+    }
+
+    /// Pipeline round-trip сохраняет параметры параметрических полос.
+    #[test]
+    fn pipeline_state_roundtrips_parametric_bands() {
+        let pipeline = DspPipeline::new();
+        let applied = pipeline.apply_state(DspState {
+            bypass: false,
+            crossfade_sec: 1.0,
+            preamp_db: 0.0,
+            bands: vec![0.0; EQ_BAND_COUNT],
+            eq_mode: EqMode::Parametric,
+            parametric_bands: vec![ParamBand {
+                band_type: ParamBandType::HighShelf,
+                freq_hz: 8000.0,
+                gain_db: -3.5,
+                q: 0.9,
+            }],
+        });
+
+        let snapshot = pipeline.state();
+        assert_eq!(snapshot.eq_mode, EqMode::Parametric);
+        assert_eq!(snapshot.parametric_bands.len(), 1);
+        let band = snapshot.parametric_bands[0];
+        assert_eq!(band.band_type, ParamBandType::HighShelf);
+        assert!((band.freq_hz - 8000.0).abs() < 1e-3);
+        assert!((band.gain_db - (-3.5)).abs() < 1e-3);
+        assert!((band.q - 0.9).abs() < 1e-3);
+    }
+
+    /// Старый JSON без полей eq_mode/parametricBands десериализуется
+    /// в Graphic-режим с пустым списком (обратная совместимость).
+    #[test]
+    fn deserializes_legacy_dsp_state_json() {
+        let legacy = r#"{
+            "bypass": false,
+            "crossfadeSec": 2.0,
+            "preampDb": 1.5,
+            "bands": [0, 0, 0, 0, 0, 3, 0, 0, 0, 0]
+        }"#;
+        let state: DspState = serde_json::from_str(legacy).expect("legacy JSON must parse");
+        assert_eq!(state.eq_mode, EqMode::Graphic);
+        assert!(state.parametric_bands.is_empty());
+        assert_eq!(state.preamp_db, 1.5);
+    }
+
+    /// Частота выше Найквиста в параметрической полосе безопасно игнорируется.
+    #[test]
+    fn parametric_nyquist_guard_prevents_instability() {
+        let coeffs = BiquadCoeffs::low_cut(24_000.0, 16_000.0, 1.0);
+        assert!(!coeffs.active);
+        assert_eq!(coeffs, BiquadCoeffs::identity());
+    }
+
+    /// EqMode и ParamBandType корректно конвертируются в u32 и обратно.
+    #[test]
+    fn eq_mode_and_band_type_u32_roundtrip() {
+        assert_eq!(EqMode::from_u32(EqMode::Graphic.as_u32()), EqMode::Graphic);
+        assert_eq!(
+            EqMode::from_u32(EqMode::Parametric.as_u32()),
+            EqMode::Parametric
+        );
+        // Неизвестное значение → Graphic.
+        assert_eq!(EqMode::from_u32(99), EqMode::Graphic);
+
+        for (band_type, raw) in [
+            (ParamBandType::Peaking, 0),
+            (ParamBandType::LowShelf, 1),
+            (ParamBandType::HighShelf, 2),
+            (ParamBandType::LowCut, 3),
+            (ParamBandType::HighCut, 4),
+        ] {
+            assert_eq!(ParamBandType::from_u32(band_type.as_u32()), band_type);
+            assert_eq!(ParamBandType::from_u32(raw), band_type);
+        }
+        // Неизвестное значение → Peaking.
+        assert_eq!(ParamBandType::from_u32(77), ParamBandType::Peaking);
     }
 
     /// Equal-power кроссфейд сохраняет постоянную мощность (out^2 + in^2 == 1) на всей кривой.
