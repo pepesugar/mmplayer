@@ -41,12 +41,19 @@ pub fn run() {
                 eprintln!("mark_missing_tracks: помечено недоступных треков: {marked}");
             }
             let saved_dsp_state = commands::load_persisted_dsp_state(&conn);
+            let saved_vst_chain = commands::load_persisted_vst_chain(&conn);
             app.manage(AppState::new(conn));
 
             // Плеер — ОТДЕЛЬНЫЙ managed state (не внутри AppState: не смешивать
             // Mutex<Connection> с аудио-состоянием; порядок локов: БД → плеер).
             let player = PlayerHandle::spawn();
             player.set_dsp_state(saved_dsp_state);
+            {
+                let mut engine = player.vst_engine();
+                if let Err(err) = engine.sync_chain(&saved_vst_chain) {
+                    eprintln!("vst_chain: часть плагинов не загрузилась: {err}");
+                }
+            }
             app.manage(player.clone());
 
             // Emitter-поток — единственный потребитель take_event (обязательство
@@ -118,6 +125,12 @@ pub fn run() {
             // DSP и 10-полосный эквалайзер.
             commands::get_dsp_state,
             commands::set_dsp_state,
+            commands::list_vst_plugins,
+            commands::add_vst_plugin,
+            commands::remove_vst_plugin,
+            commands::set_vst_plugin_enabled,
+            commands::reorder_vst_plugins,
+            commands::set_vst_plugin_params,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

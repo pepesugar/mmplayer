@@ -14,7 +14,6 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::Arc;
-use vst::buffer::AudioBuffer;
 use vst::host::{Host, HostBuffer, PluginLoader};
 use vst::plugin::{Info, Plugin, PluginParameters};
 
@@ -63,6 +62,14 @@ impl VstPluginSpec {
             name: String::new(),
             enabled: true,
             params: Vec::new(),
+        }
+    }
+
+    /// То же, но с заданным отображаемым именем (из `get_info` плагина).
+    pub fn from_path_with_name(path: &str, name: String) -> Self {
+        VstPluginSpec {
+            name,
+            ..Self::from_path(path)
         }
     }
 }
@@ -389,6 +396,13 @@ impl VstEngine {
         }
     }
 
+    /// Одноразовая загрузка DLL только ради имени плагина (командный поток):
+    /// эффект создаётся, опрашивается и сразу выбрасывается.
+    pub fn probe_name(&self, path: &str) -> Result<String, String> {
+        let effect = (self.loader)(path, self.sample_rate.max(44_100))?;
+        Ok(effect.name().trim().to_string())
+    }
+
     /// Снимок описаний цепочки — то, что возвращается фронтенду.
     pub fn specs(&self) -> Vec<VstPluginSpec> {
         self.chain.iter().map(|s| s.spec.clone()).collect()
@@ -625,6 +639,15 @@ mod tests {
         fn set_sample_rate(&mut self, rate: u32) {
             self.seen_rate = Some(rate);
         }
+    }
+
+    #[test]
+    fn probe_name_reports_effect_name() {
+        let mut engine = VstEngine::with_loader(mock_loader());
+        assert_eq!(engine.probe_name("mock:gain:0.5").unwrap(), "MockGain 0.5");
+        assert!(engine.probe_name("mock:bogus").is_err());
+        // Зонд не меняет цепочку.
+        assert!(engine.specs().is_empty());
     }
 
     fn mock_loader() -> VstEffectLoader {

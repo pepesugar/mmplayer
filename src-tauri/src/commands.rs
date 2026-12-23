@@ -13,6 +13,7 @@ use crate::audio::queue::{QueueItem, QueueSnapshot};
 use crate::audio::RepeatMode;
 use crate::db::mixes::MixItem;
 use crate::db::{self, Folder, PlayEvent, PlaylistItem, TrackItem};
+use crate::dsp::vst::{VstChainState, VstPluginSpec, VST_CHAIN_SETTINGS_KEY};
 use crate::dsp::DspState;
 use crate::indexer::{self, ScanResult};
 use crate::lyrics;
@@ -1177,6 +1178,170 @@ pub async fn set_dsp_state(
 }
 
 // ---------------------------------------------------------------------------
+// VST-плагины (шаг 5): тонкие команды над VstEngine + персист в settings.
+// ---------------------------------------------------------------------------
+
+/// Загружает сохранённую цепочку VST из БД (при отсутствии/повреждённом JSON — пустая).
+pub fn load_persisted_vst_chain(conn: &Connection) -> VstChainState {
+    db::get_setting(conn, VST_CHAIN_SETTINGS_KEY)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<VstChainState>(&raw).ok())
+        .map(|s| s.normalized())
+        .unwrap_or_default()
+}
+
+/// Сохраняет цепочку VST в таблицу `settings` в формате JSON.
+fn persist_vst_chain(conn: &Connection, chain: &VstChainState) -> Result<(), String> {
+    let json = serde_json::to_string(chain)
+        .map_err(|e| format!("не удалось сериализовать цепочку VST: {e}"))?;
+    db::set_setting(conn, VST_CHAIN_SETTINGS_KEY, &json)
+        .map_err(|e| format!("не удалось сохранить цепочку VST: {e}"))
+}
+
+/// Снимок описаний плагинов активной цепочки.
+fn engine_chain(player: &PlayerHandle) -> VstChainState {
+    VstChainState {
+        plugins: player.vst_engine().specs(),
+    }
+}
+
+/// Список VST-плагинов текущей цепочки (порядок = порядок обработки).
+#[tauri::command]
+pub async fn list_vst_plugins(player: State<'_, PlayerHandle>) -> Result<Vec<VstPluginSpec>, String> {
+    Ok(player.vst_engine().specs())
+}
+
+/// Добавить VST-плагин (.dll) в конец цепочки. Файл должен существовать;
+/// имя берётся из плагина, при неудаче — из имени файла.
+#[tauri::command]
+pub async fn add_vst_plugin(
+    player: State<'_, PlayerHandle>,
+    app_state: State<'_, AppState>,
+    path: String,
+) -> Result<VstPluginSpec, String> {
+    let file = PathBuf::from(&path);
+    if !file.is_file() {
+        return Err(format!("Файл не найден: {path}"));
+    }
+    if file.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() != Some("dll") {
+        return Err("Поддерживаются только плагины VST2 (.dll)".to_string());
+    }
+
+    let mut engine = player.vst_engine();
+    let name = engine
+        .probe_name(&path)
+        .ok()
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| {
+            file.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("VST плагин")
+                .to_string()
+        });
+
+    let mut chain = VstChainState {
+        plugins: engine.specs(),
+    };
+    let spec = VstPluginSpec::from_path_with_name(&path, name);
+    chain.plugins.push(spec.clone());
+    engine.sync_chain(&chain)?;
+    drop(engine);
+
+    with_conn(&app_state, |conn| persist_vst_chain(conn, &chain.normalized()))?;
+    Ok(spec)
+}
+
+/// Удалить плагин из цепочки по id.
+#[tauri::command]
+pub async fn remove_vst_plugin(
+    player: State<'_, PlayerHandle>,
+    app_state: State<'_, AppState>,
+    id: u64,
+) -> Result<(), String> {
+    let mut chain = engine_chain(&player);
+    let before = chain.plugins.len();
+    chain.plugins.retain(|p| p.id != id);
+    if chain.plugins.len() == before {
+        return Err("Плагин с таким id не найден".to_string());
+    }
+    player.vst_engine().sync_chain(&chain)?;
+    with_conn(&app_state, |conn| persist_vst_chain(conn, &chain))?;
+    Ok(())
+}
+
+/// Включить/выключить плагин (включение лениво загружает DLL).
+#[tauri::command]
+pub async fn set_vst_plugin_enabled(
+    player: State<'_, PlayerHandle>,
+    app_state: State<'_, AppState>,
+    id: u64,
+    enabled: bool,
+) -> Result<(), String> {
+    let mut chain = engine_chain(&player);
+    let spec = chain
+        .get_mut(id)
+        .ok_or_else(|| "Плагин с таким id не найден".to_string())?;
+    if spec.enabled == enabled {
+        return Ok(());
+    }
+    spec.enabled = enabled;
+    player.vst_engine().sync_chain(&chain)?;
+    with_conn(&app_state, |conn| persist_vst_chain(conn, &chain))?;
+    Ok(())
+}
+
+/// Переставить плагины: новый порядок задаётся списком id (полным).
+#[tauri::command]
+pub async fn reorder_vst_plugins(
+    player: State<'_, PlayerHandle>,
+    app_state: State<'_, AppState>,
+    ids: Vec<u64>,
+) -> Result<(), String> {
+    let mut chain = engine_chain(&player);
+    if ids.len() != chain.plugins.len() {
+        return Err("Порядок должен содержать все плагины цепочки".to_string());
+    }
+    let mut ordered = Vec::with_capacity(chain.plugins.len());
+    for id in ids {
+        let Some(pos) = chain.plugins.iter().position(|p| p.id == id) else {
+            return Err("Плагин с таким id не найден".to_string());
+        };
+        ordered.push(chain.plugins.remove(pos));
+    }
+    chain.plugins = ordered;
+    player.vst_engine().sync_chain(&chain)?;
+    with_conn(&app_state, |conn| persist_vst_chain(conn, &chain))?;
+    Ok(())
+}
+
+/// Установить значение параметра плагина (нормализованное 0..1).
+#[tauri::command]
+pub async fn set_vst_plugin_params(
+    player: State<'_, PlayerHandle>,
+    app_state: State<'_, AppState>,
+    id: u64,
+    index: i32,
+    value: f32,
+) -> Result<(), String> {
+    if !(0.0..=1.0).contains(&value) {
+        return Err("Значение параметра должно быть в диапазоне 0..1".to_string());
+    }
+    let mut chain = engine_chain(&player);
+    let spec = chain
+        .get_mut(id)
+        .ok_or_else(|| "Плагин с таким id не найден".to_string())?;
+    let slot = index.max(0) as usize;
+    if slot >= spec.params.len() {
+        spec.params.resize(slot + 1, 0.0);
+    }
+    spec.params[slot] = value;
+    player.vst_engine().sync_chain(&chain)?;
+    with_conn(&app_state, |conn| persist_vst_chain(conn, &chain))?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // Фоновые потоки событий воспроизведения (задача 3.4)
 // ---------------------------------------------------------------------------
 
@@ -1699,6 +1864,29 @@ mod tests {
         // Повреждённый JSON безопасно откатывается к дефолту.
         db::set_setting(&conn, DSP_STATE_SETTING_KEY, "{broken json").unwrap();
         assert_eq!(load_persisted_dsp_state(&conn), DspState::default());
+    }
+
+    #[test]
+    fn vst_chain_persistence_roundtrip_and_corrupt_fallback() {
+        let conn = Connection::open_in_memory().unwrap();
+        db::init(&conn).unwrap();
+
+        assert_eq!(load_persisted_vst_chain(&conn), VstChainState::default());
+
+        let custom = VstChainState {
+            plugins: vec![VstPluginSpec {
+                id: 42,
+                path: "C:\\VST\\mock.dll".into(),
+                name: "Mock".into(),
+                enabled: true,
+                params: vec![0.25, 0.75],
+            }],
+        };
+        persist_vst_chain(&conn, &custom).unwrap();
+        assert_eq!(load_persisted_vst_chain(&conn), custom);
+
+        db::set_setting(&conn, VST_CHAIN_SETTINGS_KEY, "{broken").unwrap();
+        assert_eq!(load_persisted_vst_chain(&conn), VstChainState::default());
     }
 
     fn sample_details_row(path: &str) -> db::TrackDetailsRow {
