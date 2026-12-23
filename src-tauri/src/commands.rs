@@ -13,6 +13,7 @@ use crate::audio::queue::{QueueItem, QueueSnapshot};
 use crate::audio::RepeatMode;
 use crate::db::mixes::MixItem;
 use crate::db::{self, Folder, PlayEvent, PlaylistItem, TrackItem};
+use crate::dsp::vst::{VstChainState, VstPluginSpec, VST_CHAIN_SETTINGS_KEY};
 use crate::dsp::DspState;
 use crate::indexer::{self, ScanResult};
 use crate::lyrics;
@@ -59,7 +60,7 @@ pub struct TrackAudioInfo {
 }
 
 /// Сведения о треке из библиотеки для экрана «Свойства трека».
-#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackLibraryInfo {
     pub path: String,
@@ -85,6 +86,11 @@ pub struct TrackLibraryInfo {
     pub rating: i64,
     pub available: bool,
     pub genres: Vec<String>,
+    /// ReplayGain из тегов (дБ / линейный peak); `None` — тега нет.
+    pub rg_track_gain_db: Option<f64>,
+    pub rg_album_gain_db: Option<f64>,
+    pub rg_track_peak: Option<f64>,
+    pub rg_album_peak: Option<f64>,
     pub lyrics_source: Option<String>,
     pub lyrics_synced: bool,
     pub lyrics_offset_ms: i64,
@@ -92,7 +98,7 @@ pub struct TrackLibraryInfo {
 
 /// Полные свойства трека: библиотечные данные, параметры файла и теговые блоки.
 /// `file` = `None` при ошибке чтения файла, причина остаётся в `file_error`.
-#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackProperties {
     pub track_id: i64,
@@ -465,6 +471,10 @@ fn library_info(row: &db::TrackDetailsRow) -> TrackLibraryInfo {
         rating: row.rating,
         available: row.available,
         genres: row.genres.clone(),
+        rg_track_gain_db: row.rg_track_gain_db,
+        rg_album_gain_db: row.rg_album_gain_db,
+        rg_track_peak: row.rg_track_peak,
+        rg_album_peak: row.rg_album_peak,
         lyrics_source: row.lyrics_source.clone(),
         lyrics_synced: row.lyrics_synced,
         lyrics_offset_ms: row.lyrics_offset_ms,
@@ -820,19 +830,31 @@ pub fn import_playlist(
 /// на стороне команды).
 fn resolve_queue_items(conn: &Connection, track_ids: &[i64]) -> Result<Vec<QueueItem>, String> {
     let mut stmt = conn
-        .prepare("SELECT path, duration_ms FROM tracks WHERE id = ?1 AND available = 1")
+        .prepare(
+            "SELECT path, duration_ms, rg_track_gain_db, rg_album_gain_db
+             FROM tracks WHERE id = ?1 AND available = 1",
+        )
         .map_err(|e| format!("не удалось подготовить запрос трека: {e}"))?;
     let mut items = Vec::with_capacity(track_ids.len());
     for &track_id in track_ids {
         let row = stmt.query_row([track_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, Option<f64>>(2)?,
+                row.get::<_, Option<f64>>(3)?,
+            ))
         });
         match row {
-            Ok((path, duration_ms)) => items.push(QueueItem {
-                track_id,
-                path: PathBuf::from(path),
-                duration_ms,
-            }),
+            Ok((path, duration_ms, rg_track_gain_db, rg_album_gain_db)) => {
+                items.push(QueueItem {
+                    track_id,
+                    path: PathBuf::from(path),
+                    duration_ms,
+                    rg_track_gain_db,
+                    rg_album_gain_db,
+                })
+            }
             // Нет строки (id не существует или файл недоступен) — пропуск.
             Err(rusqlite::Error::QueryReturnedNoRows) => continue,
             Err(e) => return Err(format!("не удалось прочитать трек #{track_id}: {e}")),
@@ -851,6 +873,8 @@ fn resolve_library_queue_items(conn: &Connection) -> Result<Vec<QueueItem>, Stri
             track_id: row.id,
             path: PathBuf::from(row.path),
             duration_ms: row.duration_ms,
+            rg_track_gain_db: row.rg_track_gain_db,
+            rg_album_gain_db: row.rg_album_gain_db,
         })
         .collect())
 }
@@ -1153,6 +1177,227 @@ pub async fn set_dsp_state(
     Ok(applied)
 }
 
+/// Включает/выключает спектроанализатор (событие `spectrum` эмитится только
+/// пока флаг поднят — фронт подписывается на время видимости канваса EQ).
+#[tauri::command]
+pub async fn set_spectrum_enabled(
+    player: State<'_, PlayerHandle>,
+    enabled: bool,
+) -> Result<(), String> {
+    player.set_spectrum_enabled(enabled);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Спектроанализатор: выделенный поток-эмиттер события `spectrum`.
+// ---------------------------------------------------------------------------
+
+/// Период эмиссии спектра (≈30 Гц — плавная анимация канваса).
+const SPECTRUM_TICK: Duration = Duration::from_millis(33);
+
+/// Цикл spectrum-потока: читает готовые бины из анализатора плеера и эмитит
+/// событие `spectrum`, пока флаг включён. Никаких emit из аудио-потоков —
+/// только здесь (зеркало обязательства emitter-потока 3.3/3.4).
+fn spectrum_loop(app: AppHandle, player: PlayerHandle, stop: Arc<AtomicBool>) {
+    loop {
+        thread::sleep(SPECTRUM_TICK);
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
+        if !player.spectrum_enabled() {
+            continue;
+        }
+        let bins = player.spectrum_bins();
+        if bins.is_empty() {
+            continue;
+        }
+        let _ = app.emit("spectrum", serde_json::json!({ "bins": bins }));
+    }
+}
+
+/// Добавляет spectrum-поток к плееру (вызывается из `setup`). Стоп-флаг
+/// возвращается наружу — гасится вместе с emitter-потоком при выходе.
+pub fn spawn_spectrum_loop(
+    app: AppHandle,
+    player: &PlayerHandle,
+) -> Result<(Arc<AtomicBool>, thread::JoinHandle<()>), String> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let thread = thread::Builder::new()
+        .name("mmplayer-spectrum".to_owned())
+        .spawn({
+            let app = app.clone();
+            let player = player.clone();
+            let stop = Arc::clone(&stop);
+            move || spectrum_loop(app, player, stop)
+        })
+        .map_err(|err| format!("не удалось запустить поток спектра: {err}"))?;
+    Ok((stop, thread))
+}
+
+// ---------------------------------------------------------------------------
+// VST-плагины (шаг 5): тонкие команды над VstEngine + персист в settings.
+// ---------------------------------------------------------------------------
+
+/// Загружает сохранённую цепочку VST из БД (при отсутствии/повреждённом JSON — пустая).
+pub fn load_persisted_vst_chain(conn: &Connection) -> VstChainState {
+    db::get_setting(conn, VST_CHAIN_SETTINGS_KEY)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<VstChainState>(&raw).ok())
+        .map(|s| s.normalized())
+        .unwrap_or_default()
+}
+
+/// Сохраняет цепочку VST в таблицу `settings` в формате JSON.
+fn persist_vst_chain(conn: &Connection, chain: &VstChainState) -> Result<(), String> {
+    let json = serde_json::to_string(chain)
+        .map_err(|e| format!("не удалось сериализовать цепочку VST: {e}"))?;
+    db::set_setting(conn, VST_CHAIN_SETTINGS_KEY, &json)
+        .map_err(|e| format!("не удалось сохранить цепочку VST: {e}"))
+}
+
+/// Снимок описаний плагинов активной цепочки.
+fn engine_chain(player: &PlayerHandle) -> VstChainState {
+    VstChainState {
+        plugins: player.vst_engine().specs(),
+    }
+}
+
+/// Список VST-плагинов текущей цепочки (порядок = порядок обработки).
+#[tauri::command]
+pub async fn list_vst_plugins(player: State<'_, PlayerHandle>) -> Result<Vec<VstPluginSpec>, String> {
+    Ok(player.vst_engine().specs())
+}
+
+/// Добавить VST-плагин (.dll) в конец цепочки. Файл должен существовать;
+/// имя берётся из плагина, при неудаче — из имени файла.
+#[tauri::command]
+pub async fn add_vst_plugin(
+    player: State<'_, PlayerHandle>,
+    app_state: State<'_, AppState>,
+    path: String,
+) -> Result<VstPluginSpec, String> {
+    let file = PathBuf::from(&path);
+    if !file.is_file() {
+        return Err(format!("Файл не найден: {path}"));
+    }
+    if file.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() != Some("dll") {
+        return Err("Поддерживаются только плагины VST2 (.dll)".to_string());
+    }
+
+    let mut engine = player.vst_engine();
+    let name = engine
+        .probe_name(&path)
+        .ok()
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| {
+            file.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("VST плагин")
+                .to_string()
+        });
+
+    let mut chain = VstChainState {
+        plugins: engine.specs(),
+    };
+    let spec = VstPluginSpec::from_path_with_name(&path, name);
+    chain.plugins.push(spec.clone());
+    engine.sync_chain(&chain)?;
+    drop(engine);
+
+    with_conn(&app_state, |conn| persist_vst_chain(conn, &chain.normalized()))?;
+    Ok(spec)
+}
+
+/// Удалить плагин из цепочки по id.
+#[tauri::command]
+pub async fn remove_vst_plugin(
+    player: State<'_, PlayerHandle>,
+    app_state: State<'_, AppState>,
+    id: u64,
+) -> Result<(), String> {
+    let mut chain = engine_chain(&player);
+    let before = chain.plugins.len();
+    chain.plugins.retain(|p| p.id != id);
+    if chain.plugins.len() == before {
+        return Err("Плагин с таким id не найден".to_string());
+    }
+    player.vst_engine().sync_chain(&chain)?;
+    with_conn(&app_state, |conn| persist_vst_chain(conn, &chain))?;
+    Ok(())
+}
+
+/// Включить/выключить плагин (включение лениво загружает DLL).
+#[tauri::command]
+pub async fn set_vst_plugin_enabled(
+    player: State<'_, PlayerHandle>,
+    app_state: State<'_, AppState>,
+    id: u64,
+    enabled: bool,
+) -> Result<(), String> {
+    let mut chain = engine_chain(&player);
+    let spec = chain
+        .get_mut(id)
+        .ok_or_else(|| "Плагин с таким id не найден".to_string())?;
+    if spec.enabled == enabled {
+        return Ok(());
+    }
+    spec.enabled = enabled;
+    player.vst_engine().sync_chain(&chain)?;
+    with_conn(&app_state, |conn| persist_vst_chain(conn, &chain))?;
+    Ok(())
+}
+
+/// Переставить плагины: новый порядок задаётся списком id (полным).
+#[tauri::command]
+pub async fn reorder_vst_plugins(
+    player: State<'_, PlayerHandle>,
+    app_state: State<'_, AppState>,
+    ids: Vec<u64>,
+) -> Result<(), String> {
+    let mut chain = engine_chain(&player);
+    if ids.len() != chain.plugins.len() {
+        return Err("Порядок должен содержать все плагины цепочки".to_string());
+    }
+    let mut ordered = Vec::with_capacity(chain.plugins.len());
+    for id in ids {
+        let Some(pos) = chain.plugins.iter().position(|p| p.id == id) else {
+            return Err("Плагин с таким id не найден".to_string());
+        };
+        ordered.push(chain.plugins.remove(pos));
+    }
+    chain.plugins = ordered;
+    player.vst_engine().sync_chain(&chain)?;
+    with_conn(&app_state, |conn| persist_vst_chain(conn, &chain))?;
+    Ok(())
+}
+
+/// Установить значение параметра плагина (нормализованное 0..1).
+#[tauri::command]
+pub async fn set_vst_plugin_params(
+    player: State<'_, PlayerHandle>,
+    app_state: State<'_, AppState>,
+    id: u64,
+    index: i32,
+    value: f32,
+) -> Result<(), String> {
+    if !(0.0..=1.0).contains(&value) {
+        return Err("Значение параметра должно быть в диапазоне 0..1".to_string());
+    }
+    let mut chain = engine_chain(&player);
+    let spec = chain
+        .get_mut(id)
+        .ok_or_else(|| "Плагин с таким id не найден".to_string())?;
+    let slot = index.max(0) as usize;
+    if slot >= spec.params.len() {
+        spec.params.resize(slot + 1, 0.0);
+    }
+    spec.params[slot] = value;
+    player.vst_engine().sync_chain(&chain)?;
+    with_conn(&app_state, |conn| persist_vst_chain(conn, &chain))?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Фоновые потоки событий воспроизведения (задача 3.4)
 // ---------------------------------------------------------------------------
@@ -1413,6 +1658,8 @@ fn _compile_check(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dsp::EqMode;
+    use crate::dsp::ReplayGainMode;
 
     fn mem_conn() -> Connection {
         let conn = Connection::open_in_memory().expect("in-memory соединение должно открываться");
@@ -1437,11 +1684,15 @@ mod tests {
                 track_id: 21,
                 path: PathBuf::from("a"),
                 duration_ms: 1,
+                rg_track_gain_db: None,
+                rg_album_gain_db: None,
             },
             QueueItem {
                 track_id: 22,
                 path: PathBuf::from("b"),
                 duration_ms: 1,
+                rg_track_gain_db: None,
+                rg_album_gain_db: None,
             },
         ];
         // id 10 отфильтрован, стартовый индекс должен сместиться к id 22.
@@ -1660,6 +1911,9 @@ mod tests {
             crossfade_sec: 3.5,
             preamp_db: -2.0,
             bands: vec![4.0, 2.5, 0.0, -1.5, 0.0, 1.0, 2.0, 3.0, 1.5, 0.5],
+            eq_mode: EqMode::Graphic,
+            replay_gain_mode: ReplayGainMode::Off,
+            parametric_bands: vec![],
         };
         persist_dsp_state(&conn, &custom).unwrap();
         assert_eq!(load_persisted_dsp_state(&conn), custom);
@@ -1667,6 +1921,29 @@ mod tests {
         // Повреждённый JSON безопасно откатывается к дефолту.
         db::set_setting(&conn, DSP_STATE_SETTING_KEY, "{broken json").unwrap();
         assert_eq!(load_persisted_dsp_state(&conn), DspState::default());
+    }
+
+    #[test]
+    fn vst_chain_persistence_roundtrip_and_corrupt_fallback() {
+        let conn = Connection::open_in_memory().unwrap();
+        db::init(&conn).unwrap();
+
+        assert_eq!(load_persisted_vst_chain(&conn), VstChainState::default());
+
+        let custom = VstChainState {
+            plugins: vec![VstPluginSpec {
+                id: 42,
+                path: "C:\\VST\\mock.dll".into(),
+                name: "Mock".into(),
+                enabled: true,
+                params: vec![0.25, 0.75],
+            }],
+        };
+        persist_vst_chain(&conn, &custom).unwrap();
+        assert_eq!(load_persisted_vst_chain(&conn), custom);
+
+        db::set_setting(&conn, VST_CHAIN_SETTINGS_KEY, "{broken").unwrap();
+        assert_eq!(load_persisted_vst_chain(&conn), VstChainState::default());
     }
 
     fn sample_details_row(path: &str) -> db::TrackDetailsRow {
@@ -1694,6 +1971,10 @@ mod tests {
             rating: 5,
             available: true,
             genres: vec!["Jazz".into()],
+            rg_track_gain_db: None,
+            rg_album_gain_db: None,
+            rg_track_peak: None,
+            rg_album_peak: None,
             lyrics_source: Some("lrc".into()),
             lyrics_synced: true,
             lyrics_offset_ms: 120,

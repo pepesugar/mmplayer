@@ -55,8 +55,14 @@ use super::resampler::Resampler;
 use super::ring::{SpscRing, CAPACITY};
 use super::RepeatMode;
 use crate::dsp::{
-    compute_crossfade_frames, mix_crossfade_stereo, DspPipeline, DspState,
+    compute_crossfade_frames, mix_crossfade_stereo, rg_target_gain, DspPipeline, DspState, RgGain,
 };
+use crate::dsp::vst::VstEngine;
+use crate::dsp::spectrum::SpectrumAnalyzer;
+#[cfg(test)]
+use crate::dsp::EqMode;
+#[cfg(test)]
+use crate::dsp::ReplayGainMode;
 
 /// Ёмкость командного канала (`SyncSender`, bounded).
 const COMMAND_CHANNEL_CAPACITY: usize = 16;
@@ -355,6 +361,14 @@ struct Shared {
     ring: SpscRing,
     /// DSP-тракт (сейчас Bypass) — вызывается из колбэка.
     dsp: DspPipeline,
+    /// Цепочка VST-эффектов (dsp/vst.rs): загрузка — командный поток,
+    /// обработка — короткий try_lock в колбэке.
+    vst: Mutex<VstEngine>,
+    /// Спектроанализатор (dsp/spectrum.rs): decode-поток подмешивает сэмплы
+    /// через try_lock; spectrum-поток читает готовые бины. Выключен —
+    /// только атомарная проверка флага, декод-поток не блокируется.
+    spectrum_enabled: AtomicBool,
+    spectrum: Mutex<SpectrumAnalyzer>,
     /// Целевая громкость: биты f32, линейный 0..1.
     volume: AtomicU32,
     /// Зеркало epoch очереди — штамп событий из cpal error_callback
@@ -396,6 +410,9 @@ impl Shared {
             queue_snap: RwLock::new(QueueSnapshot::initial()),
             ring: SpscRing::new(),
             dsp: DspPipeline::new(),
+            vst: Mutex::new(VstEngine::new()),
+            spectrum_enabled: AtomicBool::new(false),
+            spectrum: Mutex::new(SpectrumAnalyzer::new()),
             volume: AtomicU32::new(1.0f32.to_bits()),
             epoch: AtomicU64::new(0),
             stale_below_epoch: AtomicU64::new(0),
@@ -432,6 +449,8 @@ struct ActiveCrossfade {
     total_frames: u64,
     mixed_frames: u64,
     incoming_duration_ms: i64,
+    /// Гейн ReplayGain входящего трека (у уходящего — свой, в worker'е).
+    rg: RgGain,
 }
 
 /// Владелец декодера/ресемплера/очереди. Живёт в выделенном потоке.
@@ -460,6 +479,12 @@ struct PlayerWorker {
     state: PlaybackState,
     /// Epoch, для которого EOS уже обработан (guard от повторного срабатывания).
     handled_eos_epoch: Option<u64>,
+    /// RG-гейны текущего трека (из QueueItem, заполняются при резолве из БД).
+    rg_track_db: Option<f64>,
+    rg_album_db: Option<f64>,
+    /// Скалярный ReplayGain-гейн текущего трека с рампой (применяется к
+    /// свежедекодированным сэмплам до ресемплера/кроссфейда).
+    rg_gain: RgGain,
     shared: Arc<Shared>,
     cmd_rx: Receiver<PlayerCommand>,
     /// Открытие cpal-потока (prod); `None` — headless-режим (без устройства).
@@ -490,6 +515,9 @@ impl PlayerWorker {
             current_track_id: None,
             state: PlaybackState::Stopped,
             handled_eos_epoch: None,
+            rg_track_db: None,
+            rg_album_db: None,
+            rg_gain: RgGain::new(1.0, 0),
             shared,
             cmd_rx,
             opener,
@@ -921,9 +949,29 @@ impl PlayerWorker {
 
     // -- запуск трека и переходы ----------------------------------------------
 
+    /// Целевой RG-гейн для текущего трека по актуальному режиму DSP/Bypass.
+    fn rg_target_for_current(&self) -> f32 {
+        rg_target_gain(
+            self.shared.dsp.replay_gain_mode(),
+            self.shared.dsp.bypass(),
+            self.rg_track_db,
+            self.rg_album_db,
+        )
+    }
+
+    /// Готовит RG-состояние под старт трека `item`: запоминает гейны трека и
+    /// перенацеливает рампу на новый гейн (`current` сохраняется для
+    /// бесшовного перехода между треками).
+    fn prepare_track_rg(&mut self, item: &QueueItem) {
+        self.rg_track_db = item.rg_track_gain_db;
+        self.rg_album_db = item.rg_album_gain_db;
+        self.rg_gain.target = self.rg_target_for_current();
+    }
+
     /// Запускает трек (и пропускает битые файлы). Вызывается из Play/Next/Prev/
     /// EOS-перехода; при запуске очищает ring (с остановкой колбэка).
     fn begin_track(&mut self, first_item: QueueItem) {
+        self.prepare_track_rg(&first_item);
         if let Err(err) = self.ensure_stream() {
             let epoch = self.queue.epoch();
             let track_id = first_item.track_id;
@@ -999,6 +1047,7 @@ impl PlayerWorker {
     /// при перемотке из `Stopped` после завершения очереди). Не двигает
     /// `stale_below_epoch`, чтобы не отбросить `TrackEnded` прошлого трека.
     fn begin_track_paused_at(&mut self, item: QueueItem, requested_ms: i64) {
+        self.prepare_track_rg(&item);
         if let Err(err) = self.ensure_stream() {
             let epoch = self.queue.epoch();
             self.send_event(PlayerEvent::TrackError {
@@ -1094,7 +1143,16 @@ impl PlayerWorker {
     /// немедленно заливает преддекодированный буфер в ring и запускает
     /// предзагрузку следующего трека. При `resume_stream == false` используется
     /// для бесшовного EOS-перехода без паузы cpal-потока и без `ring.clear()`.
-    fn activate_preloaded(&mut self, preloaded: PreloadedTrack, resume_stream: bool) {
+    fn activate_preloaded(&mut self, mut preloaded: PreloadedTrack, resume_stream: bool) {
+        // RG: преддекодированные буферы не проходят через поточную рампу —
+        // применяем целевой гейн нового трека мгновенно, затем настраиваем
+        // рампу дальнейшего декодирования (current сохраняется от прошлого
+        // трека для бесшовного перехода).
+        self.prepare_track_rg(&preloaded.item);
+        let mut settled = RgGain::settled(self.rg_gain.target, self.device_rate);
+        settled.apply_settled(&mut preloaded.pending_input);
+        settled.apply_settled(&mut preloaded.initial_output);
+
         let duration_ms = if preloaded.item.duration_ms > 0 {
             preloaded.item.duration_ms
         } else {
@@ -1144,6 +1202,7 @@ impl PlayerWorker {
 
     /// Активирует открытый декодер: ресемплер, сброс счётчиков, snapshot.
     fn activate_decoder(&mut self, decoder: Decoder, item: QueueItem) {
+        self.prepare_track_rg(&item);
         let duration_ms = if item.duration_ms > 0 { item.duration_ms } else { decoder.duration_ms() };
         let track_rate = decoder.sample_rate();
         self.decoder = Some(decoder);
@@ -1257,6 +1316,9 @@ impl PlayerWorker {
         self.handled_eos_epoch = None;
         self.duration_ms = 0;
         self.current_track_id = None;
+        self.rg_track_db = None;
+        self.rg_album_db = None;
+        self.rg_gain = RgGain::new(1.0, self.device_rate);
         self.set_state(PlaybackState::Stopped);
 
         let queue_len = self.queue.len();
@@ -1348,6 +1410,10 @@ impl PlayerWorker {
     /// Прогоняет свежедекодированный чанк через ресемплер (или bypass) и
     /// дописывает во `pending_output` для последующей записи в ring.
     fn feed_chunk(&mut self) {
+        // RG: гейн применяется к свежедекодированным сэмплам ДО ресемплера,
+        // поэтому resampler-выход и bypass-ветка уже ослаблены/усилены.
+        self.rg_gain.target = self.rg_target_for_current();
+        self.rg_gain.apply(&mut self.chunk_scratch);
         let before = self.pending_output.len();
         if self.resampler.is_none() {
             // Bypass: декодер уже выдаёт стерео на частоте устройства.
@@ -1451,10 +1517,20 @@ impl PlayerWorker {
             return;
         };
 
-        let active = if let Some(preloaded) = self.preloader.take_ready(&next_item, self.device_rate)
+        let active = if let Some(mut preloaded) = self.preloader.take_ready(&next_item, self.device_rate)
         {
             #[cfg(test)]
             self.shared.preload_hits.fetch_add(1, Ordering::Relaxed);
+            // RG входящего: преддекодированные буферы гейним мгновенно.
+            let incoming_target = rg_target_gain(
+                self.shared.dsp.replay_gain_mode(),
+                self.shared.dsp.bypass(),
+                preloaded.item.rg_track_gain_db,
+                preloaded.item.rg_album_gain_db,
+            );
+            let mut settled = RgGain::settled(incoming_target, self.device_rate);
+            settled.apply_settled(&mut preloaded.pending_input);
+            settled.apply_settled(&mut preloaded.initial_output);
             let incoming_duration_ms = if preloaded.item.duration_ms > 0 {
                 preloaded.item.duration_ms
             } else {
@@ -1472,6 +1548,7 @@ impl PlayerWorker {
                 total_frames: cf_frames,
                 mixed_frames: 0,
                 incoming_duration_ms,
+                rg: RgGain::settled(incoming_target, self.device_rate),
             }
         } else {
             let Ok(decoder) = Decoder::open(&next_item.path) else {
@@ -1488,6 +1565,12 @@ impl PlayerWorker {
                 Resampler::new(decoder.sample_rate(), self.device_rate, RESAMPLER_CHANNELS)
                     .ok()
                     .flatten();
+            let incoming_target = rg_target_gain(
+                self.shared.dsp.replay_gain_mode(),
+                self.shared.dsp.bypass(),
+                next_item.rg_track_gain_db,
+                next_item.rg_album_gain_db,
+            );
             ActiveCrossfade {
                 next_item,
                 decoder,
@@ -1500,6 +1583,7 @@ impl PlayerWorker {
                 total_frames: cf_frames,
                 mixed_frames: 0,
                 incoming_duration_ms,
+                rg: RgGain::settled(incoming_target, self.device_rate),
             }
         };
 
@@ -1507,15 +1591,21 @@ impl PlayerWorker {
     }
 
     /// Декодирует один пакет пары `(decoder, resampler)` в `out_buf`. Возвращает `true`, если достигнут EOF.
+    ///
+    /// `rg` применяется к свежедекодированному чанку до ресемплера: для
+    /// уходящего трека это гейн текущего трека, для входящего — своя рампа
+    /// (`ActiveCrossfade::rg`), ведь у треков в кроссфейде разные гейны.
     fn decode_stream_chunk(
         decoder: &mut Decoder,
         resampler: &mut Option<Resampler>,
         pending_input: &mut Vec<f32>,
         chunk_scratch: &mut Vec<f32>,
         out_buf: &mut Vec<f32>,
+        rg: &mut RgGain,
     ) -> bool {
         match decoder.next_chunk(chunk_scratch) {
             Ok(DecodeStep::Chunk) => {
+                rg.apply(chunk_scratch);
                 if let Some(rs) = resampler.as_mut() {
                     pending_input.extend_from_slice(chunk_scratch);
                     loop {
@@ -1568,8 +1658,9 @@ impl PlayerWorker {
             return false;
         };
 
-        // Поддекодируем уходящий трек.
+        // Поддекодируем уходящий трек (его гейн — rg_gain worker'а).
         if !cf.outgoing_eof && cf.outgoing_output.len() < RING_FILL_MARGIN_SAMPLES {
+            self.rg_gain.target = self.rg_target_for_current();
             if let Some(decoder) = self.decoder.as_mut() {
                 cf.outgoing_eof = Self::decode_stream_chunk(
                     decoder,
@@ -1577,20 +1668,29 @@ impl PlayerWorker {
                     &mut self.pending_input,
                     &mut self.chunk_scratch,
                     &mut cf.outgoing_output,
+                    &mut self.rg_gain,
                 );
             } else {
                 cf.outgoing_eof = true;
             }
         }
 
-        // Поддекодируем входящий трек.
+        // Поддекодируем входящий трек (целевой гейн перечитываем каждый шаг:
+        // смена режима/Bypass во время кроссфейда плавно догоняется рампой).
         if !cf.incoming_eof && cf.incoming_output.len() < RING_FILL_MARGIN_SAMPLES {
+            cf.rg.target = rg_target_gain(
+                self.shared.dsp.replay_gain_mode(),
+                self.shared.dsp.bypass(),
+                cf.next_item.rg_track_gain_db,
+                cf.next_item.rg_album_gain_db,
+            );
             cf.incoming_eof = Self::decode_stream_chunk(
                 &mut cf.decoder,
                 &mut cf.resampler,
                 &mut cf.pending_input,
                 &mut self.chunk_scratch,
                 &mut cf.incoming_output,
+                &mut cf.rg,
             );
         }
 
@@ -1687,6 +1787,11 @@ impl PlayerWorker {
         self.crossfade_failed_epoch = None;
         self.duration_ms = cf.incoming_duration_ms;
         self.current_track_id = Some(cf.next_item.track_id);
+        // RG: входящий трек становится текущим — его гейн-состояние переезжает
+        // в worker (буферы cf.incoming_output уже погейнены).
+        self.rg_track_db = cf.next_item.rg_track_gain_db;
+        self.rg_album_db = cf.next_item.rg_album_gain_db;
+        self.rg_gain = cf.rg;
         self.set_state(PlaybackState::Playing);
 
         let queue_len = self.queue.len();
@@ -1705,6 +1810,15 @@ impl PlayerWorker {
     /// Пишет `pending_output` в ring до первой неудачи (ring полон);
     /// возвращает `true`, если вытолкнуто всё.
     fn flush_pending_output(&mut self) -> bool {
+        // Спектроанализатор: подмешиваем всё, что уходит в выходной тракт
+        // (здесь проходит и кроссфейд — это последний пункт перед ring).
+        // try_lock: занятый анализатор пропускает кусок, декод не блокируется.
+        if self.shared.spectrum_enabled.load(Ordering::Relaxed) {
+            if let Ok(mut analyzer) = self.shared.spectrum.try_lock() {
+                analyzer.push_interleaved(&self.pending_output);
+                analyzer.compute_if_due(self.device_rate, Instant::now());
+            }
+        }
         let total = self.pending_output.len();
         let mut pushed = 0usize;
         while pushed < total {
@@ -1909,12 +2023,22 @@ fn build_cpal_opener(shared: Arc<Shared>) -> Box<dyn FnMut() -> Result<(Stream, 
         // только колбэк их изменяет, из realtime-пути блокировок и аллокаций нет.
         let mut gain_current: f32 = 0.0;
         let mut dsp_processor = callback_shared.dsp.create_processor(device_rate);
+        // VST-движок должен знать частоту устройства до первого колбэка
+        // (командный поток мог создать движок раньше открытия устройства).
+        if let Ok(mut engine) = shared.vst.try_lock() {
+            engine.set_sample_rate(device_rate);
+        }
         let data_callback = move |data: &mut [f32], _info: &OutputCallbackInfo| {
             if !callback_shared.callback_enabled.load(Ordering::Acquire) {
                 return;
             }
             let _ = callback_shared.ring.pop_slice(data);
             dsp_processor.process_in_place(data, &callback_shared.dsp);
+            // VST-цепочка после EQ: короткий try_lock — занятый движок
+            // пропускает кадр, а не блокирует аудиопоток.
+            if let Ok(mut engine) = callback_shared.vst.try_lock() {
+                engine.process(data);
+            }
             let target = f32::from_bits(callback_shared.volume.load(Ordering::Relaxed));
             for frame_samples in data.chunks_exact_mut(usize::from(OUTPUT_CHANNELS)) {
                 gain_current = ramp_gain_toward(gain_current, target, gain_step);
@@ -2133,8 +2257,40 @@ impl PlayerHandle {
         self.inner.shared.dsp.state()
     }
 
+    /// Доступ к VST-движку (загрузка DLL, параметры, синхронизация цепочки —
+    /// всё из командного потока). Блокировка не дрочит аудио: cpal-колбэк
+    /// работает через try_lock и при занятом движке пропускает кадр.
+    pub fn vst_engine(
+        &self,
+    ) -> std::sync::MutexGuard<'_, crate::dsp::vst::VstEngine> {
+        self.inner.shared.vst.lock().unwrap_or_else(|poisoned| {
+            // Отравление возможно только при панике в process; движок
+            // обрабатывает данные без паник, поэтому просто забираем guard.
+            poisoned.into_inner()
+        })
+    }
+
     pub fn set_shuffle(&self, shuffle: bool) {
         let _ = self.inner.cmd.send(PlayerCommand::SetShuffle(shuffle));
+    }
+
+    /// Включает/выключает спектроанализатор: decode-поток подмешивает сэмплы
+    /// и пересчитывает спектр, spectrum-поток эмитит событие `spectrum`.
+    pub fn set_spectrum_enabled(&self, enabled: bool) {
+        self.inner.shared.spectrum_enabled.store(enabled, Ordering::Release);
+    }
+
+    /// Включён ли спектроанализатор.
+    pub fn spectrum_enabled(&self) -> bool {
+        self.inner.shared.spectrum_enabled.load(Ordering::Acquire)
+    }
+
+    /// Снимок последних бинов спектра (дБ), пустой вектор до первого расчёта.
+    pub fn spectrum_bins(&self) -> Vec<f32> {
+        match self.inner.shared.spectrum.try_lock() {
+            Ok(analyzer) => analyzer.bins_db().to_vec(),
+            Err(_) => Vec::new(),
+        }
     }
 
     pub fn set_repeat(&self, mode: RepeatMode) {
@@ -2322,7 +2478,40 @@ mod tests {
             track_id,
             path,
             duration_ms: 1000,
+            rg_track_gain_db: None,
+            rg_album_gain_db: None,
         }
+    }
+
+    /// Фикстура с ФАЗОСОВМЕСТНЫМ стерео (L = R): обычная anti-phase фикстура
+    /// в моно-миксе спектроанализатора (L+R)/2 даёт тишину.
+    fn write_aligned_wav_fixture(file_name: &str) -> PathBuf {
+        let sample_rate = TEST_SAMPLE_RATE;
+        let frames = TEST_FRAMES;
+        let path = std::env::temp_dir().join(file_name);
+        let data_len = (frames * 2 * 2) as u32;
+        let mut bytes = Vec::with_capacity(44 + data_len as usize);
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+        bytes.extend_from_slice(b"WAVE");
+        bytes.extend_from_slice(b"fmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&sample_rate.to_le_bytes());
+        bytes.extend_from_slice(&(sample_rate * 4).to_le_bytes());
+        bytes.extend_from_slice(&4u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_len.to_le_bytes());
+        for frame in 0..frames {
+            let t = frame as f32 / sample_rate as f32;
+            let value = (t * 1000.0 * 2.0 * std::f32::consts::PI).sin() * 0.5;
+            bytes.extend_from_slice(&((value * 32767.0) as i16).to_le_bytes());
+            bytes.extend_from_slice(&((value * 32767.0) as i16).to_le_bytes());
+        }
+        std::fs::write(&path, bytes).expect("фикстура должна записываться");
+        path
     }
 
     fn missing_item(track_id: i64, suffix: &str) -> QueueItem {
@@ -2330,6 +2519,8 @@ mod tests {
             track_id,
             path: PathBuf::from(format!("mmplayer_missing_{suffix}.wav")),
             duration_ms: 1000,
+            rg_track_gain_db: None,
+            rg_album_gain_db: None,
         }
     }
 
@@ -2341,6 +2532,8 @@ mod tests {
             track_id,
             path,
             duration_ms: 300_000,
+            rg_track_gain_db: None,
+            rg_album_gain_db: None,
         }
     }
 
@@ -2518,6 +2711,32 @@ mod tests {
         assert_eq!(stopped.queue_len, 0);
         assert_eq!(stopped.queue_pos, None);
         assert!(handle.queue_snapshot().track_ids.is_empty());
+
+        handle.shutdown();
+        let _ = std::fs::remove_file(&wav);
+    }
+
+    /// Спектроанализатор: при включённом флаге decode-поток подмешивает
+    /// выходные сэмплы, и бины оживают от пола; при выключенном — стоят.
+    #[test]
+    fn spectrum_analyzer_collects_output_samples() {
+        let wav = write_aligned_wav_fixture("mmplayer_player_spectrum.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        handle.set_spectrum_enabled(true);
+        assert!(handle.spectrum_enabled());
+        handle.play(vec![good_item(1, wav.clone())], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+        wait_until(|| {
+            handle
+                .spectrum_bins()
+                .iter()
+                .any(|db| *db > crate::dsp::spectrum::SPECTRUM_MIN_DB + 1.0)
+        });
+
+        // Выключение — флаг снимается (бины могут замереть на последнем значении).
+        handle.set_spectrum_enabled(false);
+        assert!(!handle.spectrum_enabled());
 
         handle.shutdown();
         let _ = std::fs::remove_file(&wav);
@@ -3156,6 +3375,9 @@ mod tests {
             crossfade_sec: 4.0,
             preamp_db: 2.5,
             bands: vec![6.0, 3.0, 0.0, -2.0, 0.0, 1.5, 0.0, 0.0, 4.0, 15.0],
+            eq_mode: EqMode::Graphic,
+            replay_gain_mode: ReplayGainMode::Off,
+            parametric_bands: vec![],
         });
         assert!(!applied.bypass);
         assert_eq!(applied.preamp_db, 2.5);
@@ -3176,6 +3398,9 @@ mod tests {
             crossfade_sec: 0.5,
             preamp_db: 0.0,
             bands: vec![0.0; 10],
+            eq_mode: EqMode::Graphic,
+            replay_gain_mode: ReplayGainMode::Off,
+            parametric_bands: vec![],
         });
 
         let drain_stop = Arc::new(AtomicBool::new(false));

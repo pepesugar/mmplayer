@@ -43,7 +43,11 @@ use serde::{Deserialize, Serialize};
 use super::RepeatMode;
 
 /// Элемент очереди: снимок трека, достаточный для запуска воспроизведения.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// RG-поля (гейны ReplayGain в дБ, `None` — нет данных в БД) заполняются при
+/// резолве треков и используются worker-потоком для подготовки гейна трека
+/// ДО кроссфейд-микширования (у треков в кроссфейде разные гейны).
+#[derive(Clone, Debug, PartialEq)]
 pub struct QueueItem {
     /// Идентификатор трека в БД (`tracks.id`).
     pub track_id: i64,
@@ -51,6 +55,10 @@ pub struct QueueItem {
     pub path: PathBuf,
     /// Длительность трека в миллисекундах (из БД).
     pub duration_ms: i64,
+    /// Гейн ReplayGain по треку, дБ (`None` — не задан).
+    pub rg_track_gain_db: Option<f64>,
+    /// Гейн ReplayGain по альбому, дБ (`None` — не задан).
+    pub rg_album_gain_db: Option<f64>,
 }
 
 /// Сериализуемый снимок очереди воспроизведения для IPC (`get_queue`,
@@ -83,7 +91,7 @@ impl QueueSnapshot {
 }
 
 /// Результат удаления элемента очереди по позиции в порядке воспроизведения.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum RemoveOutcome {
     /// Индекс вне диапазона — очередь не изменилась.
     OutOfBounds,
@@ -624,6 +632,8 @@ mod tests {
             track_id: id,
             path: PathBuf::from(format!("C:\\music\\track_{id}.flac")),
             duration_ms: 180_000,
+            rg_track_gain_db: None,
+            rg_album_gain_db: None,
         }
     }
 

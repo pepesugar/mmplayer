@@ -15,7 +15,7 @@
 use crate::db::{self, TrackRecord};
 use lofty::prelude::*;
 use lofty::probe::Probe;
-use lofty::tag::{Accessor, ItemKey, ItemValue};
+use lofty::tag::{Accessor, ItemKey, ItemValue, Tag};
 use rayon::prelude::*;
 use rusqlite::Connection;
 use std::collections::HashMap;
@@ -165,6 +165,49 @@ pub(crate) fn parse_genres(values: &[String]) -> Vec<String> {
     genres
 }
 
+/// Разобрать числовое значение ReplayGain-тега: усиление вида «-7.89 dB»
+/// или пик вида «0.99». Берём первый токен строки — остальное (единица
+/// измерения) игнорируем.
+fn parse_rg_value(value: &str) -> Option<f64> {
+    value.split_whitespace().next()?.parse::<f64>().ok()
+}
+
+/// Разобрать усиление R128 (Q7.8, целое в тексте) в ReplayGain-эквивалент.
+/// Референс R128 — −23 LUFS против −18 LUFS у ReplayGain, поэтому к значению
+/// добавляется +5 дБ: дБ = Q7.8 / 256 + 5.0.
+fn parse_r128_gain_db(value: &str) -> Option<f64> {
+    let raw: i64 = value.trim().parse().ok()?;
+    Some(raw as f64 / 256.0 + 5.0)
+}
+
+/// Усиление ReplayGain из тега: сначала нативный RG-ключ, при отсутствии —
+/// R128-ключ (Opus), переведённый в RG-эквивалент.
+fn rg_gain_from_tag(tag: &Tag, rg_key: ItemKey, r128_key: ItemKey) -> Option<f64> {
+    tag.get_string(rg_key)
+        .and_then(parse_rg_value)
+        .or_else(|| tag.get_string(r128_key).and_then(parse_r128_gain_db))
+}
+
+/// Извлечь ReplayGain из тегов: (track_gain_db, album_gain_db, track_peak,
+/// album_peak). Для R128-тегов усиление уже нормализовано к RG-эквиваленту;
+/// пики читаются только из ReplayGain-тегов.
+pub(crate) fn extract_replay_gain(
+    tag: Option<&Tag>,
+) -> (Option<f64>, Option<f64>, Option<f64>, Option<f64>) {
+    let Some(tag) = tag else {
+        return (None, None, None, None);
+    };
+    let track_gain = rg_gain_from_tag(tag, ItemKey::ReplayGainTrackGain, ItemKey::R128TrackGain);
+    let album_gain = rg_gain_from_tag(tag, ItemKey::ReplayGainAlbumGain, ItemKey::R128AlbumGain);
+    let track_peak = tag
+        .get_string(ItemKey::ReplayGainTrackPeak)
+        .and_then(parse_rg_value);
+    let album_peak = tag
+        .get_string(ItemKey::ReplayGainAlbumPeak)
+        .and_then(parse_rg_value);
+    (track_gain, album_gain, track_peak, album_peak)
+}
+
 /// Прочитать метаданные одного файла в [`TrackRecord`].
 /// При отсутствии тегов используются запасные значения (имя файла как заголовок).
 pub fn parse_file(path: &Path) -> Result<TrackRecord, String> {
@@ -245,6 +288,9 @@ pub fn parse_file(path: &Path) -> Result<TrackRecord, String> {
         })
         .unwrap_or_default();
 
+    let (rg_track_gain_db, rg_album_gain_db, rg_track_peak, rg_album_peak) =
+        extract_replay_gain(tag);
+
     let file_size = std::fs::metadata(path)
         .map(|m| m.len() as i64)
         .map_err(|e| format!("размер файла: {e}"))?;
@@ -274,6 +320,10 @@ pub fn parse_file(path: &Path) -> Result<TrackRecord, String> {
         file_size,
         mtime_ms: mtime,
         genres,
+        rg_track_gain_db,
+        rg_album_gain_db,
+        rg_track_peak,
+        rg_album_peak,
     })
 }
 
@@ -318,12 +368,20 @@ fn maybe_update_album_cover(
     }
 }
 
-/// Существующие записи: path -> (mtime_ms, file_size, available).
-/// Используется индексатором, чтобы не перепарсивать неизменённые доступные файлы
+/// Существующие записи: path -> (mtime_ms, file_size, available, needs_rg).
+/// `needs_rg` — у трека ещё не заполнен `rg_track_gain_db` (теги ReplayGain
+/// появились в схеме v7, старые записи нужно перепарсить). Используется
+/// индексатором, чтобы не перепарсивать неизменённые доступные файлы
 /// и при этом восстанавливать файлы, вернувшиеся после пометки unavailable.
-fn existing_file_state(conn: &Connection) -> Result<HashMap<String, (i64, i64, bool)>, String> {
+fn existing_file_state(
+    conn: &Connection,
+) -> Result<HashMap<String, (i64, i64, bool, bool)>, String> {
     let mut stmt = conn
-        .prepare("SELECT path, mtime_ms, file_size, available FROM tracks")
+        .prepare(
+            "SELECT path, mtime_ms, file_size, available,
+                    rg_track_gain_db IS NULL
+             FROM tracks",
+        )
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |row| {
@@ -331,7 +389,8 @@ fn existing_file_state(conn: &Connection) -> Result<HashMap<String, (i64, i64, b
             let mtime: i64 = row.get(1)?;
             let size: i64 = row.get(2)?;
             let available: i64 = row.get(3)?;
-            Ok((path, (mtime, size, available != 0)))
+            let needs_rg: i64 = row.get(4)?;
+            Ok((path, (mtime, size, available != 0, needs_rg != 0)))
         })
         .map_err(|e| e.to_string())?;
     rows.collect::<Result<HashMap<_, _>, _>>()
@@ -353,9 +412,18 @@ pub fn scan_folder(
     let files = collect_audio_files(root, recursive);
     let total = files.len();
 
-    // Существующие записи: path -> (mtime_ms, file_size, available) — для пропуска
-    // неизменённых доступных файлов и пометки исчезнувших как unavailable.
+    // Существующие записи: path -> (mtime_ms, file_size, available, needs_rg) —
+    // для пропуска неизменённых доступных файлов и пометки исчезнувших как
+    // unavailable.
     let existing = existing_file_state(conn)?;
+
+    // Бэкфилл ReplayGain: пока флага нет, файлы без RG-колонок перепарсиваются
+    // даже без изменения файла. Флаг выставляется после успешного скана.
+    let rg_backfill_done = db::get_setting(conn, "rg_backfill_done")
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("1");
 
     let mut unchanged_paths: Vec<String> = Vec::new();
     let mut to_parse: Vec<PathBuf> = Vec::new();
@@ -366,13 +434,17 @@ pub fn scan_folder(
             .map(|m| m.len() as i64)
             .unwrap_or(0);
         match existing.get(&key) {
-            Some(&(old_mtime, old_size, old_available))
-                if old_mtime == mtime && old_size == size && old_available =>
+            Some(&(old_mtime, old_size, old_available, needs_rg))
+                if old_mtime == mtime
+                    && old_size == size
+                    && old_available
+                    && (rg_backfill_done || !needs_rg) =>
             {
                 unchanged_paths.push(key);
             }
-            // Файл новый, изменился или ранее был помечен unavailable — нужен parse,
-            // чтобы upsert_track восстановил available = 1.
+            // Файл новый, изменился, ранее был помечен unavailable или ждёт
+            // бэкфилла ReplayGain — нужен parse, чтобы upsert_track
+            // восстановил available = 1 и RG-колонки.
             _ => to_parse.push(path.clone()),
         }
     }
@@ -589,7 +661,7 @@ pub fn scan_folder(
         .prepare("SELECT album_id FROM tracks WHERE path = ?1")
         .map_err(|e| e.to_string())?;
     for path in &unchanged_paths {
-        let mtime = existing.get(path).map(|(m, _, _)| *m).unwrap_or(0);
+        let mtime = existing.get(path).map(|(m, _, _, _)| *m).unwrap_or(0);
         let album_id: Option<i64> = stmt
             .query_row([path], |r| r.get::<_, Option<i64>>(0))
             .or_else(|e| match e {
@@ -652,6 +724,13 @@ pub fn scan_folder(
 
     tx.commit().map_err(|e| format!("commit: {e}"))?;
 
+    // Бэкфилл ReplayGain завершён: следующий скан пропустит неизменённые
+    // файлы, даже если у них нет RG-тегов.
+    if let Err(e) = db::set_setting(conn, "rg_backfill_done", "1") {
+        // Не срываем результат скана: флаг просто выставится в следующий раз.
+        let _ = e;
+    }
+
     Ok(ScanResult {
         added,
         updated,
@@ -665,6 +744,7 @@ pub fn scan_folder(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lofty::tag::TagExt;
     use std::fs;
     use std::time::{Duration, SystemTime};
 
@@ -690,6 +770,124 @@ mod tests {
     fn parse_genres_empty_input() {
         assert!(parse_genres(&[]).is_empty());
         assert!(parse_genres(&["  ".to_string()]).is_empty());
+    }
+
+    #[test]
+    fn parse_rg_value_reads_first_token() {
+        assert_eq!(parse_rg_value("-7.89 dB"), Some(-7.89));
+        assert_eq!(parse_rg_value("+3.1 dB"), Some(3.1));
+        assert_eq!(parse_rg_value("0.977"), Some(0.977));
+        assert_eq!(parse_rg_value(""), None);
+        assert_eq!(parse_rg_value("garbage"), None);
+    }
+
+    #[test]
+    fn parse_r128_gain_db_converts_q78_with_lufs_offset() {
+        // −1374 в Q7.8 = −5.3671875 дБ относительно −23 LUFS;
+        // RG-референс −18 LUFS даёт −0.3671875 дБ.
+        assert!((parse_r128_gain_db("-1374").unwrap() + 0.3671875).abs() < 1e-9);
+        assert!((parse_r128_gain_db("0").unwrap() - 5.0).abs() < 1e-9);
+        assert_eq!(parse_r128_gain_db("nan"), None);
+    }
+
+    #[test]
+    fn extract_replay_gain_reads_rg_and_r128_keys() {
+        let mut tag = lofty::tag::Tag::new(lofty::tag::TagType::VorbisComments);
+        tag.insert_text(ItemKey::ReplayGainTrackGain, "-6.5 dB".to_string());
+        tag.insert_text(ItemKey::ReplayGainAlbumGain, "-2.0 dB".to_string());
+        tag.insert_text(ItemKey::ReplayGainTrackPeak, "0.88".to_string());
+        let (t_gain, a_gain, t_peak, a_peak) = extract_replay_gain(Some(&tag));
+        assert_eq!(t_gain, Some(-6.5));
+        assert_eq!(a_gain, Some(-2.0));
+        assert_eq!(t_peak, Some(0.88));
+        assert_eq!(a_peak, None);
+
+        // Нет RG-ключей — используются R128 (Opus), нормализованные к RG.
+        let mut opus = lofty::tag::Tag::new(lofty::tag::TagType::VorbisComments);
+        opus.insert_text(ItemKey::R128TrackGain, "-1374".to_string());
+        opus.insert_text(ItemKey::R128AlbumGain, "256".to_string());
+        let (t_gain, a_gain, t_peak, a_peak) = extract_replay_gain(Some(&opus));
+        assert!((t_gain.unwrap() + 0.3671875).abs() < 1e-9);
+        assert!((a_gain.unwrap() - 6.0).abs() < 1e-9);
+        assert_eq!(t_peak, None);
+        assert_eq!(a_peak, None);
+
+        // Нет тегов вообще.
+        assert_eq!(extract_replay_gain(None), (None, None, None, None));
+    }
+
+    #[test]
+    fn parse_file_reads_replaygain_tags_from_mp3() {
+        let dir = temp_dir("rg-tags");
+        let path = dir.join("track.mp3");
+        write_minimal_mp3(&path);
+        {
+            use lofty::config::WriteOptions;
+            use lofty::tag::{Tag, TagType};
+            let mut tag = Tag::new(TagType::Id3v2);
+            tag.insert_text(ItemKey::ReplayGainTrackGain, "-7.89 dB".to_string());
+            tag.insert_text(ItemKey::ReplayGainAlbumGain, "-3.21 dB".to_string());
+            tag.insert_text(ItemKey::ReplayGainTrackPeak, "0.92".to_string());
+            tag.insert_text(ItemKey::ReplayGainAlbumPeak, "0.95".to_string());
+            tag.save_to_path(&path, WriteOptions::default()).unwrap();
+        }
+
+        let rec = parse_file(&path).unwrap();
+        assert_eq!(rec.rg_track_gain_db, Some(-7.89));
+        assert_eq!(rec.rg_album_gain_db, Some(-3.21));
+        assert_eq!(rec.rg_track_peak, Some(0.92));
+        assert_eq!(rec.rg_album_peak, Some(0.95));
+
+        // Запись в БД и чтение обратно (roundtrip).
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::init(&conn).unwrap();
+        db::upsert_track(&conn, &rec, None, None).unwrap();
+        let items = db::list_tracks(&conn, 10).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].rg_track_gain_db, Some(-7.89));
+        assert_eq!(items[0].rg_album_gain_db, Some(-3.21));
+        assert_eq!(items[0].rg_track_peak, Some(0.92));
+        assert_eq!(items[0].rg_album_peak, Some(0.95));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_folder_backfills_replaygain_for_existing_files() {
+        let dir = temp_dir("rg-backfill");
+        let path = dir.join("track.mp3");
+        write_minimal_mp3(&path);
+
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::init(&conn).unwrap();
+
+        // Первый скан: файл парсится, RG-тегов нет — колонки остаются NULL,
+        // флаг бэкфилла выставляется.
+        let first = scan_folder(&mut conn, &dir, true, None, &|_, _| {}).unwrap();
+        assert_eq!(first.added, 1);
+        let after = db::get_setting(&conn, "rg_backfill_done").unwrap();
+        assert_eq!(after.as_deref(), Some("1"));
+
+        // Теперь файл получает RG-теги без изменения mtime/size — записи
+        // должны перепарситься при следующем скане (бэкфилл уже завершён,
+        // но файл изменён: размер вырос из-за добавленного тега).
+        {
+            use lofty::config::WriteOptions;
+            use lofty::tag::{Tag, TagType};
+            let mut tag = Tag::new(TagType::Id3v2);
+            tag.insert_text(ItemKey::ReplayGainTrackGain, "-5 dB".to_string());
+            tag.save_to_path(&path, WriteOptions::default()).unwrap();
+        }
+        let second = scan_folder(&mut conn, &dir, true, None, &|_, _| {}).unwrap();
+        assert_eq!(second.updated, 1, "изменённый файл должен перепарситься");
+        let items = db::list_tracks(&conn, 10).unwrap();
+        assert_eq!(items[0].rg_track_gain_db, Some(-5.0));
+
+        // Следующий скан без изменений — файл пропускается.
+        let third = scan_folder(&mut conn, &dir, true, None, &|_, _| {}).unwrap();
+        assert_eq!(third.unchanged, 1, "неизменённый файл должен пропускаться");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// Создать уникальную временную папку для теста.
@@ -820,6 +1018,10 @@ mod tests {
             file_size: 100,
             mtime_ms: 0,
             genres: vec![],
+            rg_track_gain_db: None,
+            rg_album_gain_db: None,
+            rg_track_peak: None,
+            rg_album_peak: None,
         };
         db::upsert_track(&conn, &rec, None, None).unwrap();
 
@@ -922,8 +1124,16 @@ mod tests {
             file_size: size,
             mtime_ms: mtime,
             genres: vec![],
+            rg_track_gain_db: None,
+            rg_album_gain_db: None,
+            rg_track_peak: None,
+            rg_album_peak: None,
         };
         db::upsert_track(&conn, &rec, None, None).unwrap();
+
+        // Бэкфилл ReplayGain уже завершён, иначе файл без RG-тегов
+        // перепарсился бы и не попал в unchanged.
+        db::set_setting(&conn, "rg_backfill_done", "1").unwrap();
 
         let progress = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let progress_clone = progress.clone();
@@ -1282,6 +1492,10 @@ mod tests {
                 file_size: fs::metadata(path).unwrap().len() as i64,
                 mtime_ms: mtime_ms(path).unwrap_or(0),
                 genres: vec![],
+                rg_track_gain_db: None,
+                rg_album_gain_db: None,
+                rg_track_peak: None,
+                rg_album_peak: None,
             };
             let artist_id = db::get_or_create_artist(&conn, artist_name).unwrap().unwrap();
             let album_id = db::get_or_create_album(&conn, "Split Album", Some(artist_id), None)

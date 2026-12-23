@@ -53,6 +53,7 @@ pub fn init(conn: &Connection) -> Result<(), rusqlite::Error> {
     migrate_v3(conn)?;
     migrate_v4(conn)?;
     migrate_v5(conn)?;
+    migrate_v7(conn)?;
     Ok(())
 }
 
@@ -323,6 +324,50 @@ fn migrate_v5(conn: &Connection) -> Result<(), rusqlite::Error> {
     conn.execute(
         "INSERT OR IGNORE INTO schema_version(version, applied_at)
          VALUES (5, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+        [],
+    )?;
+    Ok(())
+}
+
+/// Миграция до схемы v7: ReplayGain-теги треков.
+///
+/// Добавляются колонки `tracks.rg_track_gain_db` / `rg_album_gain_db` /
+/// `rg_track_peak` / `rg_album_peak` (REAL NULL). Значения записывает сканер
+/// при пересканировании; для существующих треков они остаются NULL до
+/// пересканирования. Условие запуска — отсутствие любой из колонок
+/// (аналогично migrate_v4/migrate_v5: `schema.sql` проставляет отметку v7
+/// раньше миграций, поэтому проверка по версии пропустила бы старую БД).
+fn migrate_v7(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let has_rg_columns = {
+        let mut stmt = conn.prepare("PRAGMA table_info(tracks)")?;
+        let cols: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        cols.iter().any(|c| c == "rg_track_gain_db")
+    };
+    if has_rg_columns {
+        return Ok(());
+    }
+    for column in [
+        "rg_track_gain_db",
+        "rg_album_gain_db",
+        "rg_track_peak",
+        "rg_album_peak",
+    ] {
+        conn.execute(
+            &format!("ALTER TABLE tracks ADD COLUMN {column} REAL"),
+            [],
+        )?;
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version, applied_at)
+         VALUES (7, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+        [],
+    )?;
+    // Бэкфилл ReplayGain: сбрасываем флаг, чтобы первый после апгрейда скан
+    // перепарсил файлы с пустыми RG-колонками (см. scan_folder).
+    conn.execute(
+        "DELETE FROM settings WHERE key = 'rg_backfill_done'",
         [],
     )?;
     Ok(())
@@ -688,6 +733,12 @@ pub struct TrackRecord {
     pub file_size: i64,
     pub mtime_ms: i64,
     pub genres: Vec<String>,
+    /// ReplayGain из тегов (дБ / линейный peak); `None` — тега нет.
+    /// Для R128-тегов (Q7.8) значение уже переведено в дБ.
+    pub rg_track_gain_db: Option<f64>,
+    pub rg_album_gain_db: Option<f64>,
+    pub rg_track_peak: Option<f64>,
+    pub rg_album_peak: Option<f64>,
 }
 
 /// Список отдельных артистов трека по его записи: нативные многозначные теги,
@@ -777,7 +828,9 @@ pub fn upsert_track(
                 track_number = ?6, year = ?7, format = ?8, sample_rate = ?9,
                 bit_depth = ?10, channels = ?11, duration_ms = ?12,
                 file_size = ?13, mtime_ms = ?14, available = 1,
-                artist_name = ?15, album_title = ?16
+                artist_name = ?15, album_title = ?16,
+                rg_track_gain_db = ?17, rg_album_gain_db = ?18,
+                rg_track_peak = ?19, rg_album_peak = ?20
              WHERE id = ?1",
             rusqlite::params![
                 id,
@@ -796,6 +849,10 @@ pub fn upsert_track(
                 rec.mtime_ms,
                 artist_name,
                 album_title,
+                rec.rg_track_gain_db,
+                rec.rg_album_gain_db,
+                rec.rg_track_peak,
+                rec.rg_album_peak,
             ],
         )?;
         id
@@ -804,10 +861,12 @@ pub fn upsert_track(
             "INSERT INTO tracks (
                 path, title, album_id, artist_id, disc_number, track_number,
                 year, format, sample_rate, bit_depth, channels, duration_ms,
-                file_size, mtime_ms, added_at, artist_name, album_title
+                file_size, mtime_ms, added_at, artist_name, album_title,
+                rg_track_gain_db, rg_album_gain_db, rg_track_peak, rg_album_peak
              ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?15, ?16
+                strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?15, ?16,
+                ?17, ?18, ?19, ?20
              )",
             rusqlite::params![
                 rec.path,
@@ -826,6 +885,10 @@ pub fn upsert_track(
                 rec.mtime_ms,
                 artist_name,
                 album_title,
+                rec.rg_track_gain_db,
+                rec.rg_album_gain_db,
+                rec.rg_track_peak,
+                rec.rg_album_peak,
             ],
         )?;
         conn.last_insert_rowid()
@@ -900,12 +963,17 @@ pub struct TrackItem {
     pub year: Option<i64>,
     pub available: bool,
     pub cover_path: Option<String>,
+    /// ReplayGain из тегов (дБ / линейный peak); `null`, если тегов нет.
+    pub rg_track_gain_db: Option<f64>,
+    pub rg_album_gain_db: Option<f64>,
+    pub rg_track_peak: Option<f64>,
+    pub rg_album_peak: Option<f64>,
 }
 
 const TRACK_COLUMNS: &str = "t.id, t.path, t.title, t.artist_name, t.album_title, \
      t.format, t.duration_ms, t.file_size, t.track_number, t.disc_number, t.year, t.available, \
      a.cover_path, t.album_id, aa.name, t.sample_rate, t.bit_depth, t.channels, \
-     a.album_artists";
+     a.album_artists, t.rg_track_gain_db, t.rg_album_gain_db, t.rg_track_peak, t.rg_album_peak";
 
 /// Разобрать JSON-список исполнителей альбома (`albums.album_artists`).
 /// NULL или некорректный JSON дают пустой список.
@@ -947,6 +1015,10 @@ fn track_from_row(row: &rusqlite::Row<'_>) -> Result<TrackItem, rusqlite::Error>
         // Список исполнителей альбома (JSON albums.album_artists); при пустом
         // значении дозаполняется union-ом по junction в attach_track_artists.
         album_artists: parse_album_artists(row.get(18)?),
+        rg_track_gain_db: row.get(19)?,
+        rg_album_gain_db: row.get(20)?,
+        rg_track_peak: row.get(21)?,
+        rg_album_peak: row.get(22)?,
     })
 }
 
@@ -991,7 +1063,7 @@ pub fn get_track_audio_row(
 
 /// Расширенные сведения о треке для экрана «Свойства трека»: метаданные БД,
 /// статистика прослушиваний и сводка закэшированных текстов.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TrackDetailsRow {
     pub path: String,
     pub title: String,
@@ -1019,6 +1091,11 @@ pub struct TrackDetailsRow {
     pub lyrics_source: Option<String>,
     pub lyrics_synced: bool,
     pub lyrics_offset_ms: i64,
+    /// ReplayGain из тегов (дБ / линейный peak); `None` — тега нет.
+    pub rg_track_gain_db: Option<f64>,
+    pub rg_album_gain_db: Option<f64>,
+    pub rg_track_peak: Option<f64>,
+    pub rg_album_peak: Option<f64>,
 }
 
 /// Получить расширенные сведения о треке по его id (включая жанры, исполнителей
@@ -1033,7 +1110,8 @@ pub fn get_track_details(
                 t.format, t.sample_rate, t.bit_depth, t.channels, t.duration_ms,
                 t.file_size, t.mtime_ms, t.added_at, t.play_count, t.total_played_ms,
                 t.last_played_at, t.rating, t.available,
-                l.source, l.is_synced, l.offset_ms
+                l.source, l.is_synced, l.offset_ms,
+                t.rg_track_gain_db, t.rg_album_gain_db, t.rg_track_peak, t.rg_album_peak
          FROM tracks t
          LEFT JOIN albums a ON a.id = t.album_id
          LEFT JOIN artists aa ON aa.id = a.artist_id
@@ -1072,6 +1150,10 @@ pub fn get_track_details(
         lyrics_source: row.get(21)?,
         lyrics_synced: row.get::<_, Option<i64>>(22)?.unwrap_or(0) != 0,
         lyrics_offset_ms: row.get::<_, Option<i64>>(23)?.unwrap_or(0),
+        rg_track_gain_db: row.get(24)?,
+        rg_album_gain_db: row.get(25)?,
+        rg_track_peak: row.get(26)?,
+        rg_album_peak: row.get(27)?,
     };
     drop(rows);
 
@@ -1229,18 +1311,21 @@ fn attach_track_genres(
 
 /// Минимальный снимок доступного трека для формирования очереди воспроизведения
 /// (например, при перемешивании всей библиотеки без лимита выборки UI).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// RG-гейны прокидываются в очередь для ReplayGain-обработки плеером.
+#[derive(Debug, Clone, PartialEq)]
 pub struct PlayableTrack {
     pub id: i64,
     pub path: String,
     pub duration_ms: i64,
+    pub rg_track_gain_db: Option<f64>,
+    pub rg_album_gain_db: Option<f64>,
 }
 
 /// Все доступные (`available = 1`) треки фонотеки в естественном порядке
 /// (без ограничения `TRACKS_LIMIT` для полноценной перемешки библиотеки).
 pub fn list_playable_tracks(conn: &Connection) -> Result<Vec<PlayableTrack>, rusqlite::Error> {
     let mut stmt = conn.prepare(
-        "SELECT id, path, duration_ms
+        "SELECT id, path, duration_ms, rg_track_gain_db, rg_album_gain_db
          FROM tracks
          WHERE available = 1
          ORDER BY artist_name COLLATE NOCASE, album_title COLLATE NOCASE,
@@ -1251,6 +1336,8 @@ pub fn list_playable_tracks(conn: &Connection) -> Result<Vec<PlayableTrack>, rus
             id: row.get(0)?,
             path: row.get(1)?,
             duration_ms: row.get(2)?,
+            rg_track_gain_db: row.get(3)?,
+            rg_album_gain_db: row.get(4)?,
         })
     })?;
     rows.collect()
@@ -2071,6 +2158,63 @@ mod tests {
     }
 
     #[test]
+    fn migrate_v7_adds_replaygain_columns() {
+        let conn = mem_conn();
+
+        // Эмуляция БД схемы v6: удаляем rg-колонки и отметку v7.
+        for column in [
+            "rg_track_gain_db",
+            "rg_album_gain_db",
+            "rg_track_peak",
+            "rg_album_peak",
+        ] {
+            conn.execute(
+                &format!("ALTER TABLE tracks DROP COLUMN {column}"),
+                [],
+            )
+            .unwrap();
+        }
+        conn.execute("DELETE FROM schema_version WHERE version = 7", [])
+            .unwrap();
+
+        // Миграция добавляет колонки.
+        init(&conn).unwrap();
+        let cols: Vec<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(tracks)").unwrap();
+            stmt.query_map([], |row| row.get::<_, String>(1))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        for column in [
+            "rg_track_gain_db",
+            "rg_album_gain_db",
+            "rg_track_peak",
+            "rg_album_peak",
+        ] {
+            assert!(
+                cols.iter().any(|c| c == column),
+                "после миграции должна быть колонка {column}"
+            );
+        }
+        assert!(
+            get_setting(&conn, "rg_backfill_done").unwrap().is_none(),
+            "миграция должна сбрасывать флаг бэкфилла ReplayGain"
+        );
+
+        // Повторный init идемпотентен.
+        init(&conn).unwrap();
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM schema_version WHERE version = 7",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 1);
+    }
+
+    #[test]
     fn folder_crud_roundtrip() {
         let conn = mem_conn();
         let tmp = std::env::temp_dir();
@@ -2599,6 +2743,10 @@ mod tests {
             file_size: 12_345_678,
             mtime_ms: 1_700_000_000_000,
             genres: vec!["Rock".into()],
+            rg_track_gain_db: None,
+            rg_album_gain_db: None,
+            rg_track_peak: None,
+            rg_album_peak: None,
         }
     }
 

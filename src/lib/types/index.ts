@@ -415,14 +415,45 @@ export const EQ_FREQUENCIES = [
   "16k",
 ] as const;
 
+/** Режим эквалайзера (serde-контракт нижним регистром). */
+export type EqMode = "graphic" | "parametric";
+
+export type ParamBandType =
+  | "peaking"
+  | "lowShelf"
+  | "highShelf"
+  | "lowCut"
+  | "highCut";
+
+export interface ParamBand {
+  bandType: ParamBandType;
+  freqHz: number;
+  gainDb: number;
+  q: number;
+}
+
+export type ReplayGainMode = "off" | "track" | "album" | "manual";
+
 export interface DspState {
   bypass: boolean;
   crossfadeSec: number;
   preampDb: number;
   bands: number[];
+  eqMode?: EqMode;
+  parametricBands?: ParamBand[];
+  replayGainMode?: ReplayGainMode;
 }
 
-export type SettingsTab = "themes" | "storage";
+/** Плагин VST-цепочки (serde-контракт VstPluginSpec, camelCase). */
+export interface VstPluginInfo {
+  id: number;
+  path: string;
+  name: string;
+  enabled: boolean;
+  params: number[];
+}
+
+export type SettingsTab = "themes" | "storage" | "sound";
 export type ArtistTab = "tracks" | "albums";
 export type FavoritesTab = "tracks" | "albums";
 

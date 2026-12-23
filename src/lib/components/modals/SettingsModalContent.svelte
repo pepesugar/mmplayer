@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "$lib/components/ui/Icon.svelte";
+import SoundTab from "$lib/components/settings/SoundTab.svelte";
   import {
     getArtistSplitExceptions,
     setArtistSplitExceptions,
@@ -102,6 +103,7 @@
 
   const tabs: Array<{ id: SettingsTab; label: string; icon: string; keywords: string }> = [
     { id: "themes", label: "Темы", icon: "palette", keywords: "темы цвет светлый темный по умол палитра акцент альбом динамическая" },
+    { id: "sound", label: "Звук", icon: "graphic_eq", keywords: "звук эквалайзер eq параметрический replaygain vst плагины обработка" },
     { id: "storage", label: "Хранилище", icon: "folder", keywords: "хранилище медиатека папка сканирование переиндексация" },
   ];
 
@@ -263,6 +265,8 @@
             : "Фоны и карточки остаются нейтральными, цветом обложки окрашиваются только акцентные элементы."}
         </p>
       </div>
+    {:else if activeTab === "sound"}
+      <SoundTab />
     {:else}
       <h2 class="mb-5 text-xl font-semibold" style="color: var(--md-sys-color-on-surface);">
         Медиатека
