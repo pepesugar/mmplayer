@@ -184,16 +184,18 @@ impl ParamBand {
     }
 }
 
-/// Режим ReplayGain: выкл, по тегу трека или по тегу альбома.
+/// Режим предгейна: ReplayGain по тегу трека/альбома, ручное предусиление или выключено.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ReplayGainMode {
-    /// Нормализация выключена (гейн = 1.0).
+    /// Предгейна нет: ReplayGain и `preamp_db` не применяются (гейн = 1.0).
     Off,
     /// Применяется `REPLAYGAIN_TRACK_GAIN` (fallback — 0 дБ).
     Track,
     /// Применяется `REPLAYGAIN_ALBUM_GAIN` (fallback — 0 дБ).
     Album,
+    /// Ручное предусиление: ReplayGain не применяется, работает `preamp_db`.
+    Manual,
 }
 
 impl Default for ReplayGainMode {
@@ -209,6 +211,7 @@ impl ReplayGainMode {
             Self::Off => 0,
             Self::Track => 1,
             Self::Album => 2,
+            Self::Manual => 3,
         }
     }
 
@@ -217,6 +220,7 @@ impl ReplayGainMode {
         match value {
             1 => Self::Track,
             2 => Self::Album,
+            3 => Self::Manual,
             _ => Self::Off,
         }
     }
@@ -317,7 +321,8 @@ pub const RG_RAMP_SEC: f32 = 0.05;
 ///
 /// * `bypass` — честный тракт: гейн всегда 1.0 (ReplayGain отключается
 ///   вместе с DSP, см. решение итерации);
-/// * `Off` — 1.0;
+/// * `Off` / `Manual` — 1.0 (в режиме `Manual` предгейн даёт `preamp_db`
+///   в `DspProcessor`, а не ReplayGain);
 /// * `Track` — гейн по треку; `Album` — по альбому, при отсутствии
 ///   альбомного тега — откат к трековому; отсутствие обоих — 1.0.
 pub fn rg_target_gain(
@@ -326,12 +331,13 @@ pub fn rg_target_gain(
     track_db: Option<f64>,
     album_db: Option<f64>,
 ) -> f32 {
-    if bypass || mode == ReplayGainMode::Off {
+    if bypass {
         return 1.0;
     }
     let db = match mode {
+        ReplayGainMode::Track => track_db,
         ReplayGainMode::Album => album_db.or(track_db),
-        _ => track_db,
+        ReplayGainMode::Off | ReplayGainMode::Manual => return 1.0,
     };
     db_to_linear(db.unwrap_or(0.0)) as f32
 }
@@ -915,7 +921,15 @@ impl DspProcessor {
         }
 
         self.bypass = pipeline.bypass.load(Ordering::Relaxed);
-        let preamp_db = f64::from(f32::from_bits(pipeline.preamp_db.load(Ordering::Relaxed)));
+        // Предусиление применяется ТОЛЬКО в режиме `Manual`: ReplayGain
+        // заменяет ручную подстройку громкости, а «Выкл» не даёт предгейна
+        // вовсе (см. селектор «Предусиление» в аудио-панели).
+        let rg_mode = ReplayGainMode::from_u32(pipeline.replay_gain_mode.load(Ordering::Relaxed));
+        let preamp_db = if rg_mode == ReplayGainMode::Manual {
+            f64::from(f32::from_bits(pipeline.preamp_db.load(Ordering::Relaxed)))
+        } else {
+            0.0
+        };
         self.preamp_target = db_to_linear(preamp_db);
 
         let eq_mode = EqMode::from_u32(pipeline.eq_mode.load(Ordering::Relaxed));
@@ -1104,10 +1118,31 @@ mod tests {
 
     #[test]
     fn rg_target_gain_off_and_bypass_are_neutral() {
-        for mode in [ReplayGainMode::Off, ReplayGainMode::Track, ReplayGainMode::Album] {
+        for mode in [
+            ReplayGainMode::Off,
+            ReplayGainMode::Track,
+            ReplayGainMode::Album,
+            ReplayGainMode::Manual,
+        ] {
             assert_eq!(rg_target_gain(mode, true, Some(-6.0), Some(-3.0)), 1.0);
         }
         assert_eq!(rg_target_gain(ReplayGainMode::Off, false, Some(-6.0), Some(-3.0)), 1.0);
+        // Manual: предгейн в этом режиме даёт preamp_db в DspProcessor,
+        // ReplayGain-гейн тракта декодирования нейтрален.
+        assert_eq!(rg_target_gain(ReplayGainMode::Manual, false, Some(-6.0), Some(-3.0)), 1.0);
+    }
+
+    #[test]
+    fn replay_gain_mode_u32_roundtrip() {
+        for mode in [
+            ReplayGainMode::Off,
+            ReplayGainMode::Track,
+            ReplayGainMode::Album,
+            ReplayGainMode::Manual,
+        ] {
+            assert_eq!(ReplayGainMode::from_u32(mode.as_u32()), mode);
+        }
+        assert_eq!(ReplayGainMode::from_u32(999), ReplayGainMode::Off);
     }
 
     #[test]
@@ -1367,6 +1402,7 @@ mod tests {
     }
 
     /// Preamp равномерно изменяет уровень сигнала по всему спектру.
+    /// Применяется только в режиме `Manual` (селектор «Предусиление»).
     #[test]
     fn preamp_scales_signal_level() {
         let pipeline = DspPipeline::new();
@@ -1376,7 +1412,7 @@ mod tests {
             preamp_db: -6.0,
             bands: vec![0.0; EQ_BAND_COUNT],
             eq_mode: EqMode::Graphic,
-            replay_gain_mode: ReplayGainMode::Off,
+            replay_gain_mode: ReplayGainMode::Manual,
             parametric_bands: vec![],
         });
 
@@ -1385,6 +1421,29 @@ mod tests {
             (gain_500 - (-6.0)).abs() < 0.15,
             "expected ~-6.0 dB from preamp, got {gain_500:.3} dB"
         );
+    }
+
+    /// Вне режима `Manual` (Выкл / RG по треку / RG по альбому) ручное
+    /// предусиление не применяется: ReplayGain заменяет его собой.
+    #[test]
+    fn preamp_ignored_outside_manual_mode() {
+        for mode in [ReplayGainMode::Off, ReplayGainMode::Track, ReplayGainMode::Album] {
+            let pipeline = DspPipeline::new();
+            pipeline.apply_state(DspState {
+                bypass: false,
+                crossfade_sec: 0.0,
+                preamp_db: -6.0,
+                bands: vec![0.0; EQ_BAND_COUNT],
+                eq_mode: EqMode::Graphic,
+                replay_gain_mode: mode,
+                parametric_bands: vec![],
+            });
+            let gain_500 = measure_gain_db(&pipeline, 500.0, TEST_SR);
+            assert!(
+                gain_500.abs() < 0.15,
+                "preamp must be neutral in {mode:?}, got {gain_500:.3} dB"
+            );
+        }
     }
 
     /// Левый и правый каналы обрабатываются независимо (нет просачивания L↔R).
@@ -1783,6 +1842,20 @@ mod tests {
         assert_eq!(state.eq_mode, EqMode::Graphic);
         assert!(state.parametric_bands.is_empty());
         assert_eq!(state.preamp_db, 1.5);
+        assert_eq!(state.replay_gain_mode, ReplayGainMode::Off);
+    }
+
+    /// Режим `manual` сериализуется строчными и проходит полный roundtrip.
+    #[test]
+    fn serializes_manual_replay_gain_mode() {
+        let state = DspState {
+            replay_gain_mode: ReplayGainMode::Manual,
+            ..DspState::default()
+        };
+        let json = serde_json::to_string(&state).expect("serialize");
+        assert!(json.contains("\"replayGainMode\":\"manual\""), "json: {json}");
+        let back: DspState = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back.replay_gain_mode, ReplayGainMode::Manual);
     }
 
     /// Частота выше Найквиста в параметрической полосе безопасно игнорируется.
