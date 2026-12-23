@@ -149,12 +149,12 @@
           bind:value={newName}
           bind:this={nameInput}
           placeholder="Новый плейлист..."
-          class="min-w-0 flex-1 rounded-[var(--md-sys-shape-text-field)] border px-3 py-2 text-xs outline-none"
+          class="min-w-0 flex-1 rounded-[var(--md-sys-shape-search)] border px-3 py-2 text-xs outline-none"
           style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
         />
         <button
           type="submit"
-          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-opacity disabled:opacity-40"
+          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-40"
           style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
           disabled={!newName.trim()}
           aria-label="Создать плейлист"

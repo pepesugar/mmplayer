@@ -90,13 +90,13 @@
         bind:value={newPlaylistName}
         placeholder="Название плейлиста"
         maxlength="80"
-        class="h-10 w-56 rounded-[var(--md-sys-shape-text-field)] border px-4 text-sm outline-none transition-[width] transition-colors placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:w-72"
+        class="h-10 w-56 rounded-[var(--md-sys-shape-search)] border px-4 text-sm outline-none transition-[width] transition-colors placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:w-72"
         style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
         aria-label="Название нового плейлиста"
       />
       <button
         type="submit"
-        class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-button-small)] px-4 text-sm font-semibold shadow-sm transition-transform hover:brightness-105 active:scale-95 disabled:opacity-50"
+        class="inline-flex h-10 items-center gap-2 rounded-[var(--md-sys-shape-button-small)] px-4 text-sm font-medium transition-transform hover:scale-[1.02] active:scale-95 disabled:opacity-50"
         style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
         disabled={!newPlaylistName.trim() || creating}
       >
