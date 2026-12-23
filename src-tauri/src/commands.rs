@@ -829,19 +829,31 @@ pub fn import_playlist(
 /// на стороне команды).
 fn resolve_queue_items(conn: &Connection, track_ids: &[i64]) -> Result<Vec<QueueItem>, String> {
     let mut stmt = conn
-        .prepare("SELECT path, duration_ms FROM tracks WHERE id = ?1 AND available = 1")
+        .prepare(
+            "SELECT path, duration_ms, rg_track_gain_db, rg_album_gain_db
+             FROM tracks WHERE id = ?1 AND available = 1",
+        )
         .map_err(|e| format!("не удалось подготовить запрос трека: {e}"))?;
     let mut items = Vec::with_capacity(track_ids.len());
     for &track_id in track_ids {
         let row = stmt.query_row([track_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, Option<f64>>(2)?,
+                row.get::<_, Option<f64>>(3)?,
+            ))
         });
         match row {
-            Ok((path, duration_ms)) => items.push(QueueItem {
-                track_id,
-                path: PathBuf::from(path),
-                duration_ms,
-            }),
+            Ok((path, duration_ms, rg_track_gain_db, rg_album_gain_db)) => {
+                items.push(QueueItem {
+                    track_id,
+                    path: PathBuf::from(path),
+                    duration_ms,
+                    rg_track_gain_db,
+                    rg_album_gain_db,
+                })
+            }
             // Нет строки (id не существует или файл недоступен) — пропуск.
             Err(rusqlite::Error::QueryReturnedNoRows) => continue,
             Err(e) => return Err(format!("не удалось прочитать трек #{track_id}: {e}")),
@@ -860,6 +872,8 @@ fn resolve_library_queue_items(conn: &Connection) -> Result<Vec<QueueItem>, Stri
             track_id: row.id,
             path: PathBuf::from(row.path),
             duration_ms: row.duration_ms,
+            rg_track_gain_db: row.rg_track_gain_db,
+            rg_album_gain_db: row.rg_album_gain_db,
         })
         .collect())
 }
@@ -1423,6 +1437,7 @@ fn _compile_check(app: &AppHandle) {
 mod tests {
     use super::*;
     use crate::dsp::EqMode;
+    use crate::dsp::ReplayGainMode;
 
     fn mem_conn() -> Connection {
         let conn = Connection::open_in_memory().expect("in-memory соединение должно открываться");
@@ -1447,11 +1462,15 @@ mod tests {
                 track_id: 21,
                 path: PathBuf::from("a"),
                 duration_ms: 1,
+                rg_track_gain_db: None,
+                rg_album_gain_db: None,
             },
             QueueItem {
                 track_id: 22,
                 path: PathBuf::from("b"),
                 duration_ms: 1,
+                rg_track_gain_db: None,
+                rg_album_gain_db: None,
             },
         ];
         // id 10 отфильтрован, стартовый индекс должен сместиться к id 22.
@@ -1671,6 +1690,7 @@ mod tests {
             preamp_db: -2.0,
             bands: vec![4.0, 2.5, 0.0, -1.5, 0.0, 1.0, 2.0, 3.0, 1.5, 0.5],
             eq_mode: EqMode::Graphic,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![],
         };
         persist_dsp_state(&conn, &custom).unwrap();

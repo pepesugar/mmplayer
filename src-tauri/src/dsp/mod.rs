@@ -181,6 +181,44 @@ impl ParamBand {
     }
 }
 
+/// Режим ReplayGain: выкл, по тегу трека или по тегу альбома.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReplayGainMode {
+    /// Нормализация выключена (гейн = 1.0).
+    Off,
+    /// Применяется `REPLAYGAIN_TRACK_GAIN` (fallback — 0 дБ).
+    Track,
+    /// Применяется `REPLAYGAIN_ALBUM_GAIN` (fallback — 0 дБ).
+    Album,
+}
+
+impl Default for ReplayGainMode {
+    fn default() -> Self {
+        Self::Off
+    }
+}
+
+impl ReplayGainMode {
+    /// Числовое представление для атомика `DspPipeline`.
+    pub fn as_u32(self) -> u32 {
+        match self {
+            Self::Off => 0,
+            Self::Track => 1,
+            Self::Album => 2,
+        }
+    }
+
+    /// Восстановление из числового представления (неизвестные значения → Off).
+    pub fn from_u32(value: u32) -> Self {
+        match value {
+            1 => Self::Track,
+            2 => Self::Album,
+            _ => Self::Off,
+        }
+    }
+}
+
 /// Сериализуемое состояние DSP-пайплайна (serde-контракт — camelCase, совпадает с UI `DspState`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -199,6 +237,9 @@ pub struct DspState {
     /// Полосы параметрического эквалайзера (default — пусто для совместимости со старым JSON).
     #[serde(default)]
     pub parametric_bands: Vec<ParamBand>,
+    /// Режим ReplayGain (default — Off для совместимости со старым JSON).
+    #[serde(default)]
+    pub replay_gain_mode: ReplayGainMode,
 }
 
 impl Default for DspState {
@@ -210,6 +251,7 @@ impl Default for DspState {
             bands: vec![0.0; EQ_BAND_COUNT],
             eq_mode: EqMode::default(),
             parametric_bands: Vec::new(),
+            replay_gain_mode: ReplayGainMode::default(),
         }
     }
 }
@@ -238,6 +280,7 @@ impl DspState {
             bands,
             eq_mode: self.eq_mode,
             parametric_bands,
+            replay_gain_mode: self.replay_gain_mode,
         }
     }
 }
@@ -262,6 +305,121 @@ fn normalize_crossfade_sec(value: f32) -> f32 {
 #[inline]
 pub fn db_to_linear(db: f64) -> f64 {
     10.0_f64.powf(db / 20.0)
+}
+
+/// Длительность рампы ReplayGain-гейна в секундах (начало трека / смена режима).
+pub const RG_RAMP_SEC: f32 = 0.05;
+
+/// Целевой линейный гейн ReplayGain для тракта декодирования.
+///
+/// * `bypass` — честный тракт: гейн всегда 1.0 (ReplayGain отключается
+///   вместе с DSP, см. решение итерации);
+/// * `Off` — 1.0;
+/// * `Track` — гейн по треку; `Album` — по альбому, при отсутствии
+///   альбомного тега — откат к трековому; отсутствие обоих — 1.0.
+pub fn rg_target_gain(
+    mode: ReplayGainMode,
+    bypass: bool,
+    track_db: Option<f64>,
+    album_db: Option<f64>,
+) -> f32 {
+    if bypass || mode == ReplayGainMode::Off {
+        return 1.0;
+    }
+    let db = match mode {
+        ReplayGainMode::Album => album_db.or(track_db),
+        _ => track_db,
+    };
+    db_to_linear(db.unwrap_or(0.0)) as f32
+}
+
+/// Скалярный гейн ReplayGain с плавной рампой к цели.
+///
+/// Применяется в worker-потоке декодирования к свежедекодированным сэмплам
+/// (ДО ресемплера и кроссфейд-микширования), поэтому у треков в кроссфейде
+/// могут быть разные гейны. Рампа — константный шаг на сэмпл (~50 мс при
+/// частоте устройства; при `device_rate == 0` — мгновенно, headless-режим).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RgGain {
+    /// Текущий применяемый линейный гейн.
+    pub current: f32,
+    /// Целевой линейный гейн.
+    pub target: f32,
+    /// Максимальный шаг изменения `current` за один сэмпл.
+    pub step: f32,
+}
+
+impl RgGain {
+    /// Новый гейн с рампой от 1.0 (нейтраль) к `target`.
+    pub fn new(target: f32, device_rate: u32) -> Self {
+        Self {
+            current: 1.0,
+            target,
+            step: Self::step_for_rate(device_rate),
+        }
+    }
+
+    /// Шаг рампы на сэмпл: полный проход 1.0 → target за `RG_RAMP_SEC`.
+    fn step_for_rate(device_rate: u32) -> f32 {
+        if device_rate > 0 {
+            1.0 / (device_rate as f32 * RG_RAMP_SEC)
+        } else {
+            // Headless/тесты: мгновенный переход.
+            1.0
+        }
+    }
+
+    /// Гейн, применяемый мгновенно (без рампы) — для уже декодированных
+    /// преloader-буферов, где рампа невозможна (сэмплы не проходят через
+    /// поточную рампу).
+    pub fn settled(target: f32, device_rate: u32) -> Self {
+        Self {
+            current: target,
+            target,
+            step: Self::step_for_rate(device_rate),
+        }
+    }
+
+    /// Двигает `current` на один шаг к `target` (без перелёта).
+    fn move_toward_target(&mut self) {
+        let diff = self.target - self.current;
+        if diff.abs() <= self.step {
+            self.current = self.target;
+        } else {
+            self.current += diff.signum() * self.step;
+        }
+    }
+
+    /// Применяет гейн к сэмплам с поточной рампой `current → target`.
+    /// Нейтральный путь (гейн 1.0, цель достигнута) — без умножений.
+    pub fn apply(&mut self, samples: &mut [f32]) {
+        if self.current == self.target {
+            let gain = self.current;
+            if gain == 1.0 {
+                return;
+            }
+            for sample in samples.iter_mut() {
+                *sample *= gain;
+            }
+            return;
+        }
+        for sample in samples.iter_mut() {
+            self.move_toward_target();
+            *sample *= self.current;
+        }
+    }
+
+    /// Применяет целевой гейн мгновенно (все сэмплы одним коэффициентом),
+    /// состояние становится settled: `current == target`.
+    pub fn apply_settled(&mut self, samples: &mut [f32]) {
+        self.current = self.target;
+        if self.target == 1.0 {
+            return;
+        }
+        for sample in samples.iter_mut() {
+            *sample *= self.target;
+        }
+    }
 }
 
 /// Нормализованные коэффициенты Biquad-фильтра (Direct Form II Transposed).
@@ -554,6 +712,8 @@ pub struct DspPipeline {
     param_gain: [AtomicU32; MAX_PARAM_BANDS],
     /// Добротность полосы (f32 bits).
     param_q: [AtomicU32; MAX_PARAM_BANDS],
+    /// Режим ReplayGain (0 = Off, 1 = Track, 2 = Album).
+    replay_gain_mode: AtomicU32,
     generation: AtomicU64,
     reset_counter: AtomicU64,
 }
@@ -574,6 +734,7 @@ impl DspPipeline {
             preamp_db: AtomicU32::new(initial.preamp_db.to_bits()),
             bands: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
             eq_mode: AtomicU32::new(initial.eq_mode.as_u32()),
+            replay_gain_mode: AtomicU32::new(initial.replay_gain_mode.as_u32()),
             param_count: AtomicU32::new(0),
             param_type: std::array::from_fn(|_| AtomicU32::new(0)),
             param_freq: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
@@ -596,6 +757,8 @@ impl DspPipeline {
             slot.store(gain.to_bits(), Ordering::Relaxed);
         }
         self.eq_mode.store(norm.eq_mode.as_u32(), Ordering::Relaxed);
+        self.replay_gain_mode
+            .store(norm.replay_gain_mode.as_u32(), Ordering::Relaxed);
         self.param_count
             .store(norm.parametric_bands.len() as u32, Ordering::Relaxed);
         for idx in 0..MAX_PARAM_BANDS {
@@ -630,6 +793,8 @@ impl DspPipeline {
             .map(|slot| f32::from_bits(slot.load(Ordering::Relaxed)))
             .collect();
         let eq_mode = EqMode::from_u32(self.eq_mode.load(Ordering::Relaxed));
+        let replay_gain_mode =
+            ReplayGainMode::from_u32(self.replay_gain_mode.load(Ordering::Relaxed));
         let param_count = (self.param_count.load(Ordering::Relaxed) as usize)
             .min(MAX_PARAM_BANDS);
         let parametric_bands = (0..param_count)
@@ -647,7 +812,18 @@ impl DspPipeline {
             bands,
             eq_mode,
             parametric_bands,
+            replay_gain_mode,
         }
+    }
+
+    /// Текущий режим ReplayGain (читается из worker-потока декодирования без блокировок).
+    pub fn replay_gain_mode(&self) -> ReplayGainMode {
+        ReplayGainMode::from_u32(self.replay_gain_mode.load(Ordering::Relaxed))
+    }
+
+    /// Текущий режим Bypass (читается из worker-потока декодирования без блокировок).
+    pub fn bypass(&self) -> bool {
+        self.bypass.load(Ordering::Relaxed)
     }
 
     /// Сигнализирует аудио-процессору сбросить состояния IIR-фильтров
@@ -921,6 +1097,104 @@ mod tests {
 
     const TEST_SR: u32 = 48_000;
 
+    // -- ReplayGain: целевой гейн и рампа -------------------------------------
+
+    #[test]
+    fn rg_target_gain_off_and_bypass_are_neutral() {
+        for mode in [ReplayGainMode::Off, ReplayGainMode::Track, ReplayGainMode::Album] {
+            assert_eq!(rg_target_gain(mode, true, Some(-6.0), Some(-3.0)), 1.0);
+        }
+        assert_eq!(rg_target_gain(ReplayGainMode::Off, false, Some(-6.0), Some(-3.0)), 1.0);
+    }
+
+    #[test]
+    fn rg_target_gain_converts_db_to_linear() {
+        let gain = rg_target_gain(ReplayGainMode::Track, false, Some(-6.0), None);
+        assert!((gain - db_to_linear(-6.0) as f32).abs() < 1e-6);
+        let album = rg_target_gain(ReplayGainMode::Album, false, Some(-6.0), Some(-3.0));
+        assert!((album - db_to_linear(-3.0) as f32).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rg_target_gain_album_falls_back_to_track_when_album_missing() {
+        let gain = rg_target_gain(ReplayGainMode::Album, false, Some(-6.0), None);
+        assert!((gain - db_to_linear(-6.0) as f32).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rg_target_gain_missing_tags_is_neutral() {
+        assert_eq!(rg_target_gain(ReplayGainMode::Track, false, None, None), 1.0);
+        assert_eq!(rg_target_gain(ReplayGainMode::Album, false, None, None), 1.0);
+    }
+
+    #[test]
+    fn rg_gain_headless_reaches_target_instantly() {
+        let mut rg = RgGain::new(0.5, 0);
+        rg.apply(&mut [1.0; 8]);
+        assert_eq!(rg.current, 0.5);
+    }
+
+    #[test]
+    fn rg_gain_ramps_monotonically_without_overshoot() {
+        let mut rg = RgGain::new(0.5, 1000); // шаг 0.02 на сэмпл (50 мс)
+        let mut reached = false;
+        let mut prev_dist = (rg.current - rg.target).abs();
+        for i in 0..200 {
+            rg.apply(&mut [1.0; 2]);
+            let dist = (rg.current - rg.target).abs();
+            assert!(
+                dist <= prev_dist + 1e-7,
+                "дистанция до цели должна не расти: {prev_dist} → {dist}"
+            );
+            prev_dist = dist;
+            if rg.current == 0.5 {
+                reached = true;
+                assert!(i as f32 * 2.0 <= 50.0 + 1.0, "рампа ~50 мс");
+                break;
+            }
+        }
+        assert!(reached, "target 0.5 должен быть достигнут");
+    }
+
+    #[test]
+    fn rg_gain_scales_samples_consistently() {
+        let mut rg = RgGain::new(0.5, 0);
+        let mut samples = vec![1.0_f32; 4];
+        rg.apply(&mut samples);
+        assert!(samples.iter().all(|s| (*s - 0.5).abs() < 1e-7));
+        // Повторный прогон — тот же коэффициент (каждый буфер проходит тракт
+        // один раз; идемпотентность НЕ требуется, требуется стабильность).
+        rg.apply(&mut samples);
+        assert!(samples.iter().all(|s| (*s - 0.25).abs() < 1e-7));
+    }
+
+    #[test]
+    fn rg_gain_apply_settled_instant_and_idempotent() {
+        let mut rg = RgGain::settled(0.25, 48_000);
+        assert_eq!(rg.current, 0.25);
+        let mut samples = vec![2.0_f32; 3];
+        rg.apply_settled(&mut samples);
+        assert!(samples.iter().all(|s| (*s - 0.5).abs() < 1e-7));
+    }
+
+    #[test]
+    fn rg_gain_neutral_path_skips_multiplication() {
+        let mut rg = RgGain::new(1.0, 48_000);
+        let mut samples = vec![0.75_f32; 3];
+        rg.apply(&mut samples);
+        assert!(samples.iter().all(|s| *s == 0.75));
+    }
+
+    #[test]
+    fn rg_gain_ramps_down_when_bypass_requested() {
+        // Режим Track → Bypass: цель 1.0, current плавно возвращается к 1.0.
+        let mut rg = RgGain::new(db_to_linear(-6.0) as f32, 1000);
+        rg.apply(&mut [1.0; 200]); // догнали 0.5
+        rg.target = 1.0;
+        rg.apply(&mut [1.0; 200]);
+        assert_eq!(rg.current, 1.0);
+    }
+
     /// Генерирует стерео синусоиду заданной частоты и измеряет RMS во второй половине
     /// (после установления переходного процесса фильтра).
     fn measure_gain_db(pipeline: &DspPipeline, freq_hz: f64, sample_rate: u32) -> f64 {
@@ -971,6 +1245,7 @@ mod tests {
             preamp_db: 6.0,
             bands: vec![12.0; EQ_BAND_COUNT],
             eq_mode: EqMode::Graphic,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![],
         });
         let mut processor = pipeline.create_processor(TEST_SR);
@@ -993,6 +1268,7 @@ mod tests {
             preamp_db: 3.0,
             bands: vec![3.0; EQ_BAND_COUNT],
             eq_mode: EqMode::Graphic,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![],
         });
         let mut processor = pipeline.create_processor(TEST_SR);
@@ -1017,6 +1293,7 @@ mod tests {
             preamp_db: 0.0,
             bands: vec![0.0; EQ_BAND_COUNT],
             eq_mode: EqMode::Graphic,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![],
         });
         let mut processor = pipeline.create_processor(TEST_SR);
@@ -1039,6 +1316,7 @@ mod tests {
             preamp_db: 0.0,
             bands,
             eq_mode: EqMode::Graphic,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![],
         });
 
@@ -1068,6 +1346,7 @@ mod tests {
             preamp_db: 0.0,
             bands,
             eq_mode: EqMode::Graphic,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![],
         });
 
@@ -1094,6 +1373,7 @@ mod tests {
             preamp_db: -6.0,
             bands: vec![0.0; EQ_BAND_COUNT],
             eq_mode: EqMode::Graphic,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![],
         });
 
@@ -1116,6 +1396,7 @@ mod tests {
             preamp_db: 0.0,
             bands,
             eq_mode: EqMode::Graphic,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![],
         });
         let mut processor = pipeline.create_processor(TEST_SR);
@@ -1145,6 +1426,7 @@ mod tests {
             preamp_db: 42.0,
             bands: vec![-20.0, f32::INFINITY, 3.5],
             eq_mode: EqMode::Graphic,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![],
         };
         let norm = raw.normalized();
@@ -1177,6 +1459,7 @@ mod tests {
             preamp_db: 0.0,
             bands: vec![0.0; EQ_BAND_COUNT],
             eq_mode: EqMode::Parametric,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![ParamBand {
                 band_type: ParamBandType::Peaking,
                 freq_hz: 1000.0,
@@ -1208,6 +1491,7 @@ mod tests {
             preamp_db: 0.0,
             bands: vec![0.0; EQ_BAND_COUNT],
             eq_mode: EqMode::Parametric,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![ParamBand {
                 band_type: ParamBandType::LowShelf,
                 freq_hz: 200.0,
@@ -1239,6 +1523,7 @@ mod tests {
             preamp_db: 0.0,
             bands: vec![0.0; EQ_BAND_COUNT],
             eq_mode: EqMode::Parametric,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![ParamBand {
                 band_type: ParamBandType::HighShelf,
                 freq_hz: 4000.0,
@@ -1270,6 +1555,7 @@ mod tests {
             preamp_db: 0.0,
             bands: vec![0.0; EQ_BAND_COUNT],
             eq_mode: EqMode::Parametric,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![ParamBand {
                 band_type: ParamBandType::LowCut,
                 freq_hz: 500.0,
@@ -1301,6 +1587,7 @@ mod tests {
             preamp_db: 0.0,
             bands: vec![0.0; EQ_BAND_COUNT],
             eq_mode: EqMode::Parametric,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![ParamBand {
                 band_type: ParamBandType::HighCut,
                 freq_hz: 2000.0,
@@ -1332,6 +1619,7 @@ mod tests {
             preamp_db: 0.0,
             bands: vec![0.0; EQ_BAND_COUNT],
             eq_mode: EqMode::Parametric,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![
                 ParamBand {
                     band_type: ParamBandType::Peaking,
@@ -1371,6 +1659,7 @@ mod tests {
             preamp_db: 0.0,
             bands: vec![12.0; EQ_BAND_COUNT],
             eq_mode: EqMode::Parametric,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![ParamBand {
                 band_type: ParamBandType::Peaking,
                 freq_hz: 1000.0,
@@ -1398,6 +1687,7 @@ mod tests {
             preamp_db: 0.0,
             bands: vec![0.0; EQ_BAND_COUNT],
             eq_mode: EqMode::Parametric,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![
                 ParamBand {
                     band_type: ParamBandType::Peaking,
@@ -1433,6 +1723,7 @@ mod tests {
             preamp_db: 0.0,
             bands: vec![0.0; EQ_BAND_COUNT],
             eq_mode: EqMode::Parametric,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![
                 ParamBand {
                     band_type: ParamBandType::Peaking,
@@ -1456,6 +1747,7 @@ mod tests {
             preamp_db: 0.0,
             bands: vec![0.0; EQ_BAND_COUNT],
             eq_mode: EqMode::Parametric,
+            replay_gain_mode: ReplayGainMode::Off,
             parametric_bands: vec![ParamBand {
                 band_type: ParamBandType::HighShelf,
                 freq_hz: 8000.0,

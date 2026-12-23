@@ -356,6 +356,8 @@ mod tests {
             track_id,
             path,
             duration_ms,
+            rg_track_gain_db: None,
+            rg_album_gain_db: None,
         }
     }
 

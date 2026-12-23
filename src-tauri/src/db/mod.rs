@@ -1311,18 +1311,21 @@ fn attach_track_genres(
 
 /// Минимальный снимок доступного трека для формирования очереди воспроизведения
 /// (например, при перемешивании всей библиотеки без лимита выборки UI).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// RG-гейны прокидываются в очередь для ReplayGain-обработки плеером.
+#[derive(Debug, Clone, PartialEq)]
 pub struct PlayableTrack {
     pub id: i64,
     pub path: String,
     pub duration_ms: i64,
+    pub rg_track_gain_db: Option<f64>,
+    pub rg_album_gain_db: Option<f64>,
 }
 
 /// Все доступные (`available = 1`) треки фонотеки в естественном порядке
 /// (без ограничения `TRACKS_LIMIT` для полноценной перемешки библиотеки).
 pub fn list_playable_tracks(conn: &Connection) -> Result<Vec<PlayableTrack>, rusqlite::Error> {
     let mut stmt = conn.prepare(
-        "SELECT id, path, duration_ms
+        "SELECT id, path, duration_ms, rg_track_gain_db, rg_album_gain_db
          FROM tracks
          WHERE available = 1
          ORDER BY artist_name COLLATE NOCASE, album_title COLLATE NOCASE,
@@ -1333,6 +1336,8 @@ pub fn list_playable_tracks(conn: &Connection) -> Result<Vec<PlayableTrack>, rus
             id: row.get(0)?,
             path: row.get(1)?,
             duration_ms: row.get(2)?,
+            rg_track_gain_db: row.get(3)?,
+            rg_album_gain_db: row.get(4)?,
         })
     })?;
     rows.collect()
