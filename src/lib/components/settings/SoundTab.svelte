@@ -97,7 +97,7 @@
   </div>
 
   <div
-    class="inline-flex items-center rounded-[var(--md-sys-shape-button-small)] border p-1"
+    class="inline-flex items-center rounded-full border p-1"
     style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
     role="radiogroup"
     aria-label="Тип эквалайзера"
@@ -109,7 +109,7 @@
         type="button"
         role="radio"
         aria-checked={selected}
-        class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-corner-extra-small)] px-5 text-sm font-semibold transition-all duration-150"
+        class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-5 text-sm font-semibold transition-all duration-150"
         style="background-color: {selected
           ? 'var(--md-sys-color-secondary-container)'
           : 'transparent'}; color: {selected

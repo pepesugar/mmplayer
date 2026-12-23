@@ -36,20 +36,24 @@
  * ═══════════════════ SEMANTIC ALIASES (роли → радиус) ═══════════════════
  *   menu            4    Контекстные меню, выпадающие списки (M3 menu)
  *   snackbar        4    Тосты, снекбары, баннеры-уведомления
- *   text-field      4    Поля ввода (filled text field M3)
+ *   text-field      4    Поля ввода (filled text field M3); обычные текстовые
+ *                          инпуты (переименование, исключения, create)
+ *   search          10   Строки поиска (шапка, настройки) — фидбек: как
+ *                          соседние кнопки, не «квадрат»
  *   chip            8    Чипы, вспомогательные метки, assist-кнопки
  *   button-small   10   Компактные/иконочные кнопки (play, shuffle, транспорт, close),
- *                          широкие CTA-кнопки, КОНТЕЙНЕРЫ сегментных переключателей
- *                          (пункты сегмента — extra-small 4; идеал концентрики
- *                          10−4=6, взята ближайшая ступень шкалы)
+ *                          широкие CTA-кнопки
+ *   segmented       full Сегментные переключатели (view mode, сортировка,
+ *                          EQ-тип, ReplayGain, темы, вкладки) — контейнер
+ *                          rounded-full + пункты rounded-full (фидбек:
+ *                          квадратные сегменты не нравятся)
  *   card            12   Карточки (MediaCard), строки списков/таблиц, тайлы
  *   fab             16   FAB/extended FAB (широкие play в полноэкраннике/модалках),
  *                          крупные поверхности-«острова», обложка релиза
  *   dialog          28   Диалоги, bottom sheet, полноэкранные оверлеи
- *   pill            full ТОЛЬКО: аватары, круги, nav-пункты сайдбара/настроек,
- *                          прогресс-бары. Обычные кнопки и поля НЕ пилюли
- *                          (решение по фидбеку: интерфейс не должен быть
- *                          «слишком круглым»); поиск/поля ввода — text-field 4.
+ *   pill            full Аватары, круги, nav-пункты сайдбара/настроек,
+ *                          прогресс-бары, сегментные переключатели (см. segmented).
+ *                          Обычные кнопки и текстовые поля НЕ пилюли; поиск — 10.
  *
  * ═══════════════════ CONCENTRIC PAIRS (outer / padding → inner) ═══════════════════
  *   dialog      28 / p-4 (16) → вложенные блоки 12 (card)
@@ -82,8 +86,10 @@
   --md-sys-shape-menu: var(--md-sys-shape-corner-extra-small);
   --md-sys-shape-snackbar: var(--md-sys-shape-corner-extra-small);
   --md-sys-shape-text-field: var(--md-sys-shape-corner-extra-small);
+  --md-sys-shape-search: var(--md-sys-shape-button-small); /* R6: фидбек — поиск «как кнопка дом», не 4px */
   --md-sys-shape-chip: var(--md-sys-shape-corner-small);
   --md-sys-shape-button-small: 10px; /* R6: фидбек — 8 слишком квадрат, 12 слишком кругло */
+  --md-sys-shape-segmented: var(--md-sys-shape-corner-full); /* R6: фидбек — сегменты пилюлей */
   --md-sys-shape-card: var(--md-sys-shape-corner-medium);
   --md-sys-shape-fab: var(--md-sys-shape-corner-large);
   --md-sys-shape-dialog: var(--md-sys-shape-corner-extra-large);

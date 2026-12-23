@@ -53,7 +53,7 @@
     </div>
 
     <div
-      class="inline-flex items-center rounded-[var(--md-sys-shape-button-small)] border p-1"
+      class="inline-flex items-center rounded-full border p-1"
       style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
       role="group"
       aria-label="Сортировка жанров"
@@ -62,7 +62,7 @@
         {@const active = libraryStore.genreSortField === opt.field}
         <button
           type="button"
-          class="flex h-10 items-center gap-1 rounded-[var(--md-sys-shape-corner-extra-small)] px-3 text-xs font-semibold transition-all duration-150"
+          class="flex h-10 items-center gap-1 rounded-[var(--md-sys-shape-pill)] px-3 text-xs font-semibold transition-all duration-150"
           style="background-color: {active
             ? 'var(--md-sys-color-secondary-container)'
             : 'transparent'}; color: {active

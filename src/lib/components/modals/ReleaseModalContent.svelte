@@ -196,7 +196,7 @@
       {#if isFavorites}
         <!-- M3 Segmented Button (matching ArtistModalContent) -->
         <div
-          class="mb-4 inline-flex w-fit items-center rounded-[var(--md-sys-shape-button-small)] border p-1"
+          class="mb-4 inline-flex w-fit items-center rounded-full border p-1"
           style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
           role="tablist"
           aria-label="Вкладки релиза"
@@ -207,7 +207,7 @@
             role="tab"
             aria-controls="release-tab-panel"
             aria-selected={activeTab === "tracks"}
-            class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-corner-extra-small)] px-5 text-sm font-semibold transition-all duration-150"
+            class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-5 text-sm font-semibold transition-all duration-150"
             style="background-color: {activeTab === 'tracks'
               ? 'var(--md-sys-color-secondary-container)'
               : 'transparent'}; color: {activeTab === 'tracks'
@@ -226,7 +226,7 @@
             role="tab"
             aria-controls="release-tab-panel"
             aria-selected={activeTab === "albums"}
-            class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-corner-extra-small)] px-5 text-sm font-semibold transition-all duration-150"
+            class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-5 text-sm font-semibold transition-all duration-150"
             style="background-color: {activeTab === 'albums'
               ? 'var(--md-sys-color-secondary-container)'
               : 'transparent'}; color: {activeTab === 'albums'

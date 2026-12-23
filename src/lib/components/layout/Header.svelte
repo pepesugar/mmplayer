@@ -25,7 +25,7 @@
   </button>
 
   <div
-    class="flex h-10 w-full max-w-md items-center gap-2 rounded-[var(--md-sys-shape-text-field)] border px-4 transition-colors focus-within:border-[var(--md-sys-color-primary)]"
+    class="flex h-10 w-full max-w-md items-center gap-2 rounded-[var(--md-sys-shape-search)] border px-4 transition-colors focus-within:border-[var(--md-sys-color-primary)]"
     style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
   >
     <Icon name="search" size={19} class="shrink-0 opacity-70" />
