@@ -10,6 +10,7 @@
   import { coverFallback } from "$lib/utils/coverFallback";
   import { formatDuration } from "$lib/utils/format";
   import { m3Modal } from "$lib/utils/motion";
+  import { trapTab } from "$lib/utils/focusA11y";
   import { titleMarquee } from "$lib/utils/titleOverflow";
   import {
     computeAutoScrollDelta,
@@ -50,6 +51,14 @@
   let listEl = $state<HTMLDivElement | null>(null);
   let drag = $state<DragState | null>(null);
   let autoScrollRaf: number | null = null;
+  let queueDialogEl = $state<HTMLDivElement | null>(null);
+
+  // При открытии очереди фокус переносится внутрь диалога (a11y).
+  $effect(() => {
+    if (playerStore.queueOpen) {
+      queueMicrotask(() => queueDialogEl?.focus());
+    }
+  });
 
   const totalCount = $derived(playerStore.queueIds.length);
 
@@ -478,6 +487,18 @@
       in:m3Modal={{ duration: 240, startScale: 0.95, y: 12 }}
       out:m3Modal={{ duration: 160, startScale: 0.96, y: 8 }}
       onclick={(e) => e.stopPropagation()}
+      onkeydown={(e) => {
+        if (e.key === "Escape") {
+          // Во время перетаскивания Esc отменяет drag (см. handleWindowKeydown), очередь не закрываем.
+          if (!drag?.active) {
+            e.stopPropagation();
+            playerStore.closeQueue();
+          }
+          return;
+        }
+        trapTab(e, queueDialogEl);
+      }}
+      bind:this={queueDialogEl}
       role="dialog"
       aria-modal="true"
       aria-label="Очередь воспроизведения"

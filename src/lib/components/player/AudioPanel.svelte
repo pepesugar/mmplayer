@@ -5,6 +5,7 @@
   import { playerStore } from "$lib/stores/player.svelte";
   import type { ReplayGainMode } from "$lib/types";
   import { m3Popover } from "$lib/utils/motion";
+  import { rovingKeynav } from "$lib/utils/focusA11y";
 
   const crossfadePct = $derived((dspStore.crossfadeSec / 12) * 100);
 
@@ -125,6 +126,7 @@
         style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
         role="radiogroup"
         aria-label="Режим предусиления"
+        use:rovingKeynav={{ selector: "[role=radio]", orientation: "horizontal" }}
       >
         {#each replayGainOptions as option (option.value)}
           {@const selected = dspStore.replayGainMode === option.value}

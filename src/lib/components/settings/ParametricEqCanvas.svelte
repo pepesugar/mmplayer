@@ -251,6 +251,76 @@
     });
   }
 
+  // Клавиатурное управление (a11y-дубль pointer-жестов): выбранная полоса.
+  let kbdIndex: number | null = null;
+
+  function handleCanvasFocus() {
+    kbdIndex = bands.length > 0 ? Math.min(kbdIndex ?? 0, bands.length - 1) : null;
+  }
+
+  function handleCanvasKeyDown(event: KeyboardEvent) {
+    // Нет выбранной полосы: Enter добавляет новую peaking-полосу в центр.
+    if (kbdIndex === null || kbdIndex >= bands.length) {
+      kbdIndex = bands.length > 0 ? Math.min(kbdIndex ?? 0, bands.length - 1) : null;
+      if (kbdIndex === null) {
+        if (event.key === "Enter" && bands.length < PARAM_BAND_LIMIT) {
+          const fresh = normalizeParamBand({ bandType: "peaking", freqHz: 1000, gainDb: 0, q: 1 });
+          dspStore.addParamBand("peaking");
+          const last = dspStore.parametricBands.length - 1;
+          dspStore.updateParamBand(last, { freqHz: fresh.freqHz, gainDb: fresh.gainDb, q: fresh.q });
+          kbdIndex = last;
+        }
+        return;
+      }
+    }
+    const band = bands[kbdIndex];
+    if (!band) return;
+    switch (event.key) {
+      case "ArrowLeft":
+      case "ArrowRight": {
+        const factor = event.key === "ArrowRight" ? 1.05 : 1 / 1.05;
+        dspStore.updateParamBand(kbdIndex, {
+          freqHz: Math.round(Math.min(20000, Math.max(20, band.freqHz * factor))),
+        });
+        event.preventDefault();
+        break;
+      }
+      case "ArrowUp":
+      case "ArrowDown": {
+        if (event.shiftKey) {
+          // Shift+стрелки — Q-фактор.
+          const delta = event.key === "ArrowUp" ? 0.1 : -0.1;
+          dspStore.updateParamBand(kbdIndex, {
+            q: Math.min(8, Math.max(0.1, band.q + delta)),
+          });
+        } else {
+          // Стрелки — усиление (для срезов не влияет на звук, но хранится).
+          const delta = event.key === "ArrowUp" ? 0.5 : -0.5;
+          dspStore.updateParamBand(kbdIndex, {
+            gainDb: Math.min(12, Math.max(-12, band.gainDb + delta)),
+          });
+        }
+        event.preventDefault();
+        break;
+      }
+      case "Delete":
+      case "Backspace": {
+        dspStore.removeParamBand(kbdIndex);
+        kbdIndex = bands.length > 0 ? Math.min(kbdIndex, bands.length - 1) : null;
+        event.preventDefault();
+        break;
+      }
+      case "Enter": {
+        if (bands.length < PARAM_BAND_LIMIT) {
+          dspStore.addParamBand("peaking");
+          kbdIndex = dspStore.parametricBands.length - 1;
+        }
+        event.preventDefault();
+        break;
+      }
+    }
+  }
+
   function handleWheel(event: WheelEvent) {
     const point = canvasPoint(event);
     if (!point) return;
@@ -478,15 +548,21 @@
   }
 </script>
 
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+<!-- Canvas доступен с клавиатуры через role="application" (SR API), клавиатурные дубли жестов ниже. -->
 <div
   class="rounded-[var(--md-sys-shape-fab)] border p-2"
   style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
+  tabindex="0"
+  role="application"
+  aria-label="Визуальный параметрический эквалайзер: кривая АЧХ, спектр и ручки полос"
+  onfocus={handleCanvasFocus}
+  onkeydown={handleCanvasKeyDown}
 >
   <canvas
     bind:this={canvas}
     class="block h-[300px] w-full rounded-[var(--md-sys-shape-button-small)]"
     style="touch-action: none;"
-    aria-label="Визуальный параметрический эквалайзер: кривая АЧХ, спектр и ручки полос"
     onpointerdown={handlePointerDown}
     onpointermove={handlePointerMove}
     onpointerup={handlePointerUp}
@@ -494,7 +570,8 @@
     ondblclick={handleDoubleClick}
   ></canvas>
   <p class="px-2 pt-1 pb-1 text-[11px]" style="color: var(--md-sys-color-on-surface-variant);">
-    Тяните ручки: вверх/вниз — усиление, влево/вправо — частота, колесо мыши — Q.
+    Мышь: тяните ручки — вверх/вниз усиление, влево/вправо частота, колесо — Q.
     Двойной клик по ручке — сброс усиления, по полю — новая полоса.
+    Клавиатура: Tab — фокус, стрелки — усиление/частота, Shift+стрелки — Q, Enter — новая полоса, Delete — удалить полосу.
   </p>
 </div>

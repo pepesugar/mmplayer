@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from "$lib/components/ui/Icon.svelte";
   import type { LibraryViewMode } from "$lib/types";
+  import { rovingKeynav } from "$lib/utils/focusA11y";
 
   interface Props {
     value: LibraryViewMode;
@@ -15,6 +16,7 @@
   style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
   role="radiogroup"
   aria-label="Вид отображения"
+  use:rovingKeynav={{ selector: "[role=radio]", orientation: "horizontal" }}
 >
   <button
     type="button"

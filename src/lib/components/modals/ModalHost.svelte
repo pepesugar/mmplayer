@@ -4,6 +4,7 @@
   import { heroStore } from "$lib/stores/hero.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { m3Modal } from "$lib/utils/motion";
+  import { trapTab } from "$lib/utils/focusA11y";
   import ArtistModalContent from "./ArtistModalContent.svelte";
   import ReleaseModalContent from "./ReleaseModalContent.svelte";
   import SettingsModalContent from "./SettingsModalContent.svelte";
@@ -38,25 +39,7 @@
 
   // Focus trap: Tab не уводит фокус за пределы диалога (a11y).
   function handleKeydown(event: KeyboardEvent) {
-    if (event.key !== "Tab") return;
-    const dialog = dialogEl;
-    if (!dialog) return;
-    const focusable = dialog.querySelectorAll<HTMLElement>(
-      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-    );
-    if (focusable.length === 0) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    const active = document.activeElement as HTMLElement | null;
-    if (event.shiftKey) {
-      if (active === first || !dialog.contains(active)) {
-        event.preventDefault();
-        last.focus();
-      }
-    } else if (active === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    trapTab(event, dialogEl);
   }
 
   // При открытии модалки фокус переносится внутрь диалога.

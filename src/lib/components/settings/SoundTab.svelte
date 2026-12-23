@@ -9,6 +9,7 @@
   } from "$lib/stores/dsp.svelte";
   import { vstStore, MAX_VST_PLUGINS } from "$lib/stores/vst.svelte";
   import { EQ_FREQUENCIES, type EqMode, type ParamBandType } from "$lib/types";
+  import { rovingKeynav } from "$lib/utils/focusA11y";
 
   // VST-менеджер лениво загружает список при первом открытии вкладки.
   let vstInitialized = $state(false);
@@ -100,6 +101,7 @@
     style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
     role="radiogroup"
     aria-label="Тип эквалайзера"
+    use:rovingKeynav={{ selector: "[role=radio]", orientation: "horizontal" }}
   >
     {#each eqModeOptions as option (option.value)}
       {@const selected = dspStore.eqMode === option.value}

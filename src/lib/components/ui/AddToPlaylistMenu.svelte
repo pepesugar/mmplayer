@@ -4,9 +4,30 @@
   import { libraryStore } from "$lib/stores/library.svelte";
   import { playlistMenuStore } from "$lib/stores/playlistMenu.svelte";
   import { m3Popover } from "$lib/utils/motion";
+  import { rovingKeynav, trapTab } from "$lib/utils/focusA11y";
 
   let newName = $state("");
   let feedback = $state<string | null>(null);
+  let dialogEl = $state<HTMLDivElement | null>(null);
+  let nameInput = $state<HTMLInputElement | null>(null);
+
+  // Фокус при открытии: rovingKeynav ставит фокус на первый пункт списка
+  // плейлистов; если плейлистов нет — фокус уходит в поле ввода имени.
+  $effect(() => {
+    if (playlistMenuStore.isOpen && dialogEl) {
+      const hasRows = dialogEl.querySelector("[role=menuitem]");
+      if (!hasRows) nameInput?.focus();
+    }
+  });
+
+  function handleKeydown(event: KeyboardEvent) {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      playlistMenuStore.close();
+      return;
+    }
+    trapTab(event, dialogEl);
+  }
 
   let posStyle = $derived.by(() => {
     if (typeof window === "undefined") {
@@ -58,7 +79,14 @@
       in:m3Popover={{ duration: 190, startScale: 0.93, y: -6 }}
       out:m3Popover={{ duration: 130, startScale: 0.96, y: -4 }}
       onclick={(e) => e.stopPropagation()}
-      role="dialog"
+      onkeydown={handleKeydown}
+      use:rovingKeynav={{
+        selector: "[role=menuitem]",
+        orientation: "vertical",
+        focusOnMount: true,
+      }}
+      bind:this={dialogEl}
+      role="menu"
       aria-label="Добавить в плейлист"
       tabindex="-1"
     >
@@ -92,6 +120,7 @@
           {@const alreadyIn = playlist.trackIds.includes(playlistMenuStore.trackId)}
           <button
             type="button"
+            role="menuitem"
             class="flex h-12 w-full items-center justify-between px-4 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="color: var(--md-sys-color-on-surface);"
             onclick={() => handleAdd(playlist.id)}
@@ -118,6 +147,7 @@
         <input
           type="text"
           bind:value={newName}
+          bind:this={nameInput}
           placeholder="Новый плейлист..."
           class="min-w-0 flex-1 rounded-[var(--md-sys-shape-text-field)] border px-3 py-2 text-xs outline-none"
           style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"

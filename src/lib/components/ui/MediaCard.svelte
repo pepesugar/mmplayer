@@ -63,7 +63,16 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="m3-card group flex cursor-pointer flex-col gap-3 rounded-[var(--md-sys-shape-fab)] border p-3 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg"
+  tabindex="0"
+  role="button"
+  aria-label={title}
   onclick={handleOpen}
+  onkeydown={(e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      handleOpen();
+    }
+  }}
   oncontextmenu={onContextMenu}
 >
   <div

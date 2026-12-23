@@ -5,6 +5,7 @@
   import { libraryStore } from "$lib/stores/library.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { playlistEditStore } from "$lib/stores/playlistEdit.svelte";
+  import { trapTab } from "$lib/utils/focusA11y";
 
   const renamedPlaylist = $derived(
     playlistEditStore.renameFor === null
@@ -21,6 +22,22 @@
 
   let renameValue = $state("");
   let renameInput = $state<HTMLInputElement | null>(null);
+  let renameEl = $state<HTMLDivElement | null>(null);
+  let deleteEl = $state<HTMLDivElement | null>(null);
+
+  // Focus trap + Esc для обоих диалогов.
+  function dialogKeydown(
+    event: KeyboardEvent,
+    root: HTMLDivElement | null,
+    close: () => void
+  ) {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      close();
+      return;
+    }
+    trapTab(event, root);
+  }
 
   // При открытии диалога переименования подставляем текущее имя.
   $effect(() => {
@@ -56,6 +73,14 @@
       modalStore.close();
     }
   }
+
+  // При открытии диалога удаления фокус ставится на безопасную кнопку «Отмена».
+  let deleteCancel = $state<HTMLButtonElement | null>(null);
+  $effect(() => {
+    if (deletedPlaylist) {
+      queueMicrotask(() => deleteCancel?.focus());
+    }
+  });
 </script>
 
 {#if renamedPlaylist}
@@ -73,7 +98,11 @@
       in:scale={{ duration: 170, start: 0.94 }}
       out:scale={{ duration: 120, start: 0.96 }}
       onclick={(e) => e.stopPropagation()}
+      onkeydown={(e) =>
+        dialogKeydown(e, renameEl, () => playlistEditStore.closeRename())}
+      bind:this={renameEl}
       role="dialog"
+      aria-modal="true"
       aria-label="Переименовать плейлист"
       tabindex="-1"
     >
@@ -129,7 +158,11 @@
       in:scale={{ duration: 170, start: 0.94 }}
       out:scale={{ duration: 120, start: 0.96 }}
       onclick={(e) => e.stopPropagation()}
+      onkeydown={(e) =>
+        dialogKeydown(e, deleteEl, () => playlistEditStore.closeDelete())}
+      bind:this={deleteEl}
       role="dialog"
+      aria-modal="true"
       aria-label="Удалить плейлист"
       tabindex="-1"
     >
@@ -147,6 +180,7 @@
       <div class="flex justify-end gap-2">
         <button
           type="button"
+          bind:this={deleteCancel}
           class="rounded-full px-4 py-2 text-sm font-semibold transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
           style="color: var(--md-sys-color-primary);"
           onclick={() => playlistEditStore.closeDelete()}

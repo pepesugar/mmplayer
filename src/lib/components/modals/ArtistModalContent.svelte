@@ -11,6 +11,7 @@
   import { formatDuration, pluralize } from "$lib/utils/format";
   import { titleMarquee } from "$lib/utils/titleOverflow";
   import { WindowedList } from "$lib/utils/windowedList.svelte";
+  import { rovingKeynav } from "$lib/utils/focusA11y";
 
   interface Props {
     artistId: number;
@@ -107,10 +108,13 @@
         class="mb-4 inline-flex w-fit items-center rounded-full border p-1"
         style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
         role="tablist"
+        aria-label="Вкладки исполнителя"
+        use:rovingKeynav={{ selector: "[role=tab]", orientation: "horizontal" }}
       >
         <button
           type="button"
           role="tab"
+          aria-controls="artist-tab-panel"
           aria-selected={activeTab === "tracks"}
           class="flex h-10 items-center gap-1.5 rounded-full px-5 text-sm font-semibold transition-all duration-150"
           style="background-color: {activeTab === 'tracks'
@@ -129,6 +133,7 @@
         <button
           type="button"
           role="tab"
+          aria-controls="artist-tab-panel"
           aria-selected={activeTab === "albums"}
           class="flex h-10 items-center gap-1.5 rounded-full px-5 text-sm font-semibold transition-all duration-150"
           style="background-color: {activeTab === 'albums'
@@ -147,6 +152,8 @@
 
       <!-- Tab Content -->
       <div
+        id="artist-tab-panel"
+        role="tabpanel"
         class="min-h-0 flex-1 overflow-y-auto pr-2"
         onscroll={(e) => trackWindow.maybeExpand(e.currentTarget, tracks.length)}
       >
@@ -164,7 +171,16 @@
                   ? 'var(--md-sys-color-on-primary-container)'
                   : 'var(--md-sys-color-on-surface)'};"
                 class:hover:bg-[var(--md-sys-color-surface-container-high)]={!isActive}
+                tabindex="0"
+                role="button"
+                aria-label="Воспроизвести {track.title}"
                 onclick={() => playerStore.playTracks(tracks, idx, { shuffle: false })}
+                onkeydown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    playerStore.playTracks(tracks, idx, { shuffle: false });
+                  }
+                }}
                 oncontextmenu={(e) =>
                   trackMenuStore.openAtCursor({ track, tracks, index: idx }, e)}
               >

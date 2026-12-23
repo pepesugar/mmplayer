@@ -5,6 +5,7 @@
   import { libraryStore } from "$lib/stores/library.svelte";
   import { playlistEditStore } from "$lib/stores/playlistEdit.svelte";
   import { m3Popover } from "$lib/utils/motion";
+  import { rovingKeynav } from "$lib/utils/focusA11y";
 
   const playlist = $derived(
     playlistEditStore.playlistId === null
@@ -88,6 +89,17 @@
       oncontextmenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
+      }}
+      onkeydown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          playlistEditStore.close();
+        }
+      }}
+      use:rovingKeynav={{
+        selector: "[role=menuitem]",
+        orientation: "vertical",
+        focusOnMount: true,
       }}
       role="menu"
       aria-label="Управление плейлистом"

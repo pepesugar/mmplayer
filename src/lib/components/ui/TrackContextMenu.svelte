@@ -10,6 +10,7 @@
     trackMenuStore,
   } from "$lib/stores/trackMenu.svelte";
   import { m3Popover } from "$lib/utils/motion";
+  import { rovingKeynav } from "$lib/utils/focusA11y";
 
   const req = $derived(trackMenuStore.request);
   const track = $derived(
@@ -118,6 +119,17 @@
       oncontextmenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
+      }}
+      onkeydown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          trackMenuStore.close();
+        }
+      }}
+      use:rovingKeynav={{
+        selector: "[role=menuitem]",
+        orientation: "vertical",
+        focusOnMount: true,
       }}
       role="menu"
       aria-label="Действия с треком"

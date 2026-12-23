@@ -10,6 +10,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
   import { themeStore } from "$lib/stores/theme.svelte";
   import type { DynamicColorScope, SettingsTab, ThemeMode } from "$lib/types";
   import { pluralize } from "$lib/utils/format";
+  import { rovingKeynav } from "$lib/utils/focusA11y";
 
   interface Props {
     activeTab: SettingsTab;
@@ -195,6 +196,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
           style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
           role="radiogroup"
           aria-label="Цвет темы"
+          use:rovingKeynav={{ selector: "[role=radio]", orientation: "horizontal" }}
         >
           {#each themeOptions as option (option.value)}
             {@const selected = themeStore.mode === option.value}
@@ -236,6 +238,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
           style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
           role="radiogroup"
           aria-label="Окрашивание цветом активного альбома"
+          use:rovingKeynav={{ selector: "[role=radio]", orientation: "horizontal" }}
         >
           {#each dynamicScopeOptions as option (option.value)}
             {@const selected = themeStore.dynamicScope === option.value}

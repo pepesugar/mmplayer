@@ -243,6 +243,7 @@
         <button
           type="button"
           class="flex items-center gap-1 truncate text-left transition-colors hover:text-[var(--md-sys-color-on-surface)] {col.class}"
+          aria-label="Сортировка: {col.label}"
           onclick={() => libraryStore.toggleTrackSort(col.field)}
         >
           <span class="truncate">{col.label}</span>
@@ -273,7 +274,16 @@
               ? 'var(--md-sys-color-on-primary-container)'
               : 'var(--md-sys-color-on-surface)'};"
             class:hover:bg-[var(--md-sys-color-surface-container-high)]={!isActive}
+            tabindex="0"
+            role="button"
+            aria-label="Воспроизвести {track.title}"
             onclick={() => playerStore.playTracks(tracks, vRow.index)}
+            onkeydown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                playerStore.playTracks(tracks, vRow.index);
+              }
+            }}
             oncontextmenu={(e) => openTrackMenuAtCursor(track, vRow.index, e)}
           >
             <!-- Index / Play icon -->
