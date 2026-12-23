@@ -4,6 +4,7 @@
   import { heroStore } from "$lib/stores/hero.svelte";
   import { modalStore } from "$lib/stores/modal.svelte";
   import { m3Modal } from "$lib/utils/motion";
+  import { trapTab } from "$lib/utils/focusA11y";
   import ArtistModalContent from "./ArtistModalContent.svelte";
   import ReleaseModalContent from "./ReleaseModalContent.svelte";
   import SettingsModalContent from "./SettingsModalContent.svelte";
@@ -38,25 +39,7 @@
 
   // Focus trap: Tab не уводит фокус за пределы диалога (a11y).
   function handleKeydown(event: KeyboardEvent) {
-    if (event.key !== "Tab") return;
-    const dialog = dialogEl;
-    if (!dialog) return;
-    const focusable = dialog.querySelectorAll<HTMLElement>(
-      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-    );
-    if (focusable.length === 0) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    const active = document.activeElement as HTMLElement | null;
-    if (event.shiftKey) {
-      if (active === first || !dialog.contains(active)) {
-        event.preventDefault();
-        last.focus();
-      }
-    } else if (active === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    trapTab(event, dialogEl);
   }
 
   // При открытии модалки фокус переносится внутрь диалога.
@@ -79,7 +62,7 @@
   >
     <div
       bind:this={dialogEl}
-      class="relative flex h-[min(78vh,680px)] w-[min(92vw,960px)] flex-col overflow-hidden rounded-[28px] border shadow-2xl"
+      class="relative flex h-[min(78vh,680px)] w-[min(92vw,960px)] flex-col overflow-hidden rounded-[var(--md-sys-shape-dialog)] border shadow-2xl"
       style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
       in:dialogIn
       out:dialogOut
@@ -95,7 +78,7 @@
           {#if modalStore.canGoBack}
             <button
               type="button"
-              class="flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+              class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
               style="background-color: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface);"
               onclick={() => modalStore.back()}
               title="Назад"
@@ -109,7 +92,7 @@
         <div class="pointer-events-auto">
           <button
             type="button"
-            class="flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+            class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="background-color: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface);"
             onclick={() => modalStore.close()}
             title="Закрыть (Esc)"

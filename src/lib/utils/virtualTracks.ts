@@ -1,7 +1,7 @@
 import type { VirtualItem } from "@tanstack/svelte-virtual";
 import type { Track } from "$lib/types";
 
-export const TRACK_ROW_HEIGHT = 52;
+export const TRACK_ROW_HEIGHT = 52; // компактная строка (M3 56dp уменьшена по фидбеку)
 
 export type JumpDirection = "up" | "down" | null;
 

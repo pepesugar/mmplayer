@@ -1,0 +1,128 @@
+/*
+ * m3-shape.css — ЕДИНЫЙ ИСТОЧНИК правил радиусов и отступов MMPlayer.
+ * Подключается первым в src/app.css; все компоненты ссылаются только на эти токены
+ * (в CSS — var(...), в Tailwind — arbitrary values вида rounded-[var(--md-sys-shape-corner-menu)]).
+ *
+ * ═══════════════════════ ПРАВИЛА ═══════════════════════
+ *
+ * R1. Шкала радиусов. Разрешены ТОЛЬКО ступени шкалы форм M3:
+ *     0 / 4 / 8 / 12 / 16 / 28 / full(9999). Значения 6, 10, 20, 24 и прочие
+ *     «промежуточные» радиусы в новых классах запрещены.
+ *
+ * R2. Семантика. Не выбирайте число по вкусу — выбирайте РОЛЬ из таблицы
+ *     «Semantic aliases» ниже (menu, snackbar, chip, card, dialog, pill, fab…).
+ *     Роль определяет радиус, а не наоборот.
+ *
+ * R3. Концентрические радиусы. Внутренний радиус = радиус контейнера − padding
+ *     контейнера:   inner = outer − padding.
+ *     Если внутренний элемент лежит вплотную к краю (padding == 0) — контейнер
+ *     скругляет его сам через overflow-hidden, собственный радиус = 0.
+ *     Готовые пары — в таблице «Concentric pairs» ниже.
+ *
+ * R4. Отступы. Кратны сетке 4dp и берутся из токенов --md-sys-spacing-*.
+ *     Дробные значения (3.5, 1.5 при целевой сетке 4, 0.5) и произвольные
+ *     пиксели запрещены; py-3.5 → py-3 или py-4; px-2.5 допускается
+ *
+ * R5. Размеры интерактивных элементов (desktop-first, курсор):
+ *     иконные кнопки / широкие CTA / поля ввода — 40px (h-10);
+ *     навигационные пилюли (сайдбар, настройки) — 44px (h-11);
+ *     FAB — 48px (h-12). Значение --md-sys-min-touch-target (48px) остаётся
+ *     ориентиром для тач-поверхностей; расстояние между целями — не менее 8px.
+ *
+ * R6. Исключения. Если макет (mockups/*.md) требует нестандартного значения —
+ *     оно добавляется сюда как НОВЫЙ ИМЕНОВАННЫЙ ТОКЕН с комментарием-обоснованием,
+ *     а не как «магическое число» в компоненте.
+ *
+ * ═══════════════════ SEMANTIC ALIASES (роли → радиус) ═══════════════════
+ *   menu            4    Контекстные меню, выпадающие списки (M3 menu)
+ *   snackbar        4    Тосты, снекбары, баннеры-уведомления
+ *   text-field      4    Поля ввода (filled text field M3); обычные текстовые
+ *                          инпуты в формах и диалогах (переименование, исключения)
+ *   search          10   Поля поиска и ввода названий в шапках/тулбарах/меню
+ *                          (поиск, создание плейлиста) — фидбек: как соседние
+ *                          кнопки, не «квадрат». В настройках поиск пилюлей
+ *                          (full) — консистентно с nav-навигацией той же панели
+ *   chip            8    Чипы, вспомогательные метки, assist-кнопки
+ *   button-small   10   Компактные/иконочные кнопки (play, shuffle, транспорт, close),
+ *                          широкие CTA-кнопки
+ *   segmented       full Сегментные переключатели (view mode, сортировка,
+ *                          EQ-тип, ReplayGain, темы, вкладки) — контейнер
+ *                          rounded-full + пункты rounded-full h-8 (32dp);
+ *                          итоговая высота 40 = канон M3 (фидбек:
+ *                          квадратные сегменты не нравились)
+ *   card            12   Карточки (MediaCard), строки списков/таблиц, тайлы
+ *   fab             16   FAB/extended FAB (широкие play в полноэкраннике/модалках),
+ *                          крупные поверхности-«острова», обложка релиза
+ *   dialog          28   Диалоги, bottom sheet, полноэкранные оверлеи
+ *   pill            full Аватары, круги, nav-пункты сайдбара/настроек,
+ *                          прогресс-бары, сегментные переключатели (см. segmented).
+ *                          Обычные кнопки и текстовые поля НЕ пилюли; поиск — 10.
+ *
+ * ═══════════════════ CONCENTRIC PAIRS (outer / padding → inner) ═══════════════════
+ *   dialog      28 / p-4 (16) → вложенные блоки 12 (card)
+ *   dialog      28 / p-6 (24) → вложенные блоки 4  (text-field)
+ *   fab/остров  16 / p-3 (12) → медиа/обложка 4  (extra-small)
+ *   card        12 / p-0      → обложка 0 (full-bleed, скругляет контейнер)
+ *   card        12 / p-3 (12) → обложка 0 (скругляет контейнер) или контейнер 16 → 4
+ *   строка      16 / px-2.5 (10) → обложка 6 → ЗАПРЕЩЕНО (6 вне шкалы): используйте
+ *               строку 16 / px-2.5 → обложку БЕЗ скругления с clip родителя
+ *               (или строку 12 / px-2 → обложка 4)
+ *   меню        4  / p-0      → пункты 0 (full-bleed items — канон M3)
+ *   меню        16 / p-1.5 (6) → пункты 10 → ЗАПРЕЩЕНО (10 вне шкалы): либо
+ *               контейнер 16/p-1.5 + пункты без радиуса, либо контейнер 4.
+ *   ghost/drag  12 / px-3 (12) → вложенное 0
+ *   секция      16 / p-4  (16) → вложенное 0
+ *   пилюля      full          → вложенные радиусы не применяются (обрезка по контуру)
+ */
+
+:root {
+  /* ── Shape scale (M3) ─────────────────────────────────────────────── */
+  --md-sys-shape-corner-none: 0px;
+  --md-sys-shape-corner-extra-small: 4px;  /* menu, snackbar, text field */
+  --md-sys-shape-corner-small: 8px;        /* chip, small buttons */
+  --md-sys-shape-corner-medium: 12px;      /* card, list rows */
+  --md-sys-shape-corner-large: 16px;       /* fab, island surfaces */
+  --md-sys-shape-corner-extra-large: 28px; /* dialog, bottom sheet */
+  --md-sys-shape-corner-full: 9999px;      /* pill, avatar */
+
+  /* ── Semantic aliases (использовать в компонентах THESE, не «сырые» ступени) ── */
+  --md-sys-shape-menu: var(--md-sys-shape-corner-extra-small);
+  --md-sys-shape-snackbar: var(--md-sys-shape-corner-extra-small);
+  --md-sys-shape-text-field: var(--md-sys-shape-corner-extra-small);
+  --md-sys-shape-search: var(--md-sys-shape-button-small); /* R6: фидбек — поиск «как кнопка дом», не 4px */
+  --md-sys-shape-chip: var(--md-sys-shape-corner-small);
+  --md-sys-shape-button-small: 10px; /* R6: фидбек — 8 слишком квадрат, 12 слишком кругло */
+  --md-sys-shape-segmented: var(--md-sys-shape-corner-full); /* R6: фидбек — сегменты пилюлей */
+  --md-sys-shape-card: var(--md-sys-shape-corner-medium);
+  --md-sys-shape-fab: var(--md-sys-shape-corner-large);
+  --md-sys-shape-dialog: var(--md-sys-shape-corner-extra-large);
+  --md-sys-shape-pill: var(--md-sys-shape-corner-full);
+
+  /* ── Spacing scale (4dp grid, M3) ─────────────────────────────────── */
+  --md-sys-spacing-none: 0px;
+  --md-sys-spacing-xs: 4px;
+  --md-sys-spacing-sm: 8px;
+  --md-sys-spacing-md: 16px;
+  --md-sys-spacing-lg: 24px;
+  --md-sys-spacing-xl: 32px;
+  /* Полушаг: только внутренние отступы карточек/строк, где 8 тесно, 16 свободно
+     (например, внутренний padding строки рядом с обложкой). Не для внешних
+     расстояний между блоками — там xs/sm/md/lg/xl. */
+  --md-sys-spacing-sm-plus: 12px;
+
+  /* ── Touch targets (R5) ───────────────────────────────────────────── */
+  --md-sys-min-touch-target: 48px;
+  --md-sys-min-touch-gap: 8px; /* = spacing-sm */
+
+  /* ── Type scale (M3, применённые роли) ───────────────────────────── */
+  /* Ролей всего четыре: heading вьюх/секций — title-large (22px),
+     крупные названия трека — headline-small (24px), подписи-метки —
+     label-small (11px), обычный текст — стандартные ступени Tailwind
+     (text-xs/sm/base). Промежуточные text-[13px]/[15px]/[10px] запрещены. */
+  --md-sys-typescale-headline-small: 24px;
+  --md-sys-typescale-title-large: 22px;
+  --md-sys-typescale-title-medium: 16px;
+  --md-sys-typescale-body-medium: 14px;
+  --md-sys-typescale-label-large: 14px;
+  --md-sys-typescale-label-small: 11px;
+}

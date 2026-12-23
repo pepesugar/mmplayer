@@ -53,11 +53,11 @@
 <div class="flex h-full flex-col overflow-hidden">
   <!-- Header -->
   <div
-    class="flex shrink-0 items-center justify-between border-b px-6 py-3.5"
+    class="flex shrink-0 items-center justify-between border-b px-6 py-3"
     style="border-color: var(--md-sys-color-outline-variant);"
   >
     <div class="flex items-baseline gap-2.5">
-      <h1 class="text-xl font-semibold tracking-tight" style="color: var(--md-sys-color-on-surface);">
+      <h1 class="text-[length:var(--md-sys-typescale-title-large)] font-semibold tracking-tight" style="color: var(--md-sys-color-on-surface);">
         Альбомы
       </h1>
       <span class="tabular-nums text-xs" style="color: var(--md-sys-color-on-surface-variant);">
@@ -67,7 +67,7 @@
 
     <div class="flex items-center gap-2.5">
       <div
-        class="inline-flex items-center rounded-full border p-0.5"
+        class="inline-flex items-center rounded-full border p-1"
         style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
         role="group"
         aria-label="Сортировка альбомов"
@@ -76,7 +76,7 @@
           {@const active = libraryStore.albumSortField === opt.field}
           <button
             type="button"
-            class="flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-all duration-150"
+            class="flex h-8 items-center gap-1 rounded-[var(--md-sys-shape-pill)] px-3 text-xs font-semibold transition-all duration-150"
             style="background-color: {active
               ? 'var(--md-sys-color-secondary-container)'
               : 'transparent'}; color: {active
@@ -114,7 +114,7 @@
       class="flex-1 overflow-y-auto px-6 py-5"
       onscroll={(e) => gridWindow.maybeExpand(e.currentTarget, albums.length)}
     >
-      <div class="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
         {#each gridWindow.visible(albums) as album (album.id)}
           <MediaCard
             title={album.title}
@@ -140,12 +140,12 @@
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
-            class="group flex cursor-pointer items-center gap-3.5 rounded-xl px-3 py-2 transition-colors hover:bg-[var(--md-sys-color-surface-container-high)]"
+            class="group flex cursor-pointer items-center gap-3 rounded-[var(--md-sys-shape-card)] px-3 py-2 transition-colors hover:bg-[var(--md-sys-color-surface-container-high)]"
             onclick={() => openAlbumFromRow(album)}
           >
             <div
               data-hero-source={rowHeroKey}
-              class="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border"
+              class="relative h-11 w-11 shrink-0 overflow-hidden rounded-[var(--md-sys-shape-corner-extra-small)] border"
               style="border-color: var(--md-sys-color-outline-variant); visibility: {heroStore.isCoverHidden(rowHeroKey) ? 'hidden' : 'visible'};"
             >
               {#if album.coverUrl}
@@ -181,7 +181,7 @@
 
             <button
               type="button"
-              class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full opacity-0 transition-opacity group-hover:opacity-100"
+              class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--md-sys-shape-button-small)] opacity-0 transition-opacity group-hover:opacity-100"
               style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
               onclick={(e) => {
                 e.stopPropagation();

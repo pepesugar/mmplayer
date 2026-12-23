@@ -73,7 +73,7 @@
 {#if playerStore.lastError}
   <div class="pointer-events-none fixed inset-x-0 bottom-24 z-50 flex justify-center px-4">
     <div
-      class="pointer-events-auto flex max-w-lg items-center gap-3 rounded-2xl border px-4 py-2.5 text-xs font-medium shadow-xl"
+      class="pointer-events-auto flex max-w-lg items-center gap-3 rounded-[var(--md-sys-shape-snackbar)] border px-4 py-2 text-xs font-medium shadow-xl"
       style="background-color: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); border-color: var(--md-sys-color-error);"
       in:m3Toast={{ duration: 230, y: 16 }}
       out:m3Toast={{ duration: 160, y: 12 }}
@@ -83,7 +83,7 @@
       <span class="min-w-0 flex-1">{playerStore.lastError}</span>
       <button
         type="button"
-        class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full hover:bg-black/15"
+        class="-my-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-error-container)_12%,transparent)]"
         onclick={() => playerStore.clearError()}
         aria-label="Скрыть ошибку"
       >

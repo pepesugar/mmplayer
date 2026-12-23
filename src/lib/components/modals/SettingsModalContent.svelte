@@ -10,6 +10,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
   import { themeStore } from "$lib/stores/theme.svelte";
   import type { DynamicColorScope, SettingsTab, ThemeMode } from "$lib/types";
   import { pluralize } from "$lib/utils/format";
+  import { rovingKeynav } from "$lib/utils/focusA11y";
 
   interface Props {
     activeTab: SettingsTab;
@@ -140,7 +141,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
     style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
   >
     <div
-      class="mb-4 flex h-10 items-center gap-2 rounded-full border px-3"
+      class="mb-4 flex h-10 items-center gap-2 rounded-[var(--md-sys-shape-pill)] border px-3"
       style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
     >
       <Icon name="search" size={18} class="opacity-70" />
@@ -158,11 +159,11 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
         {@const active = activeTab === tab.id}
         <button
           type="button"
-          class="flex w-full items-center gap-3 rounded-full px-4 py-2.5 text-left text-sm font-semibold transition-all duration-150"
+          class="flex h-11 w-full items-center gap-3 rounded-full px-4 text-left text-sm font-semibold transition-all duration-150"
           style="background-color: {active
-            ? 'var(--md-sys-color-primary)'
+            ? 'var(--md-sys-color-secondary-container)'
             : 'transparent'}; color: {active
-            ? 'var(--md-sys-color-on-primary)'
+            ? 'var(--md-sys-color-on-secondary-container)'
             : 'var(--md-sys-color-on-surface-variant)'};"
           onclick={() => modalStore.setSettingsTab(tab.id)}
         >
@@ -178,12 +179,12 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
   <!-- Right Column: Section Content -->
   <div class="flex flex-col overflow-y-auto p-6 pt-14">
     {#if activeTab === "themes"}
-      <h2 class="mb-6 text-xl font-semibold" style="color: var(--md-sys-color-on-surface);">
+      <h2 class="mb-6 text-[length:var(--md-sys-typescale-title-large)] font-semibold" style="color: var(--md-sys-color-on-surface);">
         Темы
       </h2>
 
       <div
-        class="rounded-2xl border p-5"
+        class="rounded-[var(--md-sys-shape-fab)] border p-5"
         style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
       >
         <div class="mb-3 text-sm font-medium" style="color: var(--md-sys-color-on-surface);">
@@ -195,6 +196,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
           style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
           role="radiogroup"
           aria-label="Цвет темы"
+          use:rovingKeynav={{ selector: "[role=radio]", orientation: "horizontal" }}
         >
           {#each themeOptions as option (option.value)}
             {@const selected = themeStore.mode === option.value}
@@ -202,16 +204,18 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
               type="button"
               role="radio"
               aria-checked={selected}
-              class="flex items-center gap-1.5 rounded-full px-5 py-1.5 text-sm font-semibold transition-all duration-150"
+              class="flex h-8 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-5 text-sm font-semibold transition-all duration-150"
               style="background-color: {selected
-                ? 'var(--md-sys-color-primary)'
+                ? 'var(--md-sys-color-secondary-container)'
                 : 'transparent'}; color: {selected
-                ? 'var(--md-sys-color-on-primary)'
+                ? 'var(--md-sys-color-on-secondary-container)'
                 : 'var(--md-sys-color-on-surface-variant)'};"
               onclick={() => themeStore.setMode(option.value)}
             >
               {#if selected}
                 <Icon name="check" size={16} />
+              {:else}
+                <Icon name="check" size={16} class="invisible" />
               {/if}
               <span>{option.label}</span>
             </button>
@@ -224,7 +228,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
       </div>
 
       <div
-        class="mt-4 rounded-2xl border p-5"
+        class="mt-4 rounded-[var(--md-sys-shape-fab)] border p-5"
         style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
       >
         <div class="mb-3 text-sm font-medium" style="color: var(--md-sys-color-on-surface);">
@@ -236,6 +240,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
           style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
           role="radiogroup"
           aria-label="Окрашивание цветом активного альбома"
+          use:rovingKeynav={{ selector: "[role=radio]", orientation: "horizontal" }}
         >
           {#each dynamicScopeOptions as option (option.value)}
             {@const selected = themeStore.dynamicScope === option.value}
@@ -243,16 +248,18 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
               type="button"
               role="radio"
               aria-checked={selected}
-              class="flex items-center gap-1.5 rounded-full px-5 py-1.5 text-sm font-semibold transition-all duration-150"
+              class="flex h-8 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-5 text-sm font-semibold transition-all duration-150"
               style="background-color: {selected
-                ? 'var(--md-sys-color-primary)'
+                ? 'var(--md-sys-color-secondary-container)'
                 : 'transparent'}; color: {selected
-                ? 'var(--md-sys-color-on-primary)'
+                ? 'var(--md-sys-color-on-secondary-container)'
                 : 'var(--md-sys-color-on-surface-variant)'};"
               onclick={() => themeStore.setDynamicScope(option.value)}
             >
               {#if selected}
                 <Icon name="check" size={16} />
+              {:else}
+                <Icon name="check" size={16} class="invisible" />
               {/if}
               <span>{option.label}</span>
             </button>
@@ -268,13 +275,13 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
     {:else if activeTab === "sound"}
       <SoundTab />
     {:else}
-      <h2 class="mb-5 text-xl font-semibold" style="color: var(--md-sys-color-on-surface);">
+      <h2 class="mb-5 text-[length:var(--md-sys-typescale-title-large)] font-semibold" style="color: var(--md-sys-color-on-surface);">
         Медиатека
       </h2>
 
       {#if libraryStore.error}
         <div
-          class="mb-4 rounded-2xl px-4 py-2.5 text-xs font-medium"
+          class="mb-4 rounded-[var(--md-sys-shape-snackbar)] px-4 py-2 text-xs font-medium"
           style="background-color: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container);"
         >
           {libraryStore.error}
@@ -284,13 +291,13 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
       {#if libraryStore.folders.length === 0}
         <!-- Empty State (05-settings-storage.png) -->
         <div
-          class="flex flex-1 flex-col items-center justify-center rounded-3xl border border-dashed p-10 text-center"
+          class="flex flex-1 flex-col items-center justify-center rounded-[var(--md-sys-shape-fab)] border border-dashed p-10 text-center"
           style="border-color: var(--md-sys-color-outline-variant); background-color: var(--md-sys-color-surface-container-low);"
         >
           <Icon name="folder" size={48} class="mb-3 opacity-70" />
           <button
             type="button"
-            class="mt-1 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-medium transition-transform hover:scale-[1.02] active:scale-95"
+            class="mt-1 inline-flex h-10 items-center gap-2 rounded-[var(--md-sys-shape-fab)] px-5 text-sm font-medium transition-transform hover:scale-[1.02] active:scale-95"
             style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
             onclick={() => libraryStore.addFolder()}
           >
@@ -306,7 +313,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
         <div class="space-y-4">
           <button
             type="button"
-            class="inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-colors hover:opacity-90"
+            class="inline-flex h-10 items-center gap-2 rounded-[var(--md-sys-shape-button-small)] px-4 text-sm font-medium transition-colors hover:opacity-90"
             style="background-color: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);"
             onclick={() => libraryStore.addFolder()}
           >
@@ -317,7 +324,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
           <div class="space-y-3">
             {#each libraryStore.folders as folder (folder.id)}
               <div
-                class="rounded-2xl border p-4"
+                class="rounded-[var(--md-sys-shape-card)] border p-4"
                 style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
               >
                 <div class="flex items-center gap-3">
@@ -363,7 +370,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
                 <div class="mt-3 flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    class="rounded-full px-4 py-1.5 text-xs font-medium transition-opacity disabled:opacity-50"
+                    class="h-10 rounded-[var(--md-sys-shape-button-small)] px-4 text-xs font-medium transition-opacity disabled:opacity-50"
                     style="background-color: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);"
                     disabled={folder.status !== "idle"}
                     onclick={() => libraryStore.scanFolder(folder.id)}
@@ -373,7 +380,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
 
                   <button
                     type="button"
-                    class="rounded-full border px-4 py-1.5 text-xs font-medium transition-opacity disabled:opacity-50"
+                    class="h-10 rounded-[var(--md-sys-shape-button-small)] border px-4 text-xs font-medium transition-opacity disabled:opacity-50"
                     style="border-color: var(--md-sys-color-outline); color: var(--md-sys-color-on-surface);"
                     disabled={folder.status !== "idle"}
                     onclick={() => libraryStore.reindexFolder(folder.id)}
@@ -383,7 +390,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
 
                   <button
                     type="button"
-                    class="rounded-full border px-4 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
+                    class="h-10 rounded-[var(--md-sys-shape-button-small)] border px-4 text-xs font-medium transition-colors hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
                     style="border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-error);"
                     title="Удаляет папку из списка и вычищает её треки из БД (включая историю прослушиваний)"
                     onclick={() => onDeleteFolderClick(folder.id)}
@@ -399,7 +406,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
 
       <!-- Исключения разделения исполнителей (коллаборации) -->
       <div
-        class="mt-6 rounded-2xl border p-4"
+        class="mt-6 rounded-[var(--md-sys-shape-fab)] border p-4"
         style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
       >
         <div class="text-sm font-medium" style="color: var(--md-sys-color-on-surface);">
@@ -413,7 +420,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
 
         {#if exceptionsError}
           <div
-            class="mt-3 rounded-xl px-3 py-2 text-xs font-medium"
+            class="mt-3 rounded-[var(--md-sys-shape-snackbar)] px-4 py-2 text-xs font-medium"
             style="background-color: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container);"
           >
             {exceptionsError}
@@ -425,7 +432,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
             type="text"
             bind:value={exceptionInput}
             placeholder="Например: Crosby, Stills, Nash &amp; Young"
-            class="h-9 min-w-0 flex-1 rounded-full border px-4 text-sm outline-none"
+            class="h-10 min-w-0 flex-1 rounded-[var(--md-sys-shape-text-field)] border px-4 text-sm outline-none"
             style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
             onkeydown={(e) => {
               if (e.key === "Enter") {
@@ -436,7 +443,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
           />
           <button
             type="button"
-            class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-xs font-medium transition-opacity hover:opacity-90"
+            class="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-[var(--md-sys-shape-button-small)] px-4 text-xs font-medium transition-opacity hover:opacity-90"
             style="background-color: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);"
             onclick={() => addException()}
           >
@@ -449,14 +456,14 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
           <div class="mt-3 flex flex-wrap gap-2">
             {#each exceptions as name (name)}
               <span
-                class="inline-flex items-center gap-1.5 rounded-full border py-1 pl-3 pr-1.5 text-xs"
+                class="inline-flex h-8 items-center gap-1.5 rounded-[var(--md-sys-shape-chip)] border py-0 pl-3 pr-2 text-xs"
                 style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
               >
                 <span class="max-w-[280px] truncate">{name}</span>
                 <button
                   type="button"
                   aria-label="Удалить {name}"
-                  class="rounded-full p-0.5 transition-colors hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
+                  class="rounded-[var(--md-sys-shape-button-small)] p-1 transition-colors hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
                   onclick={() => removeException(name)}
                 >
                   <Icon name="close" size={14} />
@@ -469,7 +476,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
 
       <!-- Опасная зона: полный сброс фонотеки -->
       <div
-        class="mt-6 rounded-2xl border p-4"
+        class="mt-6 rounded-[var(--md-sys-shape-fab)] border p-4"
         style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
       >
         <div class="text-sm font-medium" style="color: var(--md-sys-color-error);">
@@ -484,7 +491,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
           {#if resetArmed}
             <button
               type="button"
-              class="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-medium transition-opacity disabled:opacity-50"
+              class="inline-flex items-center gap-1.5 h-10 rounded-[var(--md-sys-shape-button-small)] px-4 text-xs font-medium transition-opacity disabled:opacity-50"
               style="background-color: var(--md-sys-color-error); color: var(--md-sys-color-on-error);"
               disabled={resetBusy}
               onclick={() => onResetLibraryClick()}
@@ -494,7 +501,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
             </button>
             <button
               type="button"
-              class="rounded-full border px-4 py-1.5 text-xs font-medium"
+              class="h-10 rounded-[var(--md-sys-shape-button-small)] border px-4 text-xs font-medium"
               style="border-color: var(--md-sys-color-outline); color: var(--md-sys-color-on-surface);"
               onclick={() => (resetArmed = false)}
             >
@@ -503,7 +510,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
           {:else}
             <button
               type="button"
-              class="inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
+              class="inline-flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-button-small)] border px-4 text-xs font-medium transition-colors hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
               style="border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-error);"
               onclick={() => onResetLibraryClick()}
             >

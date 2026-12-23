@@ -5,6 +5,7 @@
   import { libraryStore } from "$lib/stores/library.svelte";
   import { playlistEditStore } from "$lib/stores/playlistEdit.svelte";
   import { m3Popover } from "$lib/utils/motion";
+  import { rovingKeynav } from "$lib/utils/focusA11y";
 
   const playlist = $derived(
     playlistEditStore.playlistId === null
@@ -18,8 +19,9 @@
       return `left: ${playlistEditStore.anchorX}px; top: ${playlistEditStore.anchorY}px;`;
     }
     const width = 224;
-    // Оценка высоты: заголовок ~26 + кнопки (py-2 ≈ 36) + разделители ~9 + паддинги.
-    const height = playlist?.customCoverUrl ? 236 : 200;
+    // Высота по константам разметки (R6): 5-6 пунктов h-10 (40dp) + заголовок.
+    const MENU_ITEM_H = 40;
+    const height = MENU_ITEM_H * (playlist?.customCoverUrl ? 6 : 5) + 26;
     const left = Math.max(
       12,
       Math.min(playlistEditStore.anchorX, window.innerWidth - width - 12)
@@ -80,7 +82,7 @@
     }}
   >
     <div
-      class="fixed w-56 origin-top-right rounded-2xl border p-1.5 shadow-xl"
+      class="fixed w-56 origin-top-right overflow-hidden rounded-[var(--md-sys-shape-menu)] border shadow-xl"
       style="{posStyle} background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
       in:m3Popover={{ duration: 170, startScale: 0.94, y: -5 }}
       out:m3Popover={{ duration: 110, startScale: 0.96, y: -4 }}
@@ -88,6 +90,17 @@
       oncontextmenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
+      }}
+      onkeydown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          playlistEditStore.close();
+        }
+      }}
+      use:rovingKeynav={{
+        selector: "[role=menuitem]",
+        orientation: "vertical",
+        focusOnMount: true,
       }}
       role="menu"
       aria-label="Управление плейлистом"
@@ -104,7 +117,7 @@
       <button
         type="button"
         role="menuitem"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleRename}
       >
         <Icon name="edit" size={18} />
@@ -114,7 +127,7 @@
       <button
         type="button"
         role="menuitem"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleChangeCover}
       >
         <Icon name="image" size={18} />
@@ -125,7 +138,7 @@
         <button
           type="button"
           role="menuitem"
-          class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+          class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
           onclick={handleClearCover}
         >
           <Icon name="hide_image" size={18} />
@@ -141,7 +154,7 @@
       <button
         type="button"
         role="menuitem"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleExport}
       >
         <Icon name="file_download" size={18} />
@@ -156,7 +169,7 @@
       <button
         type="button"
         role="menuitem"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-error)_14%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-error)_14%,transparent)]"
         style="color: var(--md-sys-color-error);"
         onclick={handleDelete}
       >

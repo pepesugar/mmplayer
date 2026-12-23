@@ -210,7 +210,7 @@
     style="border-color: var(--md-sys-color-outline-variant);"
   >
     <div class="flex items-baseline gap-2.5">
-      <h1 class="text-xl font-semibold tracking-tight" style="color: var(--md-sys-color-on-surface);">
+      <h1 class="text-[length:var(--md-sys-typescale-title-large)] font-semibold tracking-tight" style="color: var(--md-sys-color-on-surface);">
         Треки
       </h1>
       <span class="tabular-nums text-xs" style="color: var(--md-sys-color-on-surface-variant);">
@@ -235,7 +235,7 @@
   {:else if libraryStore.tracksViewMode === "list"}
     <!-- Sticky Table Header -->
     <div
-      class="grid shrink-0 grid-cols-[44px_minmax(140px,2.1fr)_minmax(100px,1.3fr)_minmax(100px,1.4fr)_minmax(72px,0.85fr)_56px_104px_104px] items-center gap-3 border-b py-2.5 pl-6 pr-[31px] text-xs font-medium"
+      class="track-grid track-grid--header items-center border-b py-2.5 text-xs font-medium"
       style="background-color: var(--md-sys-color-surface); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface-variant);"
     >
       <span class="text-center">№</span>
@@ -243,6 +243,7 @@
         <button
           type="button"
           class="flex items-center gap-1 truncate text-left transition-colors hover:text-[var(--md-sys-color-on-surface)] {col.class}"
+          aria-label="Сортировка: {col.label}"
           onclick={() => libraryStore.toggleTrackSort(col.field)}
         >
           <span class="truncate">{col.label}</span>
@@ -266,14 +267,23 @@
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
-            class="group absolute left-0 top-0 grid w-full cursor-pointer grid-cols-[44px_minmax(140px,2.1fr)_minmax(100px,1.3fr)_minmax(100px,1.4fr)_minmax(72px,0.85fr)_56px_104px_104px] items-center gap-3 rounded-xl px-2 transition-colors"
+            class="track-grid group absolute left-0 top-0 w-full cursor-pointer items-center rounded-[var(--md-sys-shape-card)] px-2 transition-colors"
             style="height: {vRow.size}px; transform: translateY({vRow.start}px); background-color: {isActive
               ? 'var(--md-sys-color-primary-container)'
               : 'transparent'}; color: {isActive
               ? 'var(--md-sys-color-on-primary-container)'
               : 'var(--md-sys-color-on-surface)'};"
             class:hover:bg-[var(--md-sys-color-surface-container-high)]={!isActive}
+            tabindex="0"
+            role="button"
+            aria-label="Воспроизвести {track.title}"
             onclick={() => playerStore.playTracks(tracks, vRow.index)}
+            onkeydown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                playerStore.playTracks(tracks, vRow.index);
+              }
+            }}
             oncontextmenu={(e) => openTrackMenuAtCursor(track, vRow.index, e)}
           >
             <!-- Index / Play icon -->
@@ -281,7 +291,7 @@
               {#if isActive && playerStore.isPlaying}
                 <Icon name="graphic_eq" size={18} />
               {:else}
-                <span class="tabular-nums text-xs opacity-70 group-hover:hidden">
+                <span class="tabular-nums text-xs text-[color:var(--md-sys-color-on-surface-variant)] group-hover:hidden">
                   {vRow.index + 1}.
                 </span>
                 <Icon name="play_arrow" filled size={20} class="hidden group-hover:inline-flex" />
@@ -301,7 +311,7 @@
                 onSelect={(artist) => {
                   modalStore.openArtist(artist.id, "tracks");
                 }}
-                class="max-w-full text-sm opacity-85"
+                class="max-w-full text-sm"
               />
             </div>
 
@@ -309,7 +319,7 @@
             <div class="min-w-0">
               <button
                 type="button"
-                class="block max-w-full truncate text-left text-sm opacity-85 hover:underline"
+                class="block max-w-full truncate text-left text-sm hover:underline"
                 onclick={(e) => {
                   e.stopPropagation();
                   modalStore.openRelease(String(track.albumId), "album");
@@ -321,12 +331,12 @@
             </div>
 
             <!-- Genre -->
-            <div class="truncate text-xs opacity-75" title={track.genre}>
+            <div class="truncate text-xs text-[color:var(--md-sys-color-on-surface-variant)]" title={track.genre}>
               {track.genre}
             </div>
 
             <!-- Year -->
-            <div class="tabular-nums text-xs opacity-75">
+            <div class="tabular-nums text-xs text-[color:var(--md-sys-color-on-surface-variant)]">
               {track.year ?? "—"}
             </div>
 
@@ -339,7 +349,7 @@
             <div class="flex items-center justify-end gap-1">
               <button
                 type="button"
-                class="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+                class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
                 style="color: {track.isFavorite
                   ? isActive
                     ? 'var(--md-sys-color-on-primary-container)'
@@ -357,7 +367,7 @@
 
               <button
                 type="button"
-                class="flex h-8 w-8 items-center justify-center rounded-full opacity-80 transition-colors hover:bg-white/10 hover:opacity-100"
+                class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] opacity-80 transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] hover:opacity-100"
                 onclick={(e) => {
                   e.stopPropagation();
                   playlistMenuStore.open(track.id, e);
@@ -370,7 +380,7 @@
 
               <button
                 type="button"
-                class="flex h-8 w-8 items-center justify-center rounded-full opacity-80 transition-colors hover:bg-white/10 hover:opacity-100"
+                class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] opacity-80 transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] hover:opacity-100"
                 onclick={(e) => openTrackMenuFromButton(track, vRow.index, e)}
                 title="Ещё"
                 aria-label="Действия с треком"
@@ -415,7 +425,7 @@
   {#if jumpDirection}
     <button
       type="button"
-      class="absolute bottom-5 right-6 z-20 flex items-center gap-2 rounded-2xl border px-4 py-2.5 text-sm font-medium shadow-xl transition-transform hover:scale-[1.02] active:scale-95"
+      class="absolute bottom-5 right-6 z-20 flex items-center gap-2 rounded-[var(--md-sys-shape-fab)] border px-4 py-2.5 text-sm font-medium shadow-xl transition-transform hover:scale-[1.02] active:scale-95"
       style="background-color: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); border-color: color-mix(in srgb, var(--md-sys-color-primary) 32%, var(--md-sys-color-outline-variant));"
       in:m3Popover={{ duration: 180, startScale: 0.92, y: 8 }}
       out:fade={{ duration: 130 }}

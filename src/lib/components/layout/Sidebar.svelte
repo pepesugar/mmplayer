@@ -17,7 +17,7 @@
 </script>
 
 <aside
-  class="flex h-full shrink-0 flex-col py-3.5 transition-[width] duration-200"
+  class="flex h-full shrink-0 flex-col py-3 transition-[width] duration-200"
   style="width: {expanded ? '236px' : '74px'}; background-color: var(--md-sys-color-background);"
 >
   <!-- Top header: brand + collapse toggle -->
@@ -28,7 +28,7 @@
   >
     {#if expanded}
       <span
-        class="truncate pl-2.5 text-base font-semibold tracking-tight"
+        class="truncate pl-3 text-base font-semibold tracking-tight"
         style="color: var(--md-sys-color-on-surface);"
       >
         MM Player
@@ -36,7 +36,7 @@
     {/if}
     <button
       type="button"
-      class="flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-white/8"
+      class="flex h-11 w-11 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
       style="color: var(--md-sys-color-on-surface-variant);"
       onclick={() => libraryStore.toggleSidebar()}
       title={expanded ? "Свернуть панель" : "Развернуть панель"}
@@ -50,7 +50,7 @@
   <div class="mb-4 px-3">
     <button
       type="button"
-      class="flex h-11 w-full items-center rounded-2xl font-medium shadow-sm transition-transform hover:brightness-105 active:scale-[0.98]"
+      class="flex h-11 w-full items-center rounded-[var(--md-sys-shape-fab)] font-medium shadow-sm transition-transform hover:brightness-105 active:scale-[0.98]"
       class:justify-center={!expanded}
       class:gap-2.5={expanded}
       class:px-4={expanded}
@@ -74,14 +74,14 @@
         type="button"
         class="flex h-11 w-full items-center rounded-full transition-colors {active
           ? ''
-          : 'hover:bg-white/6'}"
+          : 'hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]'}"
         class:justify-center={!expanded}
         class:gap-3={expanded}
         class:px-4={expanded}
         style="background-color: {active
-          ? 'var(--md-sys-color-primary-container)'
+          ? 'var(--md-sys-color-secondary-container)'
           : 'transparent'}; color: {active
-          ? 'var(--md-sys-color-on-primary-container)'
+          ? 'var(--md-sys-color-on-secondary-container)'
           : 'var(--md-sys-color-on-surface-variant)'};"
         onclick={() => libraryStore.setSection(item.id)}
         title={item.label}
@@ -99,7 +99,7 @@
   <div class="mt-auto px-3 pt-2">
     <button
       type="button"
-      class="flex h-11 w-full items-center rounded-full transition-colors hover:bg-white/8"
+      class="flex h-11 w-full items-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
       class:justify-center={!expanded}
       class:gap-3={expanded}
       class:px-4={expanded}

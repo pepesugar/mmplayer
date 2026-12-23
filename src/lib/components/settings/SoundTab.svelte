@@ -9,6 +9,7 @@
   } from "$lib/stores/dsp.svelte";
   import { vstStore, MAX_VST_PLUGINS } from "$lib/stores/vst.svelte";
   import { EQ_FREQUENCIES, type EqMode, type ParamBandType } from "$lib/types";
+  import { rovingKeynav } from "$lib/utils/focusA11y";
 
   // VST-менеджер лениво загружает список при первом открытии вкладки.
   let vstInitialized = $state(false);
@@ -82,13 +83,13 @@
   }
 </script>
 
-<h2 class="mb-5 text-xl font-semibold" style="color: var(--md-sys-color-on-surface);">
+<h2 class="mb-5 text-[length:var(--md-sys-typescale-title-large)] font-semibold" style="color: var(--md-sys-color-on-surface);">
   Звук
 </h2>
 
 <!-- Режим эквалайзера -->
 <div
-  class="rounded-2xl border p-5"
+  class="rounded-[var(--md-sys-shape-fab)] border p-5"
   style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
 >
   <div class="mb-3 text-sm font-medium" style="color: var(--md-sys-color-on-surface);">
@@ -100,6 +101,7 @@
     style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
     role="radiogroup"
     aria-label="Тип эквалайзера"
+    use:rovingKeynav={{ selector: "[role=radio]", orientation: "horizontal" }}
   >
     {#each eqModeOptions as option (option.value)}
       {@const selected = dspStore.eqMode === option.value}
@@ -107,16 +109,18 @@
         type="button"
         role="radio"
         aria-checked={selected}
-        class="flex items-center gap-1.5 rounded-full px-5 py-1.5 text-sm font-semibold transition-all duration-150"
+        class="flex h-8 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-5 text-sm font-semibold transition-all duration-150"
         style="background-color: {selected
-          ? 'var(--md-sys-color-primary)'
+          ? 'var(--md-sys-color-secondary-container)'
           : 'transparent'}; color: {selected
-          ? 'var(--md-sys-color-on-primary)'
+          ? 'var(--md-sys-color-on-secondary-container)'
           : 'var(--md-sys-color-on-surface-variant)'};"
         onclick={() => dspStore.setEqMode(option.value)}
       >
         {#if selected}
           <Icon name="check" size={16} />
+        {:else}
+          <Icon name="check" size={16} class="invisible" />
         {/if}
         <span>{option.label}</span>
       </button>
@@ -133,7 +137,7 @@
 <!-- Графический 10-полосный эквалайзер -->
 {#if dspStore.eqMode === "graphic"}
   <div
-    class="mt-4 rounded-2xl border p-5"
+    class="mt-4 rounded-[var(--md-sys-shape-fab)] border p-5"
     style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
   >
     <div class="mb-3 flex items-center justify-between text-sm font-medium">
@@ -144,14 +148,14 @@
     </div>
 
     <div
-      class="rounded-2xl border px-2.5 py-3"
+      class="border px-3 py-3"
       class:opacity-55={dspStore.bypass}
       style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
     >
       <div class="mb-1.5 grid grid-cols-10 gap-1">
         {#each EQ_FREQUENCIES as freq, idx (freq)}
           <span
-            class="tabular-nums text-center text-[10px]"
+            class="tabular-nums text-center text-[11px]"
             style="color: var(--md-sys-color-on-surface-variant);"
           >
             {formatBandDb(dspStore.bands[idx])}
@@ -186,7 +190,7 @@
       <div class="mt-1.5 grid grid-cols-10 gap-1">
         {#each EQ_FREQUENCIES as freq (freq)}
           <span
-            class="tabular-nums text-center text-[10px] font-medium"
+            class="tabular-nums text-center text-[11px] font-medium"
             style="color: var(--md-sys-color-on-surface-variant);"
           >
             {freq}
@@ -200,7 +204,7 @@
 <!-- Параметрический редактор -->
 {#if dspStore.eqMode === "parametric"}
   <div
-    class="mt-4 rounded-2xl border p-5"
+    class="mt-4 rounded-[var(--md-sys-shape-fab)] border p-5"
     style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
   >
     <div class="mb-3 flex items-center justify-between text-sm font-medium">
@@ -214,7 +218,7 @@
       {#each paramTypeOptions as option (option.value)}
         <button
           type="button"
-          class="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-opacity hover:opacity-90 disabled:opacity-40"
+          class="inline-flex h-8 items-center gap-1.5 rounded-[var(--md-sys-shape-chip)] px-3 text-xs font-medium transition-opacity hover:opacity-90 disabled:opacity-40"
           style="background-color: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);"
           disabled={dspStore.parametricBands.length >= PARAM_BAND_LIMIT}
           onclick={() => dspStore.addParamBand(option.value)}
@@ -234,9 +238,9 @@
       </p>
     {:else}
       <!-- Точное значение: слайдеры-карточки, сворачиваемый a11y-fallback -->
-      <details class="mt-3 rounded-2xl border" style="border-color: var(--md-sys-color-outline-variant);">
+      <details class="mt-3 border" style="border-color: var(--md-sys-color-outline-variant);">
         <summary
-          class="cursor-pointer select-none px-4 py-2.5 text-xs font-medium"
+          class="cursor-pointer select-none px-4 py-3 text-xs font-medium"
           style="color: var(--md-sys-color-on-surface);"
         >
           Точное значение
@@ -244,7 +248,7 @@
         <div class="space-y-3 p-3 pt-1">
         {#each dspStore.parametricBands as band, idx (idx)}
           <div
-            class="rounded-2xl border p-3"
+            class="border p-3"
             class:opacity-55={dspStore.bypass}
             style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
           >
@@ -262,7 +266,7 @@
                     bandType: (e.currentTarget as HTMLSelectElement).value as ParamBandType,
                   })}
                 aria-label="Тип полосы {idx + 1}"
-                class="h-8 rounded-lg border px-2 text-xs font-medium outline-none"
+                class="h-8 rounded-[var(--md-sys-shape-text-field)] border px-2 text-xs font-medium outline-none"
                 style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
               >
                 {#each paramTypeOptions as option (option.value)}
@@ -272,7 +276,7 @@
 
               <button
                 type="button"
-                class="ml-auto flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
+                class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
                 style="color: var(--md-sys-color-error);"
                 aria-label="Удалить полосу {idx + 1}"
                 onclick={() => dspStore.removeParamBand(idx)}
@@ -302,7 +306,7 @@
                 value={Math.round(band.freqHz)}
                 onchange={(e) => handleParamFreq(idx, e)}
                 aria-label="Частота полосы {idx + 1}, герцы"
-                class="tabular-nums h-7 w-full rounded-lg border bg-transparent px-1.5 text-center text-xs outline-none"
+                class="tabular-nums h-8 w-full rounded-[var(--md-sys-shape-text-field)] border bg-transparent px-2 text-center text-xs outline-none"
                 style="border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
               />
 
@@ -349,7 +353,7 @@
 
       <button
         type="button"
-        class="mt-3 rounded-full border px-4 py-1.5 text-xs font-medium transition-colors hover:bg-white/10"
+        class="mt-3 h-10 rounded-[var(--md-sys-shape-button-small)] border px-4 text-xs font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         style="border-color: var(--md-sys-color-outline); color: var(--md-sys-color-on-surface);"
         onclick={() => dspStore.resetParametricBands()}
       >
@@ -361,7 +365,7 @@
 
 <!-- VST-плагины -->
 <div
-  class="mt-4 rounded-2xl border p-5"
+  class="mt-4 rounded-[var(--md-sys-shape-fab)] border p-5"
   style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
 >
   <div class="mb-1 flex items-center justify-between text-sm font-medium">
@@ -376,7 +380,7 @@
 
   {#if vstStore.error}
     <div
-      class="mb-3 rounded-xl px-3 py-2 text-xs font-medium"
+      class="mb-3 rounded-[var(--md-sys-shape-snackbar)] px-4 py-2 text-xs font-medium"
       style="background-color: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container);"
     >
       {vstStore.error}
@@ -385,7 +389,7 @@
 
   <button
     type="button"
-    class="inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-transform hover:scale-[1.02] active:scale-95 disabled:opacity-40"
+    class="inline-flex h-10 items-center gap-2 rounded-[var(--md-sys-shape-fab)] px-5 text-sm font-medium transition-transform hover:scale-[1.02] active:scale-95 disabled:opacity-40"
     style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
     disabled={vstStore.loading || vstStore.plugins.length >= MAX_VST_PLUGINS}
     onclick={() => void vstStore.addViaDialog()}
@@ -398,7 +402,7 @@
     <div class="mt-3 space-y-3">
       {#each vstStore.plugins as plugin, idx (plugin.id)}
         <div
-          class="rounded-2xl border p-3"
+          class="border p-3"
           style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
         >
           <div class="flex items-center gap-2">
@@ -414,7 +418,7 @@
 
             <button
               type="button"
-              class="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-white/10 disabled:opacity-30"
+              class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-30"
               style="color: var(--md-sys-color-on-surface-variant);"
               disabled={idx === 0}
               aria-label="Выше в цепочке"
@@ -424,7 +428,7 @@
             </button>
             <button
               type="button"
-              class="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-white/10 disabled:opacity-30"
+              class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-30"
               style="color: var(--md-sys-color-on-surface-variant);"
               disabled={idx === vstStore.plugins.length - 1}
               aria-label="Ниже в цепочке"
@@ -435,7 +439,7 @@
 
             <button
               type="button"
-              class="rounded-full px-3 py-1 text-[11px] font-medium transition-colors"
+              class="inline-flex h-8 items-center rounded-[var(--md-sys-shape-chip)] px-3 text-[11px] font-medium transition-colors"
               style="background-color: {plugin.enabled
                 ? 'var(--md-sys-color-primary-container)'
                 : 'var(--md-sys-color-surface-container-highest)'}; color: {plugin.enabled
@@ -448,7 +452,7 @@
 
             <button
               type="button"
-              class="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
+              class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[var(--md-sys-color-error-container)] hover:text-[var(--md-sys-color-on-error-container)]"
               style="color: var(--md-sys-color-error);"
               title="Удаляет плагин из цепочки"
               onclick={() => onDeleteVstClick(plugin.id)}
@@ -464,7 +468,7 @@
               </span>
               <button
                 type="button"
-                class="rounded-full px-3 py-1 text-[11px] font-medium"
+                class="h-8 rounded-[var(--md-sys-shape-chip)] px-3 text-[11px] font-medium"
                 style="background-color: var(--md-sys-color-error); color: var(--md-sys-color-on-error);"
                 onclick={() => onDeleteVstClick(plugin.id)}
               >
@@ -472,7 +476,7 @@
               </button>
               <button
                 type="button"
-                class="rounded-full border px-3 py-1 text-[11px] font-medium"
+                class="h-8 rounded-[var(--md-sys-shape-chip)] border px-3 text-[11px] font-medium"
                 style="border-color: var(--md-sys-color-outline); color: var(--md-sys-color-on-surface);"
                 onclick={() => (deleteVstArmedId = null)}
               >
