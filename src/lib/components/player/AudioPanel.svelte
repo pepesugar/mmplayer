@@ -1,20 +1,27 @@
 <script lang="ts">
   import Icon from "$lib/components/ui/Icon.svelte";
-  import { dspStore, formatBandDb } from "$lib/stores/dsp.svelte";
+  import { dspStore } from "$lib/stores/dsp.svelte";
+  import { modalStore } from "$lib/stores/modal.svelte";
   import { playerStore } from "$lib/stores/player.svelte";
-  import { EQ_FREQUENCIES } from "$lib/types";
+  import type { ReplayGainMode } from "$lib/types";
   import { m3Popover } from "$lib/utils/motion";
 
   const crossfadePct = $derived((dspStore.crossfadeSec / 12) * 100);
+
+  const replayGainOptions: Array<{ value: ReplayGainMode; label: string }> = [
+    { value: "off", label: "Выкл" },
+    { value: "track", label: "По треку" },
+    { value: "album", label: "По альбому" },
+  ];
 
   function handleCrossfade(event: Event) {
     const val = Number((event.currentTarget as HTMLInputElement).value);
     dspStore.setCrossfade(val);
   }
 
-  function handleBand(index: number, event: Event) {
-    const val = Number((event.currentTarget as HTMLInputElement).value);
-    dspStore.setBand(index, val);
+  function openSoundSettings() {
+    playerStore.closeAudioPanel();
+    modalStore.openSettings("sound");
   }
 
   function handlePreampInput(event: Event) {
@@ -104,72 +111,44 @@
       />
     </div>
 
-    <!-- 10-band Equalizer -->
-    <div class="mb-4">
+    <!-- ReplayGain -->
+    <div class="mb-5">
       <div class="mb-2 flex items-center justify-between text-xs font-medium">
-        <span style="color: var(--md-sys-color-on-surface);">Эквалайзер</span>
-        <span class="tabular-nums text-[11px]" style="color: var(--md-sys-color-on-surface-variant);">
-          ±12 дБ
+        <span style="color: var(--md-sys-color-on-surface);">ReplayGain</span>
+        <span class="text-[11px]" style="color: var(--md-sys-color-on-surface-variant);">
+          нормализация громкости
         </span>
       </div>
-
       <div
-        class="rounded-2xl border px-2.5 py-3"
-        class:opacity-55={dspStore.bypass}
+        class="inline-flex items-center rounded-full border p-1"
         style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
+        role="radiogroup"
+        aria-label="Режим ReplayGain"
       >
-        <!-- Row 1: dB readouts -->
-        <div class="mb-1.5 grid grid-cols-10 gap-1">
-          {#each EQ_FREQUENCIES as freq, idx (freq)}
-            <span
-              class="tabular-nums text-center text-[10px]"
-              style="color: var(--md-sys-color-on-surface-variant);"
-            >
-              {formatBandDb(dspStore.bands[idx])}
-            </span>
-          {/each}
-        </div>
-
-        <!-- Row 2: Vertical sliders with exact 0 dB center line -->
-        <div class="relative grid h-[150px] grid-cols-10 items-center gap-1">
-          <div
-            class="pointer-events-none absolute inset-x-0 top-1/2 h-px -translate-y-1/2 opacity-45"
-            style="background-color: var(--md-sys-color-outline);"
-          ></div>
-
-          {#each EQ_FREQUENCIES as freq, idx (freq)}
-            <div class="relative z-10 flex h-full items-center justify-center">
-              <input
-                type="range"
-                min="-12"
-                max="12"
-                step="0.5"
-                value={dspStore.bands[idx]}
-                oninput={(e) => handleBand(idx, e)}
-                ondblclick={() => dspStore.resetBand(idx)}
-                class="m3-eq-slider"
-                aria-label="Полоса {freq} Гц"
-                title="Полоса {freq} Гц (двойной клик — сброс в 0 дБ)"
-              />
-            </div>
-          {/each}
-        </div>
-
-        <!-- Row 3: Frequency labels -->
-        <div class="mt-1.5 grid grid-cols-10 gap-1">
-          {#each EQ_FREQUENCIES as freq (freq)}
-            <span
-              class="tabular-nums text-center text-[10px] font-medium"
-              style="color: var(--md-sys-color-on-surface-variant);"
-            >
-              {freq}
-            </span>
-          {/each}
-        </div>
+        {#each replayGainOptions as option (option.value)}
+          {@const selected = dspStore.replayGainMode === option.value}
+          <button
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            class="flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition-all duration-150"
+            style="background-color: {selected
+              ? 'var(--md-sys-color-primary)'
+              : 'transparent'}; color: {selected
+              ? 'var(--md-sys-color-on-primary)'
+              : 'var(--md-sys-color-on-surface-variant)'};"
+            onclick={() => dspStore.setReplayGainMode(option.value)}
+          >
+            {#if selected}
+              <Icon name="check" size={13} />
+            {/if}
+            <span>{option.label}</span>
+          </button>
+        {/each}
       </div>
     </div>
 
-    <!-- Bottom: Preamp + Reset -->
+    <!-- Bottom: Preamp + Sound settings -->
     <div class="flex items-center justify-between gap-3">
       <div class="flex items-center gap-2.5 text-xs font-medium">
         <button
@@ -223,11 +202,13 @@
 
       <button
         type="button"
-        class="rounded-full border px-4 py-1.5 text-xs font-medium transition-colors hover:bg-white/10"
+        class="inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-medium transition-colors hover:bg-white/10"
         style="border-color: var(--md-sys-color-outline); color: var(--md-sys-color-on-surface);"
-        onclick={() => dspStore.reset()}
+        onclick={openSoundSettings}
+        title="Эквалайзер, параметрические полосы и VST-плагины — в настройках звука"
       >
-        Reset
+        <Icon name="settings" size={16} />
+        <span>Настройки звука</span>
       </button>
     </div>
   </div>
