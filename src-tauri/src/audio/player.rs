@@ -58,6 +58,7 @@ use crate::dsp::{
     compute_crossfade_frames, mix_crossfade_stereo, rg_target_gain, DspPipeline, DspState, RgGain,
 };
 use crate::dsp::vst::VstEngine;
+use crate::dsp::spectrum::SpectrumAnalyzer;
 #[cfg(test)]
 use crate::dsp::EqMode;
 #[cfg(test)]
@@ -363,6 +364,11 @@ struct Shared {
     /// Цепочка VST-эффектов (dsp/vst.rs): загрузка — командный поток,
     /// обработка — короткий try_lock в колбэке.
     vst: Mutex<VstEngine>,
+    /// Спектроанализатор (dsp/spectrum.rs): decode-поток подмешивает сэмплы
+    /// через try_lock; spectrum-поток читает готовые бины. Выключен —
+    /// только атомарная проверка флага, декод-поток не блокируется.
+    spectrum_enabled: AtomicBool,
+    spectrum: Mutex<SpectrumAnalyzer>,
     /// Целевая громкость: биты f32, линейный 0..1.
     volume: AtomicU32,
     /// Зеркало epoch очереди — штамп событий из cpal error_callback
@@ -405,6 +411,8 @@ impl Shared {
             ring: SpscRing::new(),
             dsp: DspPipeline::new(),
             vst: Mutex::new(VstEngine::new()),
+            spectrum_enabled: AtomicBool::new(false),
+            spectrum: Mutex::new(SpectrumAnalyzer::new()),
             volume: AtomicU32::new(1.0f32.to_bits()),
             epoch: AtomicU64::new(0),
             stale_below_epoch: AtomicU64::new(0),
@@ -1802,6 +1810,15 @@ impl PlayerWorker {
     /// Пишет `pending_output` в ring до первой неудачи (ring полон);
     /// возвращает `true`, если вытолкнуто всё.
     fn flush_pending_output(&mut self) -> bool {
+        // Спектроанализатор: подмешиваем всё, что уходит в выходной тракт
+        // (здесь проходит и кроссфейд — это последний пункт перед ring).
+        // try_lock: занятый анализатор пропускает кусок, декод не блокируется.
+        if self.shared.spectrum_enabled.load(Ordering::Relaxed) {
+            if let Ok(mut analyzer) = self.shared.spectrum.try_lock() {
+                analyzer.push_interleaved(&self.pending_output);
+                analyzer.compute_if_due(self.device_rate, Instant::now());
+            }
+        }
         let total = self.pending_output.len();
         let mut pushed = 0usize;
         while pushed < total {
@@ -2257,6 +2274,25 @@ impl PlayerHandle {
         let _ = self.inner.cmd.send(PlayerCommand::SetShuffle(shuffle));
     }
 
+    /// Включает/выключает спектроанализатор: decode-поток подмешивает сэмплы
+    /// и пересчитывает спектр, spectrum-поток эмитит событие `spectrum`.
+    pub fn set_spectrum_enabled(&self, enabled: bool) {
+        self.inner.shared.spectrum_enabled.store(enabled, Ordering::Release);
+    }
+
+    /// Включён ли спектроанализатор.
+    pub fn spectrum_enabled(&self) -> bool {
+        self.inner.shared.spectrum_enabled.load(Ordering::Acquire)
+    }
+
+    /// Снимок последних бинов спектра (дБ), пустой вектор до первого расчёта.
+    pub fn spectrum_bins(&self) -> Vec<f32> {
+        match self.inner.shared.spectrum.try_lock() {
+            Ok(analyzer) => analyzer.bins_db().to_vec(),
+            Err(_) => Vec::new(),
+        }
+    }
+
     pub fn set_repeat(&self, mode: RepeatMode) {
         let _ = self.inner.cmd.send(PlayerCommand::SetRepeat(mode));
     }
@@ -2445,6 +2481,37 @@ mod tests {
             rg_track_gain_db: None,
             rg_album_gain_db: None,
         }
+    }
+
+    /// Фикстура с ФАЗОСОВМЕСТНЫМ стерео (L = R): обычная anti-phase фикстура
+    /// в моно-миксе спектроанализатора (L+R)/2 даёт тишину.
+    fn write_aligned_wav_fixture(file_name: &str) -> PathBuf {
+        let sample_rate = TEST_SAMPLE_RATE;
+        let frames = TEST_FRAMES;
+        let path = std::env::temp_dir().join(file_name);
+        let data_len = (frames * 2 * 2) as u32;
+        let mut bytes = Vec::with_capacity(44 + data_len as usize);
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+        bytes.extend_from_slice(b"WAVE");
+        bytes.extend_from_slice(b"fmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&sample_rate.to_le_bytes());
+        bytes.extend_from_slice(&(sample_rate * 4).to_le_bytes());
+        bytes.extend_from_slice(&4u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_len.to_le_bytes());
+        for frame in 0..frames {
+            let t = frame as f32 / sample_rate as f32;
+            let value = (t * 1000.0 * 2.0 * std::f32::consts::PI).sin() * 0.5;
+            bytes.extend_from_slice(&((value * 32767.0) as i16).to_le_bytes());
+            bytes.extend_from_slice(&((value * 32767.0) as i16).to_le_bytes());
+        }
+        std::fs::write(&path, bytes).expect("фикстура должна записываться");
+        path
     }
 
     fn missing_item(track_id: i64, suffix: &str) -> QueueItem {
@@ -2644,6 +2711,32 @@ mod tests {
         assert_eq!(stopped.queue_len, 0);
         assert_eq!(stopped.queue_pos, None);
         assert!(handle.queue_snapshot().track_ids.is_empty());
+
+        handle.shutdown();
+        let _ = std::fs::remove_file(&wav);
+    }
+
+    /// Спектроанализатор: при включённом флаге decode-поток подмешивает
+    /// выходные сэмплы, и бины оживают от пола; при выключенном — стоят.
+    #[test]
+    fn spectrum_analyzer_collects_output_samples() {
+        let wav = write_aligned_wav_fixture("mmplayer_player_spectrum.wav");
+        let handle = PlayerHandle::spawn_headless();
+
+        handle.set_spectrum_enabled(true);
+        assert!(handle.spectrum_enabled());
+        handle.play(vec![good_item(1, wav.clone())], 0);
+        wait_for_state(&handle, PlaybackState::Playing);
+        wait_until(|| {
+            handle
+                .spectrum_bins()
+                .iter()
+                .any(|db| *db > crate::dsp::spectrum::SPECTRUM_MIN_DB + 1.0)
+        });
+
+        // Выключение — флаг снимается (бины могут замереть на последнем значении).
+        handle.set_spectrum_enabled(false);
+        assert!(!handle.spectrum_enabled());
 
         handle.shutdown();
         let _ = std::fs::remove_file(&wav);

@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 
 pub mod vst;
+pub mod spectrum;
 
 /// Количество полос стандартного 10-полосного графического эквалайзера (ISO 1-octave).
 pub const EQ_BAND_COUNT: usize = 10;

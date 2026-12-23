@@ -13,7 +13,17 @@ mod state;
 use audio::player::PlayerHandle;
 use commands::PlaybackEventLoop;
 use state::AppState;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{Manager, RunEvent};
+
+/// Стоп-флаг + хэндл spectrum-потока (dsp/spectrum.rs): эмиттер события
+/// `spectrum` для канваса параметрического EQ. Гасится в RunEvent::Exit
+/// вместе с emitter-потоком.
+struct SpectrumLoopHandle {
+    stop: Arc<AtomicBool>,
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -62,6 +72,15 @@ pub fn run() {
             let event_loop =
                 commands::spawn_playback_event_loop(app.handle().clone(), player.clone(), db_path)?;
             app.manage(event_loop);
+
+            // Спектроанализатор (канвас параметрического EQ): отдельный поток
+            // эмитит событие `spectrum`, гасится вместе с emitter при выходе.
+            let (spectrum_stop, spectrum_thread) =
+                commands::spawn_spectrum_loop(app.handle().clone(), &player)?;
+            app.manage(SpectrumLoopHandle {
+                stop: spectrum_stop,
+                thread: Mutex::new(Some(spectrum_thread)),
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -125,6 +144,7 @@ pub fn run() {
             // DSP и 10-полосный эквалайзер.
             commands::get_dsp_state,
             commands::set_dsp_state,
+            commands::set_spectrum_enabled,
             commands::list_vst_plugins,
             commands::add_vst_plugin,
             commands::remove_vst_plugin,
@@ -141,6 +161,12 @@ pub fn run() {
                 // Сначала плеер (прекращает события), затем flush EventWriter.
                 app.state::<PlayerHandle>().shutdown();
                 app.state::<PlaybackEventLoop>().flush();
+                // Спектроанализатор: флаг + ограниченный join.
+                let spectrum = app.state::<SpectrumLoopHandle>();
+                spectrum.stop.store(true, Ordering::Release);
+                if let Some(handle) = spectrum.thread.lock().ok().and_then(|mut s| s.take()) {
+                    let _ = handle.join();
+                }
             }
         });
 }

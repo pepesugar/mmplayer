@@ -1177,6 +1177,63 @@ pub async fn set_dsp_state(
     Ok(applied)
 }
 
+/// Включает/выключает спектроанализатор (событие `spectrum` эмитится только
+/// пока флаг поднят — фронт подписывается на время видимости канваса EQ).
+#[tauri::command]
+pub async fn set_spectrum_enabled(
+    player: State<'_, PlayerHandle>,
+    enabled: bool,
+) -> Result<(), String> {
+    player.set_spectrum_enabled(enabled);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Спектроанализатор: выделенный поток-эмиттер события `spectrum`.
+// ---------------------------------------------------------------------------
+
+/// Период эмиссии спектра (≈30 Гц — плавная анимация канваса).
+const SPECTRUM_TICK: Duration = Duration::from_millis(33);
+
+/// Цикл spectrum-потока: читает готовые бины из анализатора плеера и эмитит
+/// событие `spectrum`, пока флаг включён. Никаких emit из аудио-потоков —
+/// только здесь (зеркало обязательства emitter-потока 3.3/3.4).
+fn spectrum_loop(app: AppHandle, player: PlayerHandle, stop: Arc<AtomicBool>) {
+    loop {
+        thread::sleep(SPECTRUM_TICK);
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
+        if !player.spectrum_enabled() {
+            continue;
+        }
+        let bins = player.spectrum_bins();
+        if bins.is_empty() {
+            continue;
+        }
+        let _ = app.emit("spectrum", serde_json::json!({ "bins": bins }));
+    }
+}
+
+/// Добавляет spectrum-поток к плееру (вызывается из `setup`). Стоп-флаг
+/// возвращается наружу — гасится вместе с emitter-потоком при выходе.
+pub fn spawn_spectrum_loop(
+    app: AppHandle,
+    player: &PlayerHandle,
+) -> Result<(Arc<AtomicBool>, thread::JoinHandle<()>), String> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let thread = thread::Builder::new()
+        .name("mmplayer-spectrum".to_owned())
+        .spawn({
+            let app = app.clone();
+            let player = player.clone();
+            let stop = Arc::clone(&stop);
+            move || spectrum_loop(app, player, stop)
+        })
+        .map_err(|err| format!("не удалось запустить поток спектра: {err}"))?;
+    Ok((stop, thread))
+}
+
 // ---------------------------------------------------------------------------
 // VST-плагины (шаг 5): тонкие команды над VstEngine + персист в settings.
 // ---------------------------------------------------------------------------
