@@ -74,7 +74,7 @@
 
       <button
         type="button"
-        class="flex h-9 items-center gap-1.5 rounded-full border px-4 text-sm font-medium transition-colors hover:bg-white/8"
+        class="flex h-12 items-center gap-1.5 rounded-full border px-4 text-sm font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         style="border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
         onclick={importPlaylist}
         disabled={importing}
@@ -90,13 +90,13 @@
         bind:value={newPlaylistName}
         placeholder="Название плейлиста"
         maxlength="80"
-        class="h-9 w-56 rounded-full border px-4 text-sm outline-none transition-colors placeholder:opacity-60 focus:w-72"
+        class="h-12 w-56 rounded-full border px-4 text-sm outline-none transition-[width] transition-colors placeholder:text-[var(--md-sys-color-on-surface-variant)] focus:w-72"
         style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
         aria-label="Название нового плейлиста"
       />
       <button
         type="submit"
-        class="flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-semibold shadow-sm transition-transform hover:brightness-105 active:scale-95 disabled:opacity-50"
+        class="flex h-12 items-center gap-1.5 rounded-full px-4 text-sm font-semibold shadow-sm transition-transform hover:brightness-105 active:scale-95 disabled:opacity-50"
         style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
         disabled={!newPlaylistName.trim() || creating}
       >
@@ -109,7 +109,7 @@
   <!-- Плашка результата импорта -->
   {#if lastImport}
     <div
-      class="mx-6 mt-3 flex shrink-0 items-center gap-2 rounded-xl border px-4 py-2 text-xs"
+      class="mx-6 mt-3 flex shrink-0 items-center gap-2 rounded-[var(--md-sys-shape-card)] border px-4 py-2 text-xs"
       style="background-color: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); border-color: var(--md-sys-color-outline-variant);"
       role="status"
     >
@@ -122,7 +122,7 @@
       </span>
       <button
         type="button"
-        class="ml-auto flex h-5 w-5 shrink-0 items-center justify-center rounded-full hover:bg-black/15"
+        class="-my-2 ml-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_12%,transparent)]"
         onclick={dismissImport}
         aria-label="Скрыть результат импорта"
       >
@@ -144,7 +144,7 @@
       class="flex-1 overflow-y-auto px-6 py-5"
       onscroll={(e) => gridWindow.maybeExpand(e.currentTarget, playlists.length)}
     >
-      <div class="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
         {#each gridWindow.visible(playlists) as playlist (playlist.id)}
           {@const subtitle = pluralize(playlist.trackIds.length, ["трек", "трека", "треков"])}
           <MediaCard

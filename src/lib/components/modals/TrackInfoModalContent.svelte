@@ -98,7 +98,7 @@
   <div class="mx-auto flex max-w-5xl flex-col gap-6">
     {#snippet chip(text: string, tone: "normal" | "error" = "normal")}
       <span
-        class="rounded-full px-2.5 py-0.5 text-xs font-medium tabular-nums"
+        class="inline-flex h-8 items-center rounded-[var(--md-sys-shape-chip)] px-3 text-xs font-medium tabular-nums"
         style="background-color: {tone === 'error'
           ? 'var(--md-sys-color-error-container)'
           : 'var(--md-sys-color-secondary-container)'}; color: {tone === 'error'
@@ -126,7 +126,7 @@
     <!-- Header -->
     <header class="flex items-center gap-4 pr-12">
       <div
-        class="h-24 w-24 shrink-0 overflow-hidden rounded-2xl border shadow-md"
+        class="h-24 w-24 shrink-0 overflow-hidden rounded-[var(--md-sys-shape-card)] border shadow-md"
         style="border-color: var(--md-sys-color-outline-variant); background-color: var(--md-sys-color-surface-container-high);"
       >
         <CoverArt
@@ -171,14 +171,14 @@
       <div class="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         {#each [0, 1, 2, 3] as item (item)}
           <div
-            class="h-24 animate-pulse rounded-2xl"
+            class="h-24 animate-pulse rounded-[var(--md-sys-shape-card)]"
             style="background-color: var(--md-sys-color-surface-container-high);"
           ></div>
         {/each}
       </div>
     {:else if error}
       <div
-        class="flex flex-col items-center gap-3 rounded-2xl border p-6 text-center"
+        class="flex flex-col items-center gap-3 rounded-[var(--md-sys-shape-card)] border p-6 text-center"
         style="border-color: var(--md-sys-color-error); background-color: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container);"
       >
         <Icon name="error" size={28} />
@@ -186,7 +186,7 @@
         <p class="max-w-xl break-all text-xs opacity-80">{error}</p>
         <button
           type="button"
-          class="mt-1 flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold"
+          class="mt-1 flex h-10 items-center gap-2 rounded-full px-4 text-xs font-semibold"
           style="background-color: var(--md-sys-color-error); color: var(--md-sys-color-on-error);"
           onclick={() => load(trackId)}
         >
@@ -196,13 +196,13 @@
       </div>
     {:else if !properties}
       <div
-        class="flex flex-col items-center gap-2 rounded-2xl border p-6 text-center text-sm"
+        class="flex flex-col items-center gap-2 rounded-[var(--md-sys-shape-card)] border p-6 text-center text-sm"
         style="border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface-variant);"
       >
         <p>Данные о треке недоступны.</p>
         <button
           type="button"
-          class="rounded-full px-4 py-1.5 text-xs font-semibold"
+          class="h-10 rounded-full px-4 text-xs font-semibold"
           style="background-color: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);"
           onclick={() => load(trackId)}
         >
@@ -214,7 +214,7 @@
         <!-- Left column: path + statistics -->
         <aside class="flex min-w-0 flex-col gap-4">
           <section
-            class="rounded-2xl border p-4"
+            class="rounded-[var(--md-sys-shape-card)] border p-4"
             style="border-color: var(--md-sys-color-outline-variant); background-color: var(--md-sys-color-surface-container-high);"
           >
             <h2 class="mb-2 flex items-center gap-2 text-sm font-semibold">
@@ -229,7 +229,7 @@
             </p>
             <button
               type="button"
-              class="mt-3 flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium transition-colors hover:bg-white/10"
+              class="mt-3 flex h-10 items-center gap-2 rounded-full px-4 text-xs font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
               style="background-color: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface);"
               onclick={copyPath}
             >
@@ -239,7 +239,7 @@
           </section>
 
           <section
-            class="rounded-2xl border p-4"
+            class="rounded-[var(--md-sys-shape-card)] border p-4"
             style="border-color: var(--md-sys-color-outline-variant); background-color: var(--md-sys-color-surface-container-high);"
           >
             <h2 class="mb-1 flex items-center gap-2 text-sm font-semibold">
@@ -258,7 +258,7 @@
         <!-- Right column: metadata, audio, lyrics, tags, covers -->
         <div class="flex min-w-0 flex-col gap-4">
           <section
-            class="rounded-2xl border p-4"
+            class="rounded-[var(--md-sys-shape-card)] border p-4"
             style="border-color: var(--md-sys-color-outline-variant); background-color: var(--md-sys-color-surface-container-high);"
           >
             <h2 class="mb-1 flex items-center gap-2 text-sm font-semibold">
@@ -293,7 +293,7 @@
           </section>
 
           <section
-            class="rounded-2xl border p-4"
+            class="rounded-[var(--md-sys-shape-card)] border p-4"
             style="border-color: var(--md-sys-color-outline-variant); background-color: var(--md-sys-color-surface-container-high);"
           >
             <h2 class="mb-1 flex items-center gap-2 text-sm font-semibold">
@@ -315,7 +315,7 @@
             {@render row("Размер файла", formatFileSize(library?.fileSize))}
             {#if properties.fileError}
               <div
-                class="mt-2 flex items-start gap-2 rounded-xl p-3 text-xs"
+                class="mt-2 flex items-start gap-2 p-3 text-xs"
                 style="background-color: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container);"
               >
                 <Icon name="error" size={16} />
@@ -327,7 +327,7 @@
           </section>
 
           <section
-            class="rounded-2xl border p-4"
+            class="rounded-[var(--md-sys-shape-card)] border p-4"
             style="border-color: var(--md-sys-color-outline-variant); background-color: var(--md-sys-color-surface-container-high);"
           >
             <h2 class="mb-1 flex items-center gap-2 text-sm font-semibold">
@@ -348,7 +348,7 @@
           </section>
 
           <section
-            class="rounded-2xl border p-4"
+            class="rounded-[var(--md-sys-shape-card)] border p-4"
             style="border-color: var(--md-sys-color-outline-variant); background-color: var(--md-sys-color-surface-container-high);"
           >
             <h2 class="mb-3 flex items-center gap-2 text-sm font-semibold">
@@ -367,7 +367,7 @@
               <div class="flex flex-col gap-3">
                 {#each file.tagGroups as group (group.tagType)}
                   <article
-                    class="rounded-xl border p-3"
+                    class="border p-3"
                     style="border-color: var(--md-sys-color-outline-variant); background-color: var(--md-sys-color-surface-container-low);"
                   >
                     <header class="mb-2 flex flex-wrap items-baseline justify-between gap-2">
@@ -411,7 +411,7 @@
                           <div class="mt-1 flex flex-wrap gap-1.5">
                             {#each entry.values as value, index (index)}
                               <span
-                                class="max-w-full break-all rounded-lg px-2 py-0.5 text-xs"
+                                class="max-w-full break-all rounded-[var(--md-sys-shape-chip)] px-2 py-1 text-xs"
                                 style="background-color: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface);"
                               >
                                 {value}
@@ -428,7 +428,7 @@
           </section>
 
           <section
-            class="rounded-2xl border p-4"
+            class="rounded-[var(--md-sys-shape-card)] border p-4"
             style="border-color: var(--md-sys-color-outline-variant); background-color: var(--md-sys-color-surface-container-high);"
           >
             <h2 class="mb-1 flex items-center gap-2 text-sm font-semibold">

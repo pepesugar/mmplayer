@@ -39,7 +39,7 @@
 
       {#if libraryStore.filteredTracks.length === 0 && libraryStore.filteredAlbums.length === 0 && libraryStore.filteredArtists.length === 0}
         <div
-          class="flex flex-col items-center justify-center rounded-3xl border py-16 text-center"
+          class="flex flex-col items-center justify-center rounded-[var(--md-sys-shape-fab)] border py-16 text-center"
           style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
         >
           <Icon name="search_off" size={44} class="mb-3 opacity-60" />
@@ -61,7 +61,7 @@
               <!-- svelte-ignore a11y_click_events_have_key_events -->
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div
-                class="group flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2 transition-colors hover:bg-[var(--md-sys-color-surface-container-high)]"
+                class="group flex cursor-pointer items-center gap-3 rounded-[var(--md-sys-shape-card)] px-3 py-2 transition-colors hover:bg-[var(--md-sys-color-surface-container-high)]"
                 style={active
                   ? "background-color: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);"
                   : ""}
@@ -72,7 +72,7 @@
                     e
                   )}
               >
-                <div class="h-10 w-10 shrink-0 overflow-hidden rounded-lg">
+                <div class="h-10 w-10 shrink-0 overflow-hidden rounded-[var(--md-sys-shape-corner-extra-small)]">
                   {#if track.albumCoverUrl}
                     <img src={track.albumCoverUrl} alt={track.albumTitle} class="h-full w-full object-cover" use:coverFallback={track.albumTitle} />
                   {/if}
@@ -156,7 +156,7 @@
     <div class="space-y-8 pb-4">
       {#if libraryStore.tracks.length === 0 && !libraryStore.loading}
         <div
-          class="flex flex-col items-center justify-center rounded-3xl border border-dashed px-6 py-16 text-center"
+          class="flex flex-col items-center justify-center rounded-[var(--md-sys-shape-fab)] border border-dashed px-6 py-16 text-center"
           style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
         >
           <Icon name="library_music" size={48} class="mb-3 opacity-65" />
@@ -186,7 +186,7 @@
             Миксы
           </h2>
         </div>
-        <div class="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-5">
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           {#each libraryStore.mixes as mix (mix.id)}
             <MediaCard
               title={mix.title}

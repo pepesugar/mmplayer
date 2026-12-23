@@ -80,6 +80,7 @@ mmplayer/
 ├── src/                        # Frontend (TypeScript + Svelte 5)
 │   ├── app.css                 # M3-токены, Tailwind CSS и Material Symbols Rounded
 │   ├── lib/
+│   │   ├── styles/             # m3-shape.css — единый источник токенов радиусов (shape) и отступов (4dp spacing) с правилами концентрических радиусов
 │   │   ├── api.ts              # Типизированные Tauri IPC-команды и подписки на события (28 команд + 6 событий)
 │   │   ├── api/                # Адаптер настроек/диалога, маппер SQLite→UI (libraryMapper) и fallback mockData
 │   │   ├── components/

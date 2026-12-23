@@ -62,7 +62,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-  class="m3-card group flex cursor-pointer flex-col gap-2.5 rounded-2xl border p-3 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg"
+  class="m3-card group flex cursor-pointer flex-col gap-3 rounded-[var(--md-sys-shape-fab)] border p-3 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg"
   onclick={handleOpen}
   oncontextmenu={onContextMenu}
 >
@@ -71,7 +71,7 @@
     data-hero-source={heroKey}
     class="relative aspect-square w-full overflow-hidden border"
     class:rounded-full={circular}
-    class:rounded-xl={!circular}
+    class:rounded-[var(--md-sys-shape-corner-extra-small)]={!circular}
     style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant); visibility: {coverHidden ? 'hidden' : 'visible'};"
   >
     <CoverArt
@@ -88,13 +88,13 @@
     ></div>
 
     <div
-      class="absolute flex items-center gap-1.5 opacity-0 translate-y-1.5 transition-all duration-200 group-hover:opacity-100 group-hover:translate-y-0 {circular
+      class="absolute flex items-center gap-2 opacity-0 translate-y-2 transition-all duration-200 group-hover:opacity-100 group-hover:translate-y-0 {circular
         ? 'bottom-3 left-1/2 -translate-x-1/2'
-        : 'bottom-2.5 left-2.5'}"
+        : 'bottom-2 left-2'}"
     >
       <button
         type="button"
-        class="flex h-9 w-9 items-center justify-center rounded-xl shadow-lg transition-transform hover:scale-105 active:scale-95"
+        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-fab)] shadow-lg transition-transform hover:scale-105 active:scale-95"
         style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
         onclick={(e) => {
           e.stopPropagation();
@@ -109,7 +109,7 @@
       {#if showShuffle && onShuffle}
         <button
           type="button"
-          class="flex h-9 w-9 items-center justify-center rounded-xl shadow-lg transition-transform hover:scale-105 active:scale-95"
+          class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-fab)] shadow-lg transition-transform hover:scale-105 active:scale-95"
           style="background-color: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);"
           onclick={(e) => {
             e.stopPropagation();
@@ -124,7 +124,7 @@
     </div>
   </div>
 
-  <div class="min-w-0 px-0.5" class:text-center={circular}>
+  <div class="min-w-0 px-1" class:text-center={circular}>
     <div
       class="truncate text-sm font-semibold leading-snug"
       style="color: var(--md-sys-color-on-surface);"

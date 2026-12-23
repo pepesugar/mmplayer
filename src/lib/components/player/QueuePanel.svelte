@@ -278,7 +278,7 @@
 
   <div
     data-queue-row={idx}
-    class="queue-row group grid grid-cols-[36px_44px_minmax(0,1.4fr)_minmax(110px,0.75fr)_52px_68px_34px] items-center gap-3 rounded-2xl px-2.5 transition-colors duration-100 hover:bg-white/[0.06] hover:!opacity-100"
+    class="queue-row group grid grid-cols-[36px_44px_minmax(0,1.4fr)_minmax(110px,0.75fr)_52px_68px_34px] items-center gap-3 rounded-[var(--md-sys-shape-card)] px-2 transition-colors duration-100 hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] hover:!opacity-100"
     style="height: {QUEUE_ROW_HEIGHT}px; background-color: {isCurrent
       ? 'color-mix(in srgb, var(--md-sys-color-primary-container) 34%, transparent)'
       : ''}; opacity: {isDragged
@@ -315,7 +315,7 @@
     <!-- 2. Cover with play / active overlay -->
     <button
       type="button"
-      class="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border"
+      class="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[var(--md-sys-shape-corner-extra-small)] border"
       style="background-color: var(--md-sys-color-surface-container-high); border-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 65%, transparent); color: var(--md-sys-color-on-surface-variant);"
       onclick={() =>
         isCurrent
@@ -402,11 +402,11 @@
     </span>
 
     <!-- 6. Quick actions (favorite + playlist menu) -->
-    <div class="flex items-center justify-end gap-0.5">
+    <div class="flex items-center justify-end gap-1">
       {#if track}
         <button
           type="button"
-          class="flex h-8 w-8 items-center justify-center rounded-full transition-opacity duration-100 hover:bg-white/10 {track.isFavorite
+          class="flex h-12 w-12 items-center justify-center rounded-full transition-opacity duration-100 hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] {track.isFavorite
             ? 'opacity-100'
             : 'opacity-0 group-hover:opacity-100'}"
           style="color: {track.isFavorite
@@ -421,7 +421,7 @@
 
         <button
           type="button"
-          class="flex h-8 w-8 items-center justify-center rounded-full opacity-0 transition-opacity duration-100 hover:bg-white/10 group-hover:opacity-100"
+          class="flex h-12 w-12 items-center justify-center rounded-full opacity-0 transition-opacity duration-100 hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] group-hover:opacity-100"
           style="color: var(--md-sys-color-on-surface-variant);"
           onclick={(e) =>
             trackMenuStore.openFromButton(
@@ -442,7 +442,7 @@
     <!-- 7. Remove from queue -->
     <button
       type="button"
-      class="flex h-8 w-8 items-center justify-center rounded-full opacity-65 transition-opacity duration-100 hover:bg-white/10 hover:opacity-100"
+      class="flex h-12 w-12 items-center justify-center rounded-full opacity-65 transition-opacity duration-100 hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] hover:opacity-100"
       style="color: var(--md-sys-color-on-surface-variant);"
       onclick={() => playerStore.removeFromQueue(idx)}
       title="Удалить из очереди"
@@ -467,13 +467,13 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="fixed inset-0 z-40 flex items-center justify-center p-6"
-    style="background-color: color-mix(in srgb, var(--md-sys-color-scrim) 58%, transparent);"
+    style="background-color: color-mix(in srgb, var(--md-sys-color-scrim) 64%, transparent);"
     in:fade={{ duration: 180 }}
     out:fade={{ duration: 150 }}
     onclick={() => playerStore.closeQueue()}
   >
     <div
-      class="relative flex h-[min(78vh,660px)] w-[min(92vw,960px)] flex-col overflow-hidden rounded-[28px] border shadow-2xl"
+      class="relative flex h-[min(78vh,660px)] w-[min(92vw,960px)] flex-col overflow-hidden rounded-[var(--md-sys-shape-dialog)] border shadow-2xl"
       style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
       in:m3Modal={{ duration: 240, startScale: 0.95, y: 12 }}
       out:m3Modal={{ duration: 160, startScale: 0.96, y: 8 }}
@@ -509,7 +509,7 @@
           {#if totalCount > 0}
             <button
               type="button"
-              class="flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors hover:bg-white/10"
+              class="flex h-12 items-center gap-1.5 rounded-full px-4 text-xs font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
               style="color: var(--md-sys-color-on-surface-variant);"
               onclick={() => playerStore.clearQueue()}
               title="Очистить очередь"
@@ -522,7 +522,7 @@
 
           <button
             type="button"
-            class="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+            class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="background-color: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface);"
             onclick={() => playerStore.closeQueue()}
             title="Закрыть (Esc)"
@@ -537,7 +537,7 @@
       {#if sections.visibleCount === 0}
         <div class="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <div
-            class="flex h-16 w-16 items-center justify-center rounded-3xl"
+            class="flex h-16 w-16 items-center justify-center rounded-[var(--md-sys-shape-fab)]"
             style="background-color: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface-variant);"
           >
             <Icon name="queue_music" size={34} />
@@ -667,14 +667,14 @@
   <!-- Floating drag ghost following cursor -->
   {#if drag?.active}
     <div
-      class="pointer-events-none fixed z-50 flex max-w-[280px] items-center gap-2.5 rounded-xl border px-3 py-1.5 shadow-xl backdrop-blur-md"
+      class="pointer-events-none fixed z-50 flex max-w-[280px] items-center gap-2.5 rounded-[var(--md-sys-shape-card)] border px-3 py-2 shadow-xl backdrop-blur-md"
       style="left: {drag.pointerX + 14}px; top: {drag.pointerY + 12}px; background-color: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 88%, transparent); border-color: color-mix(in srgb, var(--md-sys-color-primary) 55%, transparent); color: var(--md-sys-color-primary);"
     >
       {#if drag.coverUrl}
         <img
           src={drag.coverUrl}
           alt=""
-          class="h-6 w-6 shrink-0 rounded-md object-cover"
+          class="h-6 w-6 shrink-0 rounded-[var(--md-sys-shape-corner-extra-small)] object-cover"
           draggable="false"
         />
       {/if}

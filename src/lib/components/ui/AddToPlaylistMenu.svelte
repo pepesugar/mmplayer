@@ -13,7 +13,7 @@
       return `left: ${playlistMenuStore.anchorX}px; top: ${playlistMenuStore.anchorY}px;`;
     }
     const width = 264;
-    const height = 280;
+    const height = 368;
     const left = Math.max(12, Math.min(playlistMenuStore.anchorX - width + 36, window.innerWidth - width - 12));
     const top =
       playlistMenuStore.anchorY + height > window.innerHeight - 12
@@ -53,7 +53,7 @@
     onclick={() => playlistMenuStore.close()}
   >
     <div
-      class="fixed w-[264px] origin-top-right rounded-2xl border p-3 shadow-xl"
+      class="fixed w-[264px] origin-top-right overflow-hidden rounded-[var(--md-sys-shape-menu)] border shadow-xl"
       style="{posStyle} background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
       in:m3Popover={{ duration: 190, startScale: 0.93, y: -6 }}
       out:m3Popover={{ duration: 130, startScale: 0.96, y: -4 }}
@@ -62,13 +62,13 @@
       aria-label="Добавить в плейлист"
       tabindex="-1"
     >
-      <div class="mb-2 flex items-center justify-between px-1">
+      <div class="mb-2 flex items-center justify-between pl-3 pr-2 pt-3">
         <span class="text-sm font-medium" style="color: var(--md-sys-color-on-surface);">
           Добавить в плейлист
         </span>
         <button
           type="button"
-          class="flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-white/10"
+          class="flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
           style="color: var(--md-sys-color-on-surface-variant);"
           onclick={() => playlistMenuStore.close()}
           aria-label="Закрыть"
@@ -79,7 +79,7 @@
 
       {#if feedback}
         <div
-          class="mb-2 rounded-xl px-3 py-1.5 text-xs font-medium"
+          class="mb-2 rounded-[var(--md-sys-shape-chip)] px-3 py-2 text-xs font-medium"
           style="background-color: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);"
           transition:fade={{ duration: 140 }}
         >
@@ -87,12 +87,12 @@
         </div>
       {/if}
 
-      <div class="max-h-40 space-y-1 overflow-y-auto pr-1">
+      <div class="max-h-56 overflow-y-auto pt-1">
         {#each libraryStore.playlists as playlist (playlist.id)}
           {@const alreadyIn = playlist.trackIds.includes(playlistMenuStore.trackId)}
           <button
             type="button"
-            class="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-sm transition-colors hover:bg-white/8"
+            class="flex h-12 w-full items-center justify-between px-4 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="color: var(--md-sys-color-on-surface);"
             onclick={() => handleAdd(playlist.id)}
           >
@@ -104,14 +104,14 @@
             {/if}
           </button>
         {:else}
-          <p class="px-2 py-2 text-xs" style="color: var(--md-sys-color-on-surface-variant);">
+          <p class="px-4 py-2 text-xs" style="color: var(--md-sys-color-on-surface-variant);">
             Плейлистов пока нет
           </p>
         {/each}
       </div>
 
       <form
-        class="mt-2.5 flex items-center gap-1.5 border-t pt-2.5"
+        class="mt-3 flex items-center gap-1.5 border-t px-3 py-3"
         style="border-color: var(--md-sys-color-outline-variant);"
         onsubmit={handleCreate}
       >
@@ -119,12 +119,12 @@
           type="text"
           bind:value={newName}
           placeholder="Новый плейлист..."
-          class="min-w-0 flex-1 rounded-xl border px-2.5 py-1.5 text-xs outline-none"
+          class="min-w-0 flex-1 rounded-[var(--md-sys-shape-text-field)] border px-3 py-2 text-xs outline-none"
           style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
         />
         <button
           type="submit"
-          class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-opacity disabled:opacity-40"
+          class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full transition-opacity disabled:opacity-40"
           style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
           disabled={!newName.trim()}
           aria-label="Создать плейлист"

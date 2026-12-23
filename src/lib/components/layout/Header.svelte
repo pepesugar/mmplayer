@@ -6,12 +6,12 @@
 </script>
 
 <header
-  class="flex h-15 shrink-0 items-center justify-center gap-[10px] border-b px-6"
+  class="flex h-16 shrink-0 items-center justify-center gap-2 border-b px-6"
   style="background-color: var(--md-sys-color-surface); border-color: var(--md-sys-color-outline-variant);"
 >
   <button
     type="button"
-    class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-colors"
+    class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border transition-colors"
     style="background-color: {isHome
       ? 'var(--md-sys-color-primary-container)'
       : 'var(--md-sys-color-surface-container-high)'}; color: {isHome
@@ -25,7 +25,7 @@
   </button>
 
   <div
-    class="flex h-10 w-full max-w-md items-center gap-2 rounded-full border px-4 transition-colors focus-within:border-[var(--md-sys-color-primary)]"
+    class="flex h-14 w-full max-w-md items-center gap-2 rounded-full border px-4 transition-colors focus-within:border-[var(--md-sys-color-primary)]"
     style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
   >
     <Icon name="search" size={19} class="shrink-0 opacity-70" />
@@ -38,14 +38,14 @@
         libraryStore.scheduleFtsSearch(val);
       }}
       placeholder="Поиск треков, альбомов, исполнителей..."
-      class="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:opacity-55"
+      class="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-[var(--md-sys-color-on-surface-variant)]"
       style="color: var(--md-sys-color-on-surface);"
       aria-label="Поиск по фонотеке"
     />
     {#if libraryStore.searchQuery}
       <button
         type="button"
-        class="flex h-6 w-6 items-center justify-center rounded-full hover:bg-white/10"
+        class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         style="color: var(--md-sys-color-on-surface-variant);"
         onclick={() => {
           libraryStore.searchQuery = "";

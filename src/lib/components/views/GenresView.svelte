@@ -40,7 +40,7 @@
 <div class="flex h-full flex-col overflow-hidden">
   <!-- Header -->
   <div
-    class="flex shrink-0 items-center justify-between border-b px-6 py-3.5"
+    class="flex shrink-0 items-center justify-between border-b px-6 py-3"
     style="border-color: var(--md-sys-color-outline-variant);"
   >
     <div class="flex items-baseline gap-2.5">
@@ -53,7 +53,7 @@
     </div>
 
     <div
-      class="inline-flex items-center rounded-full border p-0.5"
+      class="inline-flex items-center rounded-full border p-1"
       style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
       role="group"
       aria-label="Сортировка жанров"
@@ -62,7 +62,7 @@
         {@const active = libraryStore.genreSortField === opt.field}
         <button
           type="button"
-          class="flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-all duration-150"
+          class="flex h-10 items-center gap-1 rounded-full px-3 text-xs font-semibold transition-all duration-150"
           style="background-color: {active
             ? 'var(--md-sys-color-secondary-container)'
             : 'transparent'}; color: {active
@@ -97,7 +97,7 @@
       class="flex-1 overflow-y-auto px-6 py-5"
       onscroll={(e) => gridWindow.maybeExpand(e.currentTarget, genres.length)}
     >
-      <div class="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
         {#each gridWindow.visible(genres) as genre (genre.name)}
           {@const subtitle = pluralize(genre.trackCount, ["трек", "трека", "треков"])}
           <MediaCard

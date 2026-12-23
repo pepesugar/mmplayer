@@ -62,13 +62,13 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="fixed inset-0 z-[60] flex items-center justify-center bg-black/45"
+    class="fixed inset-0 z-[60] flex items-center justify-center bg-black/64"
     in:fade={{ duration: 140 }}
     out:fade={{ duration: 120 }}
     onclick={() => playlistEditStore.closeRename()}
   >
     <div
-      class="w-[360px] max-w-[calc(100vw-48px)] rounded-3xl border p-6 shadow-2xl"
+      class="w-[360px] max-w-[calc(100vw-48px)] rounded-[var(--md-sys-shape-dialog)] border p-6 shadow-2xl"
       style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
       in:scale={{ duration: 170, start: 0.94 }}
       out:scale={{ duration: 120, start: 0.96 }}
@@ -87,14 +87,14 @@
           type="text"
           maxlength="80"
           required
-          class="mb-5 w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none"
+          class="mb-4 w-full rounded-[var(--md-sys-shape-text-field)] border px-4 py-3 text-sm outline-none"
           style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
           aria-label="Новое название плейлиста"
         />
         <div class="flex justify-end gap-2">
           <button
             type="button"
-            class="rounded-full px-4 py-2 text-sm font-semibold transition-colors hover:bg-white/8"
+            class="rounded-full px-4 py-2 text-sm font-semibold transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="color: var(--md-sys-color-primary);"
             onclick={() => playlistEditStore.closeRename()}
           >
@@ -118,13 +118,13 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="fixed inset-0 z-[60] flex items-center justify-center bg-black/45"
+    class="fixed inset-0 z-[60] flex items-center justify-center bg-black/64"
     in:fade={{ duration: 140 }}
     out:fade={{ duration: 120 }}
     onclick={() => playlistEditStore.closeDelete()}
   >
     <div
-      class="w-[360px] max-w-[calc(100vw-48px)] rounded-3xl border p-6 shadow-2xl"
+      class="w-[360px] max-w-[calc(100vw-48px)] rounded-[var(--md-sys-shape-dialog)] border p-6 shadow-2xl"
       style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
       in:scale={{ duration: 170, start: 0.94 }}
       out:scale={{ duration: 120, start: 0.96 }}
@@ -134,12 +134,12 @@
       tabindex="-1"
     >
       <div class="mb-4 flex items-start gap-3">
-        <Icon name="delete" size={22} class="mt-0.5 shrink-0" />
+        <Icon name="delete" size={22} class="mt-1 shrink-0" />
         <div class="min-w-0">
           <h3 class="text-base font-semibold" style="color: var(--md-sys-color-on-surface);">
             Удалить плейлист?
           </h3>
-          <p class="mt-1.5 text-sm" style="color: var(--md-sys-color-on-surface-variant);">
+          <p class="mt-2 text-sm" style="color: var(--md-sys-color-on-surface-variant);">
             «{deletedPlaylist.name}» и все треки в нём будут удалены безвозвратно.
           </p>
         </div>
@@ -147,7 +147,7 @@
       <div class="flex justify-end gap-2">
         <button
           type="button"
-          class="rounded-full px-4 py-2 text-sm font-semibold transition-colors hover:bg-white/8"
+          class="rounded-full px-4 py-2 text-sm font-semibold transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
           style="color: var(--md-sys-color-primary);"
           onclick={() => playlistEditStore.closeDelete()}
         >

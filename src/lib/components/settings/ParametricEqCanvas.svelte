@@ -464,7 +464,7 @@
     ctx.restore();
 
     // Подписи: частоты снизу, дБ слева.
-    ctx.font = "10px Inter, system-ui, sans-serif";
+    ctx.font = "10px 'Segoe UI Variable', 'Segoe UI', Roboto, system-ui, sans-serif";
     ctx.fillStyle = colors.onSurfaceVariant;
     ctx.textAlign = "center";
     for (const { f, text } of freqLabels) {
@@ -479,12 +479,12 @@
 </script>
 
 <div
-  class="rounded-2xl border p-1.5"
+  class="rounded-[var(--md-sys-shape-fab)] border p-2"
   style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
 >
   <canvas
     bind:this={canvas}
-    class="block h-[300px] w-full rounded-xl"
+    class="block h-[300px] w-full rounded-[var(--md-sys-shape-button-small)]"
     style="touch-action: none;"
     aria-label="Визуальный параметрический эквалайзер: кривая АЧХ, спектр и ручки полос"
     onpointerdown={handlePointerDown}
@@ -493,7 +493,7 @@
     onpointercancel={handlePointerUp}
     ondblclick={handleDoubleClick}
   ></canvas>
-  <p class="px-2 pt-1 pb-0.5 text-[11px]" style="color: var(--md-sys-color-on-surface-variant);">
+  <p class="px-2 pt-1 pb-1 text-[11px]" style="color: var(--md-sys-color-on-surface-variant);">
     Тяните ручки: вверх/вниз — усиление, влево/вправо — частота, колесо мыши — Q.
     Двойной клик по ручке — сброс усиления, по полю — новая полоса.
   </p>

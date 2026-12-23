@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./lib/styles/m3-shape.css";
 
 @font-face {
   font-family: "Material Symbols Rounded";
@@ -49,11 +50,7 @@
   --md-sys-color-inverse-on-surface: #322f35;
   --md-sys-color-inverse-primary: #6750a4;
 
-  --md-sys-shape-corner-small: 8px;
-  --md-sys-shape-corner-medium: 12px;
-  --md-sys-shape-corner-large: 16px;
-  --md-sys-shape-corner-extra-large: 28px;
-  --md-sys-shape-corner-full: 9999px;
+  /* Shape-токены вынесены в src/lib/styles/m3-shape.css (единый источник правил радиусов и отступов) */
 
   font-family: "Segoe UI Variable", "Segoe UI", Roboto, system-ui, -apple-system, sans-serif;
   color: var(--md-sys-color-on-surface);

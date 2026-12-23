@@ -108,7 +108,7 @@
     }}
   >
     <div
-      class="fixed w-56 rounded-2xl border p-1.5 shadow-xl"
+      class="fixed w-56 overflow-hidden rounded-[var(--md-sys-shape-menu)] border shadow-xl"
       class:origin-top-right={trackMenuStore.align === "button"}
       class:origin-top-left={trackMenuStore.align === "cursor"}
       style="{posStyle} background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
@@ -126,7 +126,7 @@
       <button
         type="button"
         role="menuitem"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-12 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handlePlay}
       >
         <Icon name="play_arrow" filled size={18} />
@@ -136,7 +136,7 @@
       <button
         type="button"
         role="menuitem"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-12 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleEnqueue}
       >
         <Icon name="queue_music" size={18} />
@@ -151,7 +151,7 @@
       <button
         type="button"
         role="menuitem"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-12 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleOpenArtist}
       >
         <Icon name="person" size={18} />
@@ -161,7 +161,7 @@
       <button
         type="button"
         role="menuitem"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-12 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleOpenAlbum}
       >
         <Icon name="album" size={18} />
@@ -171,7 +171,7 @@
       <button
         type="button"
         role="menuitem"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-12 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleOpenProperties}
       >
         <Icon name="info" size={18} />
@@ -186,7 +186,7 @@
       <button
         type="button"
         role="menuitem"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-12 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleAddToPlaylist}
       >
         <Icon name="playlist_add" size={18} />
@@ -196,7 +196,7 @@
       <button
         type="button"
         role="menuitem"
-        class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-12 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleToggleFavorite}
       >
         <Icon name="favorite" filled={track.isFavorite} size={18} />
@@ -214,7 +214,7 @@
         <button
           type="button"
           role="menuitem"
-          class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-error)_14%,transparent)]"
+          class="flex h-12 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-error)_14%,transparent)]"
           style="color: var(--md-sys-color-error);"
           onclick={handleRemoveFromPlaylist}
         >
