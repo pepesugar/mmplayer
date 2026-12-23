@@ -57,6 +57,7 @@ use super::RepeatMode;
 use crate::dsp::{
     compute_crossfade_frames, mix_crossfade_stereo, rg_target_gain, DspPipeline, DspState, RgGain,
 };
+use crate::dsp::vst::VstEngine;
 #[cfg(test)]
 use crate::dsp::EqMode;
 #[cfg(test)]
@@ -359,6 +360,9 @@ struct Shared {
     ring: SpscRing,
     /// DSP-тракт (сейчас Bypass) — вызывается из колбэка.
     dsp: DspPipeline,
+    /// Цепочка VST-эффектов (dsp/vst.rs): загрузка — командный поток,
+    /// обработка — короткий try_lock в колбэке.
+    vst: Mutex<VstEngine>,
     /// Целевая громкость: биты f32, линейный 0..1.
     volume: AtomicU32,
     /// Зеркало epoch очереди — штамп событий из cpal error_callback
@@ -400,6 +404,7 @@ impl Shared {
             queue_snap: RwLock::new(QueueSnapshot::initial()),
             ring: SpscRing::new(),
             dsp: DspPipeline::new(),
+            vst: Mutex::new(VstEngine::new()),
             volume: AtomicU32::new(1.0f32.to_bits()),
             epoch: AtomicU64::new(0),
             stale_below_epoch: AtomicU64::new(0),
@@ -2001,12 +2006,22 @@ fn build_cpal_opener(shared: Arc<Shared>) -> Box<dyn FnMut() -> Result<(Stream, 
         // только колбэк их изменяет, из realtime-пути блокировок и аллокаций нет.
         let mut gain_current: f32 = 0.0;
         let mut dsp_processor = callback_shared.dsp.create_processor(device_rate);
+        // VST-движок должен знать частоту устройства до первого колбэка
+        // (командный поток мог создать движок раньше открытия устройства).
+        if let Ok(mut engine) = shared.vst.try_lock() {
+            engine.set_sample_rate(device_rate);
+        }
         let data_callback = move |data: &mut [f32], _info: &OutputCallbackInfo| {
             if !callback_shared.callback_enabled.load(Ordering::Acquire) {
                 return;
             }
             let _ = callback_shared.ring.pop_slice(data);
             dsp_processor.process_in_place(data, &callback_shared.dsp);
+            // VST-цепочка после EQ: короткий try_lock — занятый движок
+            // пропускает кадр, а не блокирует аудиопоток.
+            if let Ok(mut engine) = callback_shared.vst.try_lock() {
+                engine.process(data);
+            }
             let target = f32::from_bits(callback_shared.volume.load(Ordering::Relaxed));
             for frame_samples in data.chunks_exact_mut(usize::from(OUTPUT_CHANNELS)) {
                 gain_current = ramp_gain_toward(gain_current, target, gain_step);
@@ -2223,6 +2238,19 @@ impl PlayerHandle {
     /// Возвращает текущее состояние DSP-пайплайна.
     pub fn dsp_state(&self) -> DspState {
         self.inner.shared.dsp.state()
+    }
+
+    /// Доступ к VST-движку (загрузка DLL, параметры, синхронизация цепочки —
+    /// всё из командного потока). Блокировка не дрочит аудио: cpal-колбэк
+    /// работает через try_lock и при занятом движке пропускает кадр.
+    pub fn vst_engine(
+        &self,
+    ) -> std::sync::MutexGuard<'_, crate::dsp::vst::VstEngine> {
+        self.inner.shared.vst.lock().unwrap_or_else(|poisoned| {
+            // Отравление возможно только при панике в process; движок
+            // обрабатывает данные без паник, поэтому просто забираем guard.
+            poisoned.into_inner()
+        })
     }
 
     pub fn set_shuffle(&self, shuffle: bool) {

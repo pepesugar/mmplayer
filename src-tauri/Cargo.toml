@@ -35,6 +35,9 @@ symphonia-opus = "0.1.3"
 rubato = "5"
 # Вывод звука (player-ядро, задача 3.3): один WASAPI-поток на время жизни приложения.
 cpal = "0.18.2"
+# VST2-хост (задача «VST-плагины»): libloading грузит .dll, vst описывает ABI плагина.
+libloading = "0.8"
+vst = { version = "0.4.0", features = ["disable_deprecation_warning"] }
 
 [dev-dependencies]
 # WAV-фикстуры для тестов декодера: формат wav и кодек pcm не входят в продуктовый набор features.

@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+pub mod vst;
+
 /// Количество полос стандартного 10-полосного графического эквалайзера (ISO 1-octave).
 pub const EQ_BAND_COUNT: usize = 10;
 
@@ -1741,7 +1743,7 @@ mod tests {
     #[test]
     fn pipeline_state_roundtrips_parametric_bands() {
         let pipeline = DspPipeline::new();
-        let applied = pipeline.apply_state(DspState {
+        let _applied = pipeline.apply_state(DspState {
             bypass: false,
             crossfade_sec: 1.0,
             preamp_db: 0.0,
