@@ -79,21 +79,28 @@ body {
 }
 
 /* M3 focus indicator (клавиатурная навигация): кольцо 3px primary, отступ 2px.
-   Применяется только к :focus-visible — мышиные клики кольца не показывают.
-   Класс `outline-none` на элементах ввода НЕ подавляет это правило (см. ниже). */
+   Применяется только к :focus-visible — мышиные клики кольца не показывают. */
 :focus-visible {
   outline: 3px solid var(--md-sys-color-primary);
   outline-offset: 2px;
 }
 
-/* Элементы ввода, у которых в разметке остался класс outline-none (поиск, поля
-   настроек, number-инпуты): клавиатурный фокус всё равно показывает кольцо. */
-input:focus-visible,
-select:focus-visible,
+/* Текстовые/числовые поля ввода: без внутренней прямоугольной рамки выделения;
+   текстовый курсор (каретка) подсвечивается активным акцентом (или дефолтным
+   primary-цветом темы при отсутствии обложечного акцента). */
+input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+textarea,
+[contenteditable] {
+  caret-color: var(--md-sys-color-primary);
+}
+
+input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):focus,
+input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):focus-visible,
+textarea:focus,
 textarea:focus-visible,
+[contenteditable]:focus,
 [contenteditable]:focus-visible {
-  outline: 3px solid var(--md-sys-color-primary);
-  outline-offset: 0;
+  outline: none;
 }
 
 @layer components {
