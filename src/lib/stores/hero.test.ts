@@ -120,4 +120,87 @@ describe("HeroTransitionStore", () => {
     expect(store.hasPending()).toBe(false);
     cleanup();
   });
+
+  it("preserves collage coverUrls across expand and collapse flights for mixes", () => {
+    const store = new HeroTransitionStore();
+    const sourceEl = makeMockElement({ left: 24, top: 80, width: 220, height: 220 });
+    const targetEl = makeMockElement({ left: 180, top: 140, width: 256, height: 256 });
+    const collage = ["cover://1", "cover://2", "cover://3", "cover://4"];
+
+    store.captureSource("release:mix:mix-daily", sourceEl, {
+      coverUrl: collage[0],
+      coverUrls: collage,
+      placeholderIcon: "album",
+      circular: false,
+      alt: "Микс дня",
+    });
+
+    const cleanup = store.registerTarget("release:mix:mix-daily", targetEl, {
+      coverUrl: collage[0],
+      coverUrls: collage,
+      placeholderIcon: "album",
+      circular: false,
+      alt: "Микс дня",
+    });
+
+    expect(store.activeFlight?.direction).toBe("expand");
+    expect(store.activeFlight?.meta.coverUrls).toEqual(collage);
+    store.completeFlight(store.activeFlight!.id);
+
+    // Имитируем минимальное DOM-окружение для проверки обратного полёта (collapse).
+    const prevDocument = globalThis.document;
+    const prevWindow = globalThis.window;
+    const prevCss = globalThis.CSS;
+    try {
+      (globalThis as unknown as { CSS: { escape: (s: string) => string } }).CSS = {
+        escape: (s: string) => s,
+      };
+      (globalThis as unknown as { window: unknown }).window = {
+        innerWidth: 1920,
+        innerHeight: 1080,
+        matchMedia: () => ({ matches: false }),
+        getComputedStyle: () => ({
+          borderRadius: "12px",
+          overflowX: "visible",
+          overflowY: "visible",
+        }),
+      };
+      (globalThis as unknown as { document: unknown }).document = {
+        documentElement: {},
+        querySelector: () => sourceEl,
+      };
+
+      const started = store.startReturnFlight("release:mix:mix-daily");
+      expect(started).toBe(true);
+      expect(store.activeFlight?.direction).toBe("collapse");
+      expect(store.activeFlight?.meta.coverUrls).toEqual(collage);
+    } finally {
+      (globalThis as unknown as { document: unknown }).document = prevDocument;
+      (globalThis as unknown as { window: unknown }).window = prevWindow;
+      (globalThis as unknown as { CSS: unknown }).CSS = prevCss;
+      cleanup();
+    }
+  });
+
+  it("falls back to pending source coverUrls when target omits or passes empty coverUrls", () => {
+    const store = new HeroTransitionStore();
+    const sourceEl = makeMockElement({ left: 24, top: 80, width: 220, height: 220 });
+    const targetEl = makeMockElement({ left: 180, top: 140, width: 256, height: 256 });
+    const collage = ["cover://a", "cover://b", "cover://c", "cover://d"];
+
+    store.captureSource("release:mix:mix-weekly", sourceEl, {
+      coverUrl: collage[0],
+      coverUrls: collage,
+      alt: "Открытия недели",
+    });
+
+    const cleanup = store.registerTarget("release:mix:mix-weekly", targetEl, {
+      coverUrl: collage[0],
+      coverUrls: [],
+      alt: "Открытия недели",
+    });
+
+    expect(store.activeFlight?.meta.coverUrls).toEqual(collage);
+    cleanup();
+  });
 });
