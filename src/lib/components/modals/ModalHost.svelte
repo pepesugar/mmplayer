@@ -73,7 +73,7 @@
       tabindex="-1"
     >
       <!-- Top bar: Back (if stack > 1) and Close -->
-      <div class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between p-4">
+      <div class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between p-3">
         <div class="pointer-events-auto">
           {#if modalStore.canGoBack}
             <button

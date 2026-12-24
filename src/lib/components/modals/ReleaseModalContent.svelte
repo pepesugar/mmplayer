@@ -59,7 +59,7 @@
 </script>
 
 {#if release}
-  <div class="grid h-full grid-cols-1 gap-6 p-7 pt-14 md:grid-cols-[310px_minmax(0,1fr)]">
+  <div class="grid h-full grid-cols-1 gap-6 px-6 pb-6 pt-18 md:grid-cols-[310px_minmax(0,1fr)]">
     <!-- Left Column: Cover + Info + Play/Shuffle -->
     <div class="flex flex-col items-center text-center">
       <div
@@ -249,7 +249,7 @@
       <div
         id="release-tab-panel"
         role="tabpanel"
-        class="flex min-h-0 flex-1 flex-col overflow-y-auto pr-2"
+        class="flex min-h-0 flex-1 flex-col overflow-y-auto pr-3"
         onscroll={(e) => trackWindow.maybeExpand(e.currentTarget, release.tracks.length)}
       >
         {#if isFavorites && activeTab === "albums"}

@@ -500,7 +500,7 @@
     >
       <!-- Header -->
       <div
-        class="flex shrink-0 items-center justify-between gap-4 border-b px-6 py-4"
+        class="flex shrink-0 items-center justify-between gap-4 border-b py-3 pl-6 pr-3"
         style="border-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 65%, transparent);"
       >
         <div class="flex min-w-0 items-baseline gap-2.5">

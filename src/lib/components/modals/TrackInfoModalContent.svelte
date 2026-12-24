@@ -94,7 +94,7 @@
   }
 </script>
 
-<div class="h-full overflow-y-auto p-7 pt-14">
+<div class="h-full overflow-y-auto px-6 pb-6 pt-18">
   <div class="mx-auto flex max-w-5xl flex-col gap-6">
     {#snippet chip(text: string, tone: "normal" | "error" = "normal")}
       <span

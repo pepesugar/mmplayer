@@ -94,7 +94,7 @@
       aria-label="Добавить в плейлист"
       tabindex="-1"
     >
-      <div class="mb-2 flex items-center justify-between pl-3 pr-2 pt-3">
+      <div class="mb-2 flex items-center justify-between pl-4 pr-3 pt-3">
         <span class="text-sm font-medium" style="color: var(--md-sys-color-on-surface);">
           Добавить в плейлист
         </span>
@@ -105,7 +105,7 @@
           onclick={() => playlistMenuStore.close()}
           aria-label="Закрыть"
         >
-          <Icon name="close" size={18} />
+          <Icon name="close" size={20} />
         </button>
       </div>
 
