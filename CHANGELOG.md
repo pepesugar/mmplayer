@@ -2,6 +2,14 @@
 
 Все значимые изменения проекта MMPlayer документируются в этом файле.
 
+## 9.0.2 — 2026-12-24
+
+### Исправлено
+- **Модальные окна и кнопки закрытия (`ModalHost.svelte`, `ReleaseModalContent.svelte`, `ArtistModalContent.svelte`, `TrackInfoModalContent.svelte`, `SettingsModalContent.svelte`, `QueuePanel.svelte`, `AudioPanel.svelte`, `AddToPlaylistMenu.svelte`):** кнопка закрытия (`×`) во всех всплывающих окнах сдвинута ближе к верхнему правому углу и выровнена по единым отступам (`12px` сверху и справа, `40×40`, радиус `button-small`, иконка `20px`); у содержимого модалок увеличен верхний отступ (`pt-14` → `pt-18`) и правый зазор списков треков (`pr-2` → `pr-3`), чтобы активный трек и скроллбар не наплывали на крестик и край списка.
+- **Автоскрытие полос прокрутки (`src/lib/utils/autoScrollbars.ts`, `src/lib/utils/autoScrollbars.test.ts`, `src/routes/+layout.svelte`, `src/app.css`):** скроллбары теперь скрыты в покое (`transparent`) и появляются только при наведении на прокручиваемую область или при активной прокрутке (`data-scrolling="true"` с автоскрытием через 900 мс), без сдвига вёрстки. Покрыто юнит-тестами.
+- **Фокус поля поиска и текстовых инпутов (`src/app.css`, `src/lib/components/layout/Header.svelte`):** убрана прямоугольная внешняя рамка `outline` у текстовых/числовых полей ввода; текстовый курсор (`caret-color`) окрашен в `var(--md-sys-color-primary)` (цвет активного акцента обложки или дефолтный акцент темы при его отсутствии). Клавиатурный `:focus-visible` сохранён для кнопок, табов, ползунков и списков.
+- **Мерцание обложек-коллажей миксов (`src/lib/stores/hero.svelte.ts`, `src/lib/stores/hero.test.ts`, `src/lib/components/ui/CoverArt.svelte`):** в `HeroTransitionStore.registerTarget` при слиянии `mergedMeta` терялось поле `coverUrls`, из-за чего во время hero-полёта открытия и закрытия модалки микса (и других коллажей) отображалась только первая обложка вместо сетки 2×2; поле `coverUrls` сохраняется в обоих направлениях (expand и collapse) с фолбэком на источник, а в `CoverArt` для `loading="eager"` включено синхронное декодирование (`decoding="sync"`). Покрыто юнит-тестами.
+
 ## 9.0.1 — 2026-12-23
 
 ### Добавлено
