@@ -682,8 +682,8 @@
   <!-- Floating drag ghost following cursor -->
   {#if drag?.active}
     <div
-      class="pointer-events-none fixed z-50 flex max-w-[280px] items-center gap-2.5 rounded-[var(--md-sys-shape-card)] border px-3 py-2 shadow-xl backdrop-blur-md"
-      style="left: {drag.pointerX + 14}px; top: {drag.pointerY + 12}px; background-color: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 88%, transparent); border-color: color-mix(in srgb, var(--md-sys-color-primary) 55%, transparent); color: var(--md-sys-color-primary);"
+      class="pointer-events-none fixed z-50 flex max-w-[280px] items-center gap-2.5 rounded-[var(--md-sys-shape-card)] px-3 py-2 shadow-xl backdrop-blur-md"
+      style="left: {drag.pointerX + 14}px; top: {drag.pointerY + 12}px; background-color: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 88%, transparent); color: var(--md-sys-color-primary);"
     >
       {#if drag.coverUrl}
         <img
