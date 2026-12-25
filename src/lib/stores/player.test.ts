@@ -397,3 +397,86 @@ describe("PlayerStore progress scrubbing & seek guard", () => {
     }
   });
 });
+
+describe("PlayerStore fullscreen lyrics auto-visibility & manual toggle", () => {
+  it("hides lyrics column by default when track has no lyrics, allows manual toggle to inspect placeholder, and resets to auto on track change", async () => {
+    const [trackWithLyrics, trackWithoutLyrics, trackFailedLyrics] = INITIAL_TRACKS;
+    const lyricsSpy = vi
+      .spyOn(api, "getTrackLyrics")
+      .mockImplementation(async (trackId) => {
+        if (trackId === trackWithLyrics.id) {
+          return {
+            trackId,
+            source: "lrc",
+            isSynced: true,
+            lines: [{ timeMs: 0, text: "Hello world" }],
+          };
+        }
+        if (trackId === trackFailedLyrics.id) {
+          throw new Error("disk read error");
+        }
+        return null;
+      });
+    const audioInfoSpy = vi
+      .spyOn(api, "getTrackAudioInfo")
+      .mockResolvedValue(null);
+
+    const store = new PlayerStore();
+    try {
+      // 1. Трек без текста — колонка по умолчанию скрыта (обложка по центру).
+      store.playTracks(
+        [trackWithoutLyrics, trackWithLyrics, trackFailedLyrics],
+        0
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(store.hasCurrentLyrics).toBe(false);
+      expect(store.lyricsVisible).toBe(false);
+
+      // 2. Пользователь вручную нажимает «Тт» — открывается колонка с заглушкой.
+      store.toggleLyricsVisibility();
+      expect(store.lyricsVisible).toBe(true);
+
+      // Повторное нажатие снова скрывает заглушку.
+      store.toggleLyricsVisibility();
+      expect(store.lyricsVisible).toBe(false);
+
+      // Снова открываем заглушку вручную и переключаем на трек с текстом.
+      store.toggleLyricsVisibility();
+      expect(store.lyricsVisible).toBe(true);
+
+      // 3. Переключение на трек с текстом — авто-режим показывает текст.
+      store.next();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(store.hasCurrentLyrics).toBe(true);
+      expect(store.lyricsVisible).toBe(true);
+
+      // Пользователь вручную скрывает текст на текущем треке.
+      store.toggleLyricsVisibility();
+      expect(store.lyricsVisible).toBe(false);
+
+      // 4. Переключение на трек с ошибкой чтения текста — остаётся скрыто (авто-режим).
+      store.next();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(store.hasCurrentLyrics).toBe(false);
+      expect(store.lyricsVisible).toBe(false);
+
+      // Открываем заглушку вручную на треке с ошибкой, затем возвращаемся к треку без текста:
+      // ручной оверрайд сбрасывается и пустая колонка снова скрывается автоматически.
+      store.toggleLyricsVisibility();
+      expect(store.lyricsVisible).toBe(true);
+
+      store.playQueueIndex(0);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(store.hasCurrentLyrics).toBe(false);
+      expect(store.lyricsVisible).toBe(false);
+    } finally {
+      lyricsSpy.mockRestore();
+      audioInfoSpy.mockRestore();
+      store.destroy();
+    }
+  });
+});

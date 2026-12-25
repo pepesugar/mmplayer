@@ -76,9 +76,11 @@ export class PlayerStore {
   osFullscreen = $state<boolean>(false);
   audioPanelOpen = $state<boolean>(false);
   queueOpen = $state<boolean>(false);
-  lyricsVisible = $state<boolean>(true);
   currentLyrics = $state<TrackLyrics | null>(null);
   currentAudioInfo = $state<TrackAudioInfo | null>(null);
+  private lyricsTrackId = $state<number | null>(null);
+  private lyricsManualOverride = $state<boolean | null>(null);
+  private pendingLyricsVisibleFallback = $state<boolean>(false);
 
   private timerId: ReturnType<typeof setInterval> | null = null;
   private unlisteners: Array<() => void> = [];
@@ -117,6 +119,25 @@ export class PlayerStore {
   );
 
   effectiveVolume = $derived(this.isMuted ? 0 : this.volume);
+
+  hasCurrentLyrics = $derived<boolean>(
+    Boolean(this.currentLyrics && this.currentLyrics.lines.length > 0)
+  );
+
+  /**
+   * Видимость правой колонки с текстом в полноэкранном плеере:
+   * - ручное нажатие «Тт» фиксирует состояние только для текущего трека;
+   * - по умолчанию колонка открыта, если у трека есть текст, и скрыта (обложка по центру),
+   *   если текста нет или его не удалось загрузить;
+   * - пока текст нового трека загружается, удерживается предыдущее состояние без мигания.
+   */
+  lyricsVisible = $derived<boolean>(
+    this.lyricsManualOverride !== null
+      ? this.lyricsManualOverride
+      : this.currentTrackId !== null && this.lyricsTrackId === this.currentTrackId
+        ? this.hasCurrentLyrics
+        : this.pendingLyricsVisibleFallback
+  );
 
   async init(): Promise<void> {
     if (!isTauriRuntime()) return;
@@ -756,6 +777,10 @@ export class PlayerStore {
     this.cancelScrub();
     this._lastStepHint = null;
     this.lastActivatedTrackId = null;
+    this.currentLyrics = null;
+    this.lyricsTrackId = null;
+    this.lyricsManualOverride = null;
+    this.pendingLyricsVisibleFallback = false;
     this.queueIds = [];
     this.queueIndex = -1;
     this.activeTrackId = null;
@@ -803,7 +828,7 @@ export class PlayerStore {
   }
 
   toggleLyricsVisibility(): void {
-    this.lyricsVisible = !this.lyricsVisible;
+    this.lyricsManualOverride = !this.lyricsVisible;
   }
 
   private onTrackActivated(trackId: number): void {
@@ -811,6 +836,9 @@ export class PlayerStore {
     this.lastActivatedTrackId = trackId;
     this.prefetchNextTrackCover();
     if (alreadyActivated) return;
+
+    this.pendingLyricsVisibleFallback = this.lyricsVisible;
+    this.lyricsManualOverride = null;
 
     const track = libraryStore.getTrackById(trackId);
     if (track) {
@@ -840,9 +868,15 @@ export class PlayerStore {
   }
 
   private async loadLyrics(trackId: number): Promise<void> {
-    const lyrics = await api.getTrackLyrics(trackId);
+    let lyrics: TrackLyrics | null = null;
+    try {
+      lyrics = await api.getTrackLyrics(trackId);
+    } catch {
+      lyrics = null;
+    }
     if (this.currentTrackId === trackId) {
       this.currentLyrics = lyrics;
+      this.lyricsTrackId = trackId;
     }
   }
 

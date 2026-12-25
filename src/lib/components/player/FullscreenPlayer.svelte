@@ -707,6 +707,7 @@
           onclick={() => playerStore.toggleLyricsVisibility()}
           title={playerStore.lyricsVisible ? "Скрыть текст песни" : "Показать текст песни"}
           aria-label="Переключить отображение текста песни"
+          aria-pressed={playerStore.lyricsVisible}
         >
           Тт
         </button>
