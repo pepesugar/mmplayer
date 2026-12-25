@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { ModalStore, shouldHideModalTopBar } from "./modal.svelte";
 
+const svelteSources = import.meta.glob<string>("/src/**/*.svelte", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+});
+
 describe("ModalStore", () => {
   it("replaces modal content via stack and supports back navigation", () => {
     const store = new ModalStore();
@@ -99,5 +105,30 @@ describe("ModalStore", () => {
 
     // Внутренний список ниже шапки (Релиз / Исполнитель): top ниже 56px от диалога.
     expect(shouldHideModalTopBar(240, 172, 100)).toBe(false);
+  });
+
+  it("renders every close (×) button across the app without resting background shape, showing shape only on hover", () => {
+    let closeButtonsChecked = 0;
+
+    for (const [file, source] of Object.entries(svelteSources)) {
+      const buttonMatches = source.matchAll(/<button\b[\s\S]*?<\/button>/g);
+      for (const match of buttonMatches) {
+        const block = match[0];
+        if (!block.includes('<Icon name="close"')) continue;
+        closeButtonsChecked += 1;
+        // Кнопка крестика не должна иметь постоянного фонового контейнера в покое.
+        expect(
+          block,
+          `Close button in ${file} must not have resting background-color`
+        ).not.toMatch(/style="[^"]*background-color\s*:/);
+        // При наведении форма/подсветка должна появляться.
+        expect(
+          block,
+          `Close button in ${file} must show hover background shape`
+        ).toMatch(/hover:bg-/);
+      }
+    }
+
+    expect(closeButtonsChecked).toBeGreaterThanOrEqual(10);
   });
 });

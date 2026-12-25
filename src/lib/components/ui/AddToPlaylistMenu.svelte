@@ -169,8 +169,8 @@
         </div>
         <button
           type="button"
-          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
-          style="background-color: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface);"
+          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--md-sys-shape-button-small)] bg-transparent transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+          style="color: var(--md-sys-color-on-surface);"
           onclick={() => playlistMenuStore.close()}
           aria-label="Закрыть"
         >
