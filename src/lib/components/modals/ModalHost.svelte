@@ -95,16 +95,15 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="fixed inset-0 z-40 flex items-center justify-center p-6"
-    style="background-color: color-mix(in srgb, var(--md-sys-color-scrim) 64%, transparent); backdrop-filter: blur(3px);"
+    class="modal-scrim fixed inset-0 z-40 flex items-center justify-center p-6"
+    style="backdrop-filter: blur(3px);"
     in:fade={{ duration: 200 }}
     out:fade={{ duration: 160 }}
     onclick={() => modalStore.close()}
   >
     <div
       bind:this={dialogEl}
-      class="relative flex h-[min(78vh,680px)] w-[min(92vw,960px)] flex-col overflow-hidden rounded-[var(--md-sys-shape-dialog)] border shadow-2xl"
-      style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
+      class="modal-surface relative flex h-[min(78vh,680px)] w-[min(92vw,960px)] flex-col overflow-hidden rounded-[var(--md-sys-shape-dialog)] border shadow-2xl"
       in:dialogIn
       out:dialogOut
       onclick={(e) => e.stopPropagation()}
@@ -179,3 +178,19 @@
     </div>
   </div>
 {/if}
+
+<style>
+  .modal-scrim {
+    background-color: color-mix(in srgb, var(--md-sys-color-scrim) 64%, transparent);
+  }
+  .modal-surface {
+    background-color: var(--md-sys-color-surface-container);
+    border-color: var(--md-sys-color-outline-variant);
+  }
+  :global([data-theme="oled"]) .modal-scrim {
+    background-color: color-mix(in srgb, var(--md-sys-color-scrim) 78%, transparent);
+  }
+  :global([data-theme="oled"]) .modal-surface {
+    border-color: rgba(255, 255, 255, 0.13);
+  }
+</style>

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { api } from "$lib/api/client";
 import { INITIAL_TRACKS } from "$lib/api/mockData";
 import { PlayerStore } from "./player.svelte";
 
@@ -154,6 +155,41 @@ describe("PlayerStore queue management", () => {
       expect(store.playbackState).toBe("playing");
       expect(store.positionMs).toBe(0);
     } finally {
+      store.destroy();
+    }
+  });
+});
+
+describe("PlayerStore borderless OS fullscreen mode", () => {
+  it("enters, toggles, exits OS fullscreen and always exits when collapsing fullscreen player", async () => {
+    const spy = vi
+      .spyOn(api, "setWindowFullscreen")
+      .mockImplementation(async (enabled) => enabled);
+    const store = new PlayerStore();
+    try {
+      store.playTracks([INITIAL_TRACKS[0]], 0);
+      store.openFullscreen();
+      expect(store.fullscreenOpen).toBe(true);
+      expect(store.osFullscreen).toBe(false);
+
+      await store.enterOsFullscreen();
+      expect(store.osFullscreen).toBe(true);
+      expect(spy).toHaveBeenCalledWith(true);
+
+      await store.toggleOsFullscreen();
+      expect(store.osFullscreen).toBe(false);
+      expect(spy).toHaveBeenCalledWith(false);
+
+      await store.toggleOsFullscreen();
+      expect(store.osFullscreen).toBe(true);
+
+      // Closing the fullscreen player must automatically exit OS fullscreen
+      store.closeFullscreen();
+      expect(store.fullscreenOpen).toBe(false);
+      expect(store.osFullscreen).toBe(false);
+      expect(spy).toHaveBeenLastCalledWith(false);
+    } finally {
+      spy.mockRestore();
       store.destroy();
     }
   });

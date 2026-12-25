@@ -68,6 +68,8 @@ export class PlayerStore {
   isScrubbing = $state<boolean>(false);
 
   fullscreenOpen = $state<boolean>(false);
+  /** Настоящий безрамочный полноэкранный режим окна ОС (скрывает шапку Windows). */
+  osFullscreen = $state<boolean>(false);
   audioPanelOpen = $state<boolean>(false);
   queueOpen = $state<boolean>(false);
   lyricsVisible = $state<boolean>(true);
@@ -530,8 +532,38 @@ export class PlayerStore {
     this.fullscreenOpen = true;
   }
 
+  async enterOsFullscreen(): Promise<void> {
+    if (!this.fullscreenOpen) {
+      if (!this.currentTrack) return;
+      this.fullscreenOpen = true;
+    }
+    if (this.osFullscreen) return;
+    this.osFullscreen = true;
+    const actual = await api.setWindowFullscreen(true);
+    this.osFullscreen = actual;
+  }
+
+  async exitOsFullscreen(): Promise<void> {
+    if (!this.osFullscreen) return;
+    this.osFullscreen = false;
+    await api.setWindowFullscreen(false);
+  }
+
+  async toggleOsFullscreen(): Promise<void> {
+    if (this.osFullscreen) {
+      await this.exitOsFullscreen();
+    } else {
+      await this.enterOsFullscreen();
+    }
+  }
+
   closeFullscreen(): void {
-    if (this.fullscreenOpen && this.currentTrack) {
+    const wasOsFullscreen = this.osFullscreen;
+    if (wasOsFullscreen) {
+      this.osFullscreen = false;
+      void api.setWindowFullscreen(false);
+    }
+    if (this.fullscreenOpen && this.currentTrack && !wasOsFullscreen) {
       heroStore.startReturnFlight("player:fullscreen", {
         coverUrl: this.currentTrack.albumCoverUrl,
         placeholderIcon: "album",
