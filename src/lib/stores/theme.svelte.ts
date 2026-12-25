@@ -156,8 +156,25 @@ export class ThemeStore {
         return resolved;
       }
 
-      const extractedPalette = await extractPaletteFromCoverUrl(coverUrl);
-      if (seq !== this.seedRequestSeq) {
+      const controller = new AbortController();
+      this.activeExtractionAbort = controller;
+
+      let extractedPalette: string[] | null;
+      try {
+        extractedPalette = await extractPaletteFromCoverUrl(
+          coverUrl,
+          undefined,
+          { signal: controller.signal }
+        );
+      } catch {
+        extractedPalette = null;
+      } finally {
+        if (this.activeExtractionAbort === controller) {
+          this.activeExtractionAbort = null;
+        }
+      }
+
+      if (seq !== this.seedRequestSeq || controller.signal.aborted) {
         return this.seedHex;
       }
 

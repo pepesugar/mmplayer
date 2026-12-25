@@ -326,4 +326,74 @@ describe("PlayerStore progress scrubbing & seek guard", () => {
       store.destroy();
     }
   });
+
+  it("ignores stale playback-progress ticks from the previous track after queue switches", () => {
+    const lyricsSpy = vi
+      .spyOn(api, "getTrackLyrics")
+      .mockResolvedValue(null);
+    const audioInfoSpy = vi
+      .spyOn(api, "getTrackAudioInfo")
+      .mockResolvedValue(null);
+    const store = new PlayerStore();
+    try {
+      const [first, second, third] = INITIAL_TRACKS;
+      store.applyQueueSnapshot({
+        trackIds: [first.id, second.id, third.id],
+        currentIndex: 0,
+        shuffle: false,
+        repeat: "off",
+        revision: 1,
+      });
+      store.applyPlaybackProgress(
+        {
+          trackId: first.id,
+          positionMs: 12_000,
+          durationMs: first.durationMs,
+        },
+        1_000
+      );
+      expect(store.activeTrackId).toBe(first.id);
+      expect(store.positionMs).toBe(12_000);
+
+      // Бэкенд переключил очередь на второй трек (queue-changed пришёл до завершения Decoder::open)
+      store.applyQueueSnapshot({
+        trackIds: [first.id, second.id, third.id],
+        currentIndex: 1,
+        shuffle: false,
+        repeat: "off",
+        revision: 2,
+      });
+      expect(store.activeTrackId).toBe(second.id);
+      expect(store.positionMs).toBe(0);
+      expect(lyricsSpy).toHaveBeenLastCalledWith(second.id);
+
+      // Запоздавший тик прогресса от первого трека НЕ должен откатывать activeTrackId и позицию назад
+      store.applyPlaybackProgress(
+        {
+          trackId: first.id,
+          positionMs: 12_100,
+          durationMs: first.durationMs,
+        },
+        1_100
+      );
+      expect(store.activeTrackId).toBe(second.id);
+      expect(store.positionMs).toBe(0);
+
+      // Прогресс от актуального второго трека принимается нормально
+      store.applyPlaybackProgress(
+        {
+          trackId: second.id,
+          positionMs: 350,
+          durationMs: second.durationMs,
+        },
+        1_200
+      );
+      expect(store.activeTrackId).toBe(second.id);
+      expect(store.positionMs).toBe(350);
+    } finally {
+      lyricsSpy.mockRestore();
+      audioInfoSpy.mockRestore();
+      store.destroy();
+    }
+  });
 });
