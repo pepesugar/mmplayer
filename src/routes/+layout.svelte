@@ -11,6 +11,7 @@
     shouldAllowNativeContextMenu,
     trackMenuStore,
   } from "$lib/stores/trackMenu.svelte";
+  import { initAutoScrollbars } from "$lib/utils/autoScrollbars";
   import type { Snippet } from "svelte";
 
   interface Props {
@@ -21,11 +22,13 @@
 
   $effect(() => {
     const cleanupTheme = themeStore.init();
+    const cleanupScrollbars = initAutoScrollbars();
     void dspStore.init();
     void libraryStore.init();
     void playerStore.init();
     return () => {
       cleanupTheme();
+      cleanupScrollbars();
       libraryStore.destroy();
       playerStore.destroy();
     };
@@ -42,8 +45,8 @@
 
   function handleKeydown(event: KeyboardEvent) {
     if (event.key === "Escape") {
-      if (playlistEditStore.renameFor !== null) {
-        playlistEditStore.closeRename();
+      if (playlistEditStore.editor !== null) {
+        playlistEditStore.closeEditor();
       } else if (playlistEditStore.confirmDeleteFor !== null) {
         playlistEditStore.closeDelete();
       } else if (trackMenuStore.isOpen) {

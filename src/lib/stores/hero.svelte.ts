@@ -195,6 +195,10 @@ export class HeroTransitionStore {
       if (toRect.width > 0 && toRect.height > 0) {
         const mergedMeta: HeroCoverMeta = {
           coverUrl: meta.coverUrl ?? pending.meta.coverUrl,
+          coverUrls:
+            meta.coverUrls && meta.coverUrls.length > 0
+              ? meta.coverUrls
+              : pending.meta.coverUrls,
           placeholderIcon: meta.placeholderIcon ?? pending.meta.placeholderIcon,
           circular: meta.circular ?? pending.meta.circular,
           alt: meta.alt ?? pending.meta.alt,

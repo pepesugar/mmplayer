@@ -1,6 +1,6 @@
 -- ============================================================================
 -- MMPlayer — схема базы данных (SQLite 3 + FTS5)
--- Версия схемы: 7 (таблица schema_version)
+-- Версия схемы: 8 (таблица schema_version)
 -- ----------------------------------------------------------------------------
 -- Назначение: единый инициализирующий скрипт для локальной БД фонотеки.
 -- Исполняется Rust-бэкендом (rusqlite) при первом запуске и при миграциях
@@ -52,6 +52,9 @@ VALUES (6, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
 
 INSERT OR IGNORE INTO schema_version(version, applied_at)
 VALUES (7, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+
+INSERT OR IGNORE INTO schema_version(version, applied_at)
+VALUES (8, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
 
 -- ----------------------------------------------------------------------------
 -- Папки фонотеки (мониторятся watcher'ом notify)
@@ -185,14 +188,15 @@ CREATE TABLE IF NOT EXISTS lyrics (
 --   system_key — системный идентификатор (например, 'favorites'), NULL для ручных
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS playlists (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    system_key TEXT UNIQUE,
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    description TEXT NOT NULL DEFAULT '',
+    system_key  TEXT UNIQUE,
     -- Пользовательская обложка плейлиста: абсолютный путь к копии изображения
     -- внутри каталога covers (app_data_dir/covers/playlists); NULL — коллаж из треков.
-    cover_path TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    cover_path  TEXT,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS playlist_tracks (

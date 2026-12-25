@@ -51,7 +51,7 @@
 </script>
 
 {#if artist}
-  <div class="grid h-full grid-cols-1 gap-6 p-7 pt-14 md:grid-cols-[300px_minmax(0,1fr)]">
+  <div class="grid h-full grid-cols-1 gap-6 px-6 pb-6 pt-18 md:grid-cols-[300px_minmax(0,1fr)]">
     <!-- Left Column: Circular Avatar + Artist Info + Play/Shuffle -->
     <div class="flex flex-col items-center text-center">
       <div
@@ -158,7 +158,7 @@
       <div
         id="artist-tab-panel"
         role="tabpanel"
-        class="min-h-0 flex-1 overflow-y-auto pr-2"
+        class="min-h-0 flex-1 overflow-y-auto pr-3"
         onscroll={(e) => trackWindow.maybeExpand(e.currentTarget, tracks.length)}
       >
         {#if activeTab === "tracks"}

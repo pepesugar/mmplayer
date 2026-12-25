@@ -89,10 +89,10 @@ mmplayer/
 │   │   │   ├── player/         # FullscreenPlayer и AudioPanel (Crossfade + 10-band EQ)
 │   │   │   ├── ui/             # Icon (морфинг play/pause), CoverArt (коллаж 2×2), MediaCard, HeroCoverOverlay, ViewModeMenu, AddToPlaylistMenu, TrackContextMenu
 │   │   │   └── views/          # HomeView, TracksView (виртуализация + переход к текущему треку), AlbumsView, ArtistsView
-│   │   ├── stores/             # Реактивные сторы (Svelte 5 runes): library, player, theme, modal, dsp, hero, playlistMenu, trackMenu
+│   │   ├── stores/             # Реактивные сторы (Svelte 5 runes) и их тесты: library, player, theme, modal, dsp, hero, playlistMenu (+ playlistMenu.test.ts), playlistEdit (+ playlistEdit.test.ts), trackMenu
 │   │   ├── theme/              # Генератор M3 HCT-палитры (@material/material-color-utilities) и извлечение акцента из обложек (coverAccent)
 │   │   ├── types/              # Строгие TypeScript-модели фонотеки, плеера и DSP
-│   │   └── utils/              # Форматирование длительности, склонения, синхронизация текста, M3-анимации (motion), хелперы виртуализации (virtualTracks)
+│   │   └── utils/              # Форматирование длительности, склонения, синхронизация текста, M3-анимации (motion), автоскрытие скроллбаров (autoScrollbars), хелперы виртуализации (virtualTracks)
 │   └── routes/                 # Корневой layout и главная страница SPA
 ├── static/
 │   └── fonts/                  # Локальный шрифт material-symbols-rounded.woff2

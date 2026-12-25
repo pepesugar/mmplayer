@@ -103,11 +103,13 @@ export async function toggleFavoriteAlbum(albumId: number): Promise<boolean> {
 
 export async function createPlaylist(
   name: string,
-  initialTrackId?: number
+  initialTrackId?: number,
+  description?: string
 ): Promise<PlaylistItem> {
   return invoke<PlaylistItem>("create_playlist", {
     name,
     initialTrackId: initialTrackId ?? null,
+    description: description ?? null,
   });
 }
 
@@ -134,6 +136,22 @@ export async function renamePlaylist(
   newName: string
 ): Promise<void> {
   await invoke<void>("rename_playlist", { playlistId, newName });
+}
+
+export async function updatePlaylist(
+  playlistId: number,
+  name: string,
+  description: string
+): Promise<PlaylistItem> {
+  return invoke<PlaylistItem>("update_playlist", {
+    playlistId,
+    name,
+    description,
+  });
+}
+
+export async function readCoverImagePreview(imagePath: string): Promise<string> {
+  return invoke<string>("read_cover_image_preview", { imagePath });
 }
 
 export async function setPlaylistCover(

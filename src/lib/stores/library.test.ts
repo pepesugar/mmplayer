@@ -485,4 +485,52 @@ describe("LibraryStore", () => {
     expect(store.error).toBe("диалог упал");
     spy.mockRestore();
   });
+
+  it("creates and updates playlist details (name, description, cover) with validation", async () => {
+    const store = new LibraryStore();
+
+    const emptyRes = await store.createPlaylistWithDetails({ name: "   " });
+    expect(emptyRes.playlist).toBeNull();
+    expect(emptyRes.error).toBeTruthy();
+
+    const createdRes = await store.createPlaylistWithDetails({
+      name: "  Ночная дорога  ",
+      description: "  Спокойный синтвейв  ",
+      coverImagePath: "C:\\covers\\night.jpg",
+      coverPreviewUrl: "data:image/jpeg;base64,AAAA",
+    });
+    expect(createdRes.error).toBeNull();
+    expect(createdRes.playlist).not.toBeNull();
+    const created = createdRes.playlist!;
+    expect(created.name).toBe("Ночная дорога");
+    expect(created.description).toBe("Спокойный синтвейв");
+    expect(created.customCoverUrl).toBe("data:image/jpeg;base64,AAAA");
+    expect(created.coverUrl).toBe("data:image/jpeg;base64,AAAA");
+
+    // Дубликат имени без учёта регистра отклоняется.
+    const dupRes = await store.createPlaylistWithDetails({ name: "ночная дорога" });
+    expect(dupRes.playlist).toBeNull();
+    expect(dupRes.error).toContain("уже существует");
+
+    // Редактирование названия, описания и сброс обложки.
+    const editRes = await store.updatePlaylistDetails(created.id, {
+      name: "Утренний кофе",
+      description: "Лёгкий джаз",
+      coverAction: "clear",
+    });
+    expect(editRes).toEqual({ ok: true, error: null });
+    const updated = store.playlists.find((p) => p.id === created.id)!;
+    expect(updated.name).toBe("Утренний кофе");
+    expect(updated.description).toBe("Лёгкий джаз");
+    expect(updated.customCoverUrl).toBeNull();
+
+    // Системное «Избранное» редактировать нельзя.
+    const fav = store.playlists.find((p) => p.isFavorites)!;
+    const favRes = await store.updatePlaylistDetails(fav.id, {
+      name: "Другое",
+      description: "",
+      coverAction: "keep",
+    });
+    expect(favRes.ok).toBe(false);
+  });
 });

@@ -60,6 +60,16 @@ export const api = {
     return typeof selected === "string" ? selected : null;
   },
 
+  /** Прочитать локальный файл обложки как data-URL для предпросмотра в окне редактора. */
+  async readCoverImagePreview(imagePath: string): Promise<string | null> {
+    if (!isTauriRuntime()) return imagePath;
+    try {
+      return await invoke<string>("read_cover_image_preview", { imagePath });
+    } catch {
+      return null;
+    }
+  },
+
   /** Сохранить плейлист в файл M3U8 (возвращает выбранный путь или null). */
   async pickM3uSavePath(playlistName: string): Promise<string | null> {
     if (!isTauriRuntime()) return null;

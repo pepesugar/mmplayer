@@ -23,6 +23,7 @@
   }: Props = $props();
 
   const tiles = $derived((coverUrls ?? []).filter(Boolean).slice(0, 4));
+  const decoding = $derived(loading === "eager" ? "sync" : "async");
   const zoomClass = $derived(
     hoverZoom ? "transition-transform duration-300 group-hover:scale-[1.04]" : ""
   );
@@ -36,7 +37,7 @@
         alt="{alt} {i + 1}"
         class="h-full w-full object-cover"
         {loading}
-        decoding="async"
+        {decoding}
         use:coverFallback={alt}
       />
     {/each}
@@ -48,7 +49,7 @@
       alt="{alt} 1"
       class="row-span-2 h-full w-full object-cover"
       {loading}
-      decoding="async"
+      {decoding}
       use:coverFallback={alt}
     />
     <img
@@ -56,7 +57,7 @@
       alt="{alt} 2"
       class="h-full w-full object-cover"
       {loading}
-      decoding="async"
+      {decoding}
       use:coverFallback={alt}
     />
     <img
@@ -64,7 +65,7 @@
       alt="{alt} 3"
       class="h-full w-full object-cover"
       {loading}
-      decoding="async"
+      {decoding}
       use:coverFallback={alt}
     />
   </div>
@@ -76,7 +77,7 @@
         alt="{alt} {i + 1}"
         class="h-full w-full object-cover"
         {loading}
-        decoding="async"
+        {decoding}
         use:coverFallback={alt}
       />
     {/each}
@@ -87,7 +88,7 @@
     {alt}
     class="h-full w-full object-cover {zoomClass}"
     {loading}
-    decoding="async"
+    {decoding}
     use:coverFallback={alt}
   />
 {:else if coverUrl}
@@ -96,7 +97,7 @@
     {alt}
     class="h-full w-full object-cover {zoomClass}"
     {loading}
-    decoding="async"
+    {decoding}
     use:coverFallback={alt}
   />
 {:else}

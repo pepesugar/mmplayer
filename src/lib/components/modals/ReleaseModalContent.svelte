@@ -59,7 +59,7 @@
 </script>
 
 {#if release}
-  <div class="grid h-full grid-cols-1 gap-6 p-7 pt-14 md:grid-cols-[310px_minmax(0,1fr)]">
+  <div class="grid h-full grid-cols-1 gap-6 px-6 pb-6 pt-18 md:grid-cols-[310px_minmax(0,1fr)]">
     <!-- Left Column: Cover + Info + Play/Shuffle -->
     <div class="flex flex-col items-center text-center">
       <div
@@ -75,18 +75,6 @@
           placeholderSize={64}
           loading="eager"
         />
-        {#if isEditablePlaylist}
-          <button
-            type="button"
-            class="absolute right-3 bottom-3 flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-corner-extra-small)] opacity-0 shadow-lg transition-all duration-200 group-hover:opacity-100"
-            style="background-color: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);"
-            onclick={(e) => playlistEditStore.open(release.id, e)}
-            title="Управление плейлистом"
-            aria-label="Управление плейлистом"
-          >
-            <Icon name="more_vert" size={19} />
-          </button>
-        {/if}
       </div>
 
       <div class="mt-4 flex w-full max-w-[270px] items-center justify-center gap-2">
@@ -249,7 +237,7 @@
       <div
         id="release-tab-panel"
         role="tabpanel"
-        class="flex min-h-0 flex-1 flex-col overflow-y-auto pr-2"
+        class="flex min-h-0 flex-1 flex-col overflow-y-auto pr-3"
         onscroll={(e) => trackWindow.maybeExpand(e.currentTarget, release.tracks.length)}
       >
         {#if isFavorites && activeTab === "albums"}

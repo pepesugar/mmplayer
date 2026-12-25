@@ -53,7 +53,7 @@
 
 {#if playerStore.audioPanelOpen}
   <div
-    class="fixed bottom-22 right-4 z-50 w-[min(94vw,430px)] origin-bottom-right rounded-[var(--md-sys-shape-dialog)] border p-5 shadow-2xl"
+    class="fixed bottom-22 right-4 z-50 w-[min(94vw,430px)] origin-bottom-right rounded-[var(--md-sys-shape-dialog)] border px-5 pb-5 pt-3 shadow-2xl"
     style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
     in:m3Popover={{ duration: 220, startScale: 0.93, y: 12 }}
     out:m3Popover={{ duration: 150, startScale: 0.95, y: 8 }}
@@ -62,7 +62,7 @@
     tabindex="-1"
   >
     <!-- Header -->
-    <div class="mb-4 flex items-center justify-between gap-2">
+    <div class="-mr-2 mb-4 flex items-center justify-between gap-2">
       <div class="flex items-center gap-2.5">
         <h3 class="text-base font-semibold" style="color: var(--md-sys-color-on-surface);">
           Аудио панель
@@ -84,12 +84,12 @@
 
       <button
         type="button"
-        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-corner-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         style="color: var(--md-sys-color-on-surface-variant);"
         onclick={() => playerStore.closeAudioPanel()}
         aria-label="Закрыть аудио панель"
       >
-        <Icon name="close" size={19} />
+        <Icon name="close" size={20} />
       </button>
     </div>
 

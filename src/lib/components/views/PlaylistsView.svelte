@@ -17,8 +17,6 @@
     gridWindow.reset(playlists.length);
   });
 
-  let newPlaylistName = $state("");
-  let creating = $state(false);
   let importing = $state(false);
 
   function playPlaylist(playlistId: string, shuffle: boolean) {
@@ -30,19 +28,6 @@
 
   function openPlaylist(playlistId: string) {
     modalStore.openRelease(playlistId, "playlist");
-  }
-
-  function submitCreate(event: SubmitEvent) {
-    event.preventDefault();
-    const name = newPlaylistName.trim();
-    if (!name || creating) return;
-    creating = true;
-    const created = libraryStore.createPlaylist(name);
-    if (created) {
-      newPlaylistName = "";
-      modalStore.openRelease(created.id, "playlist");
-    }
-    creating = false;
   }
 
   async function importPlaylist() {
@@ -72,6 +57,18 @@
       </span>
     </div>
 
+    <div class="flex items-center gap-2">
+      <!-- Создать плейлист -->
+      <button
+        type="button"
+        class="playlist-create-btn inline-flex h-10 items-center gap-2 rounded-[var(--md-sys-shape-button-small)] px-4 text-sm font-medium transition-colors"
+        onclick={() => playlistEditStore.openCreate()}
+        aria-label="Создать плейлист"
+      >
+        <Icon name="add" size={18} />
+        Создать
+      </button>
+
       <button
         type="button"
         class="flex h-10 items-center gap-1.5 rounded-[var(--md-sys-shape-button-small)] border px-4 text-sm font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
@@ -83,27 +80,7 @@
         <Icon name="file_upload" size={18} />
         Импорт
       </button>
-      <!-- Создать плейлист -->
-      <form onsubmit={submitCreate} class="flex items-center gap-2">
-      <input
-        type="text"
-        bind:value={newPlaylistName}
-        placeholder="Название плейлиста"
-        maxlength="80"
-        class="h-10 w-72 rounded-[var(--md-sys-shape-search)] border px-4 text-sm outline-none transition-colors placeholder:text-[var(--md-sys-color-on-surface-variant)]"
-        style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface);"
-        aria-label="Название нового плейлиста"
-      />
-      <button
-        type="submit"
-        class="inline-flex h-10 items-center gap-2 rounded-[var(--md-sys-shape-button-small)] px-4 text-sm font-medium transition-transform hover:scale-[1.02] active:scale-95 disabled:opacity-50"
-        style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
-        disabled={!newPlaylistName.trim() || creating}
-      >
-        <Icon name="add" size={18} />
-        Создать
-      </button>
-    </form>
+    </div>
   </div>
 
   <!-- Плашка результата импорта -->
@@ -136,7 +113,7 @@
       <Icon name="library_music" size={44} class="mb-3 opacity-50" />
       <p class="text-base font-medium">Плейлистов пока нет</p>
       <p class="mt-1 text-sm" style="color: var(--md-sys-color-on-surface-variant);">
-        Создайте первый плейлист с названием выше
+        Создайте или импортируйте первый плейлист
       </p>
     </div>
   {:else}
@@ -168,3 +145,15 @@
     </div>
   {/if}
 </div>
+
+<style>
+  .playlist-create-btn {
+    background-color: transparent;
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .playlist-create-btn:hover {
+    background-color: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+  }
+</style>

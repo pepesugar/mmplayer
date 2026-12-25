@@ -500,7 +500,7 @@
     >
       <!-- Header -->
       <div
-        class="flex shrink-0 items-center justify-between gap-4 border-b px-6 py-4"
+        class="flex shrink-0 items-center justify-between gap-4 border-b py-3 pl-6 pr-3"
         style="border-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 65%, transparent);"
       >
         <div class="flex min-w-0 items-baseline gap-2.5">
@@ -682,8 +682,8 @@
   <!-- Floating drag ghost following cursor -->
   {#if drag?.active}
     <div
-      class="pointer-events-none fixed z-50 flex max-w-[280px] items-center gap-2.5 rounded-[var(--md-sys-shape-card)] border px-3 py-2 shadow-xl backdrop-blur-md"
-      style="left: {drag.pointerX + 14}px; top: {drag.pointerY + 12}px; background-color: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 88%, transparent); border-color: color-mix(in srgb, var(--md-sys-color-primary) 55%, transparent); color: var(--md-sys-color-primary);"
+      class="pointer-events-none fixed z-50 flex max-w-[280px] items-center gap-2.5 rounded-[var(--md-sys-shape-card)] px-3 py-2 shadow-xl backdrop-blur-md"
+      style="left: {drag.pointerX + 14}px; top: {drag.pointerY + 12}px; background-color: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 88%, transparent); color: var(--md-sys-color-primary);"
     >
       {#if drag.coverUrl}
         <img

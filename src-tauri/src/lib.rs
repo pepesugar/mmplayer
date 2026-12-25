@@ -111,6 +111,8 @@ pub fn run() {
             commands::remove_track_from_playlist,
             commands::delete_playlist,
             commands::rename_playlist,
+            commands::update_playlist,
+            commands::read_cover_image_preview,
             commands::set_playlist_cover,
             commands::clear_playlist_cover,
             commands::export_playlist,

@@ -34,7 +34,8 @@
  *     а не как «магическое число» в компоненте.
  *
  * ═══════════════════ SEMANTIC ALIASES (роли → радиус) ═══════════════════
- *   menu            4    Контекстные меню, выпадающие списки (M3 menu)
+ *   menu            28   Контекстные меню, выпадающие списки — фидбек:
+ *                          скруглены как окна (dialog), без увеличения размеров
  *   snackbar        4    Тосты, снекбары, баннеры-уведомления
  *   text-field      4    Поля ввода (filled text field M3); обычные текстовые
  *                          инпуты в формах и диалогах (переименование, исключения)
@@ -86,7 +87,7 @@
   --md-sys-shape-corner-full: 9999px;      /* pill, avatar */
 
   /* ── Semantic aliases (использовать в компонентах THESE, не «сырые» ступени) ── */
-  --md-sys-shape-menu: var(--md-sys-shape-corner-extra-small);
+  --md-sys-shape-menu: var(--md-sys-shape-dialog); /* R6: фидбек — контекстные меню скруглены как окна, без увеличения размеров */
   --md-sys-shape-snackbar: var(--md-sys-shape-corner-extra-small);
   --md-sys-shape-text-field: var(--md-sys-shape-corner-extra-small);
   --md-sys-shape-search: var(--md-sys-shape-button-small); /* R6: фидбек — поиск «как кнопка дом», не 4px */

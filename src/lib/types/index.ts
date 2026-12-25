@@ -111,6 +111,7 @@ export interface QueueSnapshot {
 export interface PlaylistItem {
   id: number;
   name: string;
+  description?: string;
   isFavorites: boolean;
   trackIds: number[];
   /** Пользовательская обложка (путь внутри каталога covers) или null — коллаж из треков. */
@@ -230,6 +231,7 @@ export interface Playlist {
   /** SQLite playlists.id when backed by Rust DB. */
   dbId?: number;
   name: string;
+  description?: string;
   subtitle: string;
   coverUrl: string | null;
   /** Up to 4 unique real track cover URLs for 2×2 collage rendering. */
