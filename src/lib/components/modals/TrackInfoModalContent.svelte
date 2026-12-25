@@ -3,6 +3,7 @@
   import CoverArt from "$lib/components/ui/CoverArt.svelte";
   import Icon from "$lib/components/ui/Icon.svelte";
   import { libraryStore } from "$lib/stores/library.svelte";
+  import { modalStore } from "$lib/stores/modal.svelte";
   import type { TrackProperties } from "$lib/types";
   import {
     formatChannelMode,
@@ -94,7 +95,7 @@
   }
 </script>
 
-<div class="h-full overflow-y-auto px-6 pb-6 pt-18">
+<div class="h-full overflow-y-auto px-6 pb-6 {modalStore.canGoBack ? 'pt-14' : 'pt-6'}">
   <div class="mx-auto flex max-w-5xl flex-col gap-6">
     {#snippet chip(text: string, tone: "normal" | "error" = "normal")}
       <span
