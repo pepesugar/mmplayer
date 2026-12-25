@@ -1,7 +1,9 @@
 import { api } from "$lib/api/client";
 import {
   extractAccentFromCoverUrl,
-  getCachedCoverAccent,
+  extractPaletteFromCoverUrl,
+  getCachedCoverPalette,
+  harmonizeAmbientPalette,
   isRealAlbumCoverUrl,
 } from "$lib/theme/coverAccent";
 import {
@@ -11,6 +13,7 @@ import {
   type M3ColorTokens,
 } from "$lib/theme/m3";
 import type {
+  AmbientPalette,
   DynamicColorScope,
   ResolvedTheme,
   ThemeMode,
@@ -23,7 +26,11 @@ export type CoverAccentExtractor = (
 export class ThemeStore {
   mode = $state<ThemeMode>(api.loadThemeMode());
   dynamicScope = $state<DynamicColorScope>(api.loadDynamicColorScope());
+  ambientBackground = $state<boolean>(api.loadAmbientBackground());
   seedHex = $state<string>(DEFAULT_SEED_HEX);
+  ambientPalette = $state<AmbientPalette>(
+    harmonizeAmbientPalette([], DEFAULT_SEED_HEX)
+  );
   systemPrefersDark = $state<boolean>(
     typeof window !== "undefined"
       ? window.matchMedia("(prefers-color-scheme: dark)").matches
@@ -42,7 +49,7 @@ export class ThemeStore {
 
   isDark = $derived(this.resolvedTheme !== "light");
 
-  /** В теме OLED закреплён фирменный акцент — окрашивание цветом обложки заблокировано. */
+  /** В теме OLED закреплён чистый белый акцент — окрашивание UI цветом обложки заблокировано. */
   dynamicColorLocked = $derived(this.isOled);
 
   tokens = $derived<M3ColorTokens>(
@@ -83,13 +90,21 @@ export class ThemeStore {
     void api.saveDynamicColorScope(scope);
   }
 
+  setAmbientBackground(enabled: boolean): void {
+    this.ambientBackground = enabled;
+    void api.saveAmbientBackground(enabled);
+  }
+
   setSeedHex(hex: string | null | undefined): void {
     this.seedRequestSeq += 1;
-    this.applySeedHex(hex);
+    const next = hex && hex.startsWith("#") ? hex : DEFAULT_SEED_HEX;
+    this.ambientPalette = harmonizeAmbientPalette([], next);
+    this.applySeedHex(next);
   }
 
   /**
-   * Updates the M3 theme seed color from a real album cover image.
+   * Updates the M3 theme seed color and the 3-color fullscreen ambient palette
+   * from a real album cover image.
    * When the album has no real cover (null or procedural SVG stub), or when
    * extraction fails / yields no chromatic color, keeps `fallbackHex`
    * (the generated album accent color).
@@ -106,17 +121,29 @@ export class ThemeStore {
         : DEFAULT_SEED_HEX;
 
     if (!isRealAlbumCoverUrl(coverUrl)) {
+      this.ambientPalette = harmonizeAmbientPalette([], fallback);
       this.applySeedHex(fallback);
       return fallback;
     }
 
     if (extractor === extractAccentFromCoverUrl) {
-      const cached = getCachedCoverAccent(coverUrl);
+      const cached = getCachedCoverPalette(coverUrl);
       if (cached !== undefined) {
-        const resolved = cached ?? fallback;
+        const resolved = cached?.[0] ?? fallback;
+        this.ambientPalette = harmonizeAmbientPalette(cached, fallback);
         this.applySeedHex(resolved);
         return resolved;
       }
+
+      const extractedPalette = await extractPaletteFromCoverUrl(coverUrl);
+      if (seq !== this.seedRequestSeq) {
+        return this.seedHex;
+      }
+
+      const finalHex = extractedPalette?.[0] ?? fallback;
+      this.ambientPalette = harmonizeAmbientPalette(extractedPalette, fallback);
+      this.applySeedHex(finalHex);
+      return finalHex;
     }
 
     const extracted = await extractor(coverUrl);
@@ -126,6 +153,10 @@ export class ThemeStore {
 
     const finalHex =
       extracted && extracted.startsWith("#") ? extracted : fallback;
+    this.ambientPalette = harmonizeAmbientPalette(
+      extracted && extracted.startsWith("#") ? [extracted] : [],
+      fallback
+    );
     this.applySeedHex(finalHex);
     return finalHex;
   }

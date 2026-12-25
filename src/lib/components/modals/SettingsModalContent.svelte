@@ -497,6 +497,56 @@
         </p>
       </div>
 
+      <!-- Живой переливающийся фон полноэкранного плеера (доступен на всех темах, включая OLED) -->
+      <div
+        class="mt-4 rounded-[var(--md-sys-shape-fab)] border p-5"
+        style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
+      >
+        <div class="mb-3 text-sm font-medium" style="color: var(--md-sys-color-on-surface);">
+          Живой фон полноэкранного плеера
+        </div>
+
+        <div
+          class="inline-flex items-center rounded-full border p-1"
+          style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
+          role="radiogroup"
+          aria-label="Живой фон полноэкранного плеера"
+          use:rovingKeynav={{ selector: "[role=radio]", orientation: "horizontal" }}
+        >
+          {#each [
+            { value: true, label: "Вкл" },
+            { value: false, label: "Выкл" },
+          ] as option (String(option.value))}
+            {@const selected = themeStore.ambientBackground === option.value}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              class="flex h-8 items-center gap-1.5 rounded-[var(--md-sys-shape-pill)] px-5 text-sm font-semibold transition-all duration-150"
+              style="background-color: {selected
+                ? 'var(--md-sys-color-secondary-container)'
+                : 'transparent'}; color: {selected
+                ? 'var(--md-sys-color-on-secondary-container)'
+                : 'var(--md-sys-color-on-surface-variant)'};"
+              onclick={() => themeStore.setAmbientBackground(option.value)}
+            >
+              {#if selected}
+                <Icon name="check" size={16} />
+              {:else}
+                <Icon name="check" size={16} class="invisible" />
+              {/if}
+              <span>{option.label}</span>
+            </button>
+          {/each}
+        </div>
+
+        <p class="mt-3 text-xs" style="color: var(--md-sys-color-on-surface-variant);">
+          {themeStore.ambientBackground
+            ? "Фон развёрнутого плеера мягко переливается палитрой из обложки текущего альбома (работает и на OLED поверх чистого чёрного)."
+            : "Статичный фон без перелива — на OLED даёт абсолютно чёрный экран."}
+        </p>
+      </div>
+
       {#if oledNoticeText}
         <div class="pointer-events-none fixed inset-x-0 bottom-8 z-50 flex justify-center px-4">
           <div

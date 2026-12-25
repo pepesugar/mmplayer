@@ -217,8 +217,32 @@ describe("ThemeStore OLED mode", () => {
 
       bag.set("mmplayer.themeMode", "unknown-mode");
       expect(api.loadThemeMode()).toBe("dark");
+
+      await api.saveAmbientBackground(false);
+      expect(api.loadAmbientBackground()).toBe(false);
+      await api.saveAmbientBackground(true);
+      expect(api.loadAmbientBackground()).toBe(true);
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("updates ambientPalette from cover even when OLED locks UI accents", async () => {
+    const store = new ThemeStore();
+    store.setMode("oled");
+    const before = [...store.ambientPalette];
+
+    await store.setSeedFromCover(
+      "http://asset.localhost/covers/sunset.jpg",
+      "#8C7AE6",
+      async () => "#E64A19"
+    );
+
+    expect(store.tokens.primary).toBe("#FFFFFF");
+    expect(store.ambientPalette).not.toEqual(before);
+    expect(store.ambientPalette).toHaveLength(3);
+
+    store.setAmbientBackground(false);
+    expect(store.ambientBackground).toBe(false);
   });
 });

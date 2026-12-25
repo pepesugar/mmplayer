@@ -284,6 +284,8 @@ export interface TrackLyrics {
 export type ThemeMode = "system" | "light" | "dark" | "oled";
 export type ResolvedTheme = "light" | "dark" | "oled";
 export type DynamicColorScope = "accent" | "full";
+/** Три гармонизированных цвета обложки для живого фона полноэкранного плеера. */
+export type AmbientPalette = [string, string, string];
 export type LibraryViewMode = "grid" | "list";
 export type LibrarySection =
   | "home"

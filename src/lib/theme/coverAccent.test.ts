@@ -5,7 +5,11 @@ import {
   computeSampleSize,
   extractAccentFromCoverUrl,
   extractAccentFromImageBytes,
+  extractPaletteFromCoverUrl,
+  extractPaletteFromImageBytes,
   getCachedCoverAccent,
+  getCachedCoverPalette,
+  harmonizeAmbientPalette,
   isRealAlbumCoverUrl,
 } from "./coverAccent";
 
@@ -145,6 +149,55 @@ describe("extractAccentFromCoverUrl", () => {
     expect(await extractAccentFromCoverUrl(url, loader)).toBeNull();
     expect(getCachedCoverAccent(url)).toBeNull();
     expect(await extractAccentFromCoverUrl(url, loader)).toBeNull();
+    expect(loader).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("extractPaletteFromImageBytes & harmonizeAmbientPalette", () => {
+  it("extracts multiple distinct ranked colors from a multi-color cover", () => {
+    const red = makeSolidRgba(220, 45, 55, 255, 48);
+    const blue = makeSolidRgba(35, 110, 235, 255, 48);
+    const emerald = makeSolidRgba(30, 185, 115, 255, 48);
+    const combined = new Uint8ClampedArray(red.length + blue.length + emerald.length);
+    combined.set(red, 0);
+    combined.set(blue, red.length);
+    combined.set(emerald, red.length + blue.length);
+
+    const palette = extractPaletteFromImageBytes(combined, 3);
+    expect(palette.length).toBeGreaterThanOrEqual(2);
+    expect(palette.length).toBeLessThanOrEqual(3);
+    for (const hex of palette) {
+      expect(hex).toMatch(/^#[0-9a-f]{6}$/i);
+    }
+    expect(new Set(palette).size).toBe(palette.length);
+  });
+
+  it("harmonizes 0, 1, 2, or 3 extracted colors into a 3-color ambient tuple", () => {
+    for (const input of [
+      [],
+      ["#D85C5C"],
+      ["#D85C5C", "#3A7BD5"],
+      ["#D85C5C", "#3A7BD5", "#2E9E6B"],
+    ]) {
+      const tuple = harmonizeAmbientPalette(input, "#8C7AE6");
+      expect(tuple).toHaveLength(3);
+      for (const hex of tuple) {
+        expect(hex).toMatch(/^#[0-9a-f]{6}$/i);
+      }
+      // All 3 ambient layers should be distinct so gradients actually blend
+      expect(new Set(tuple).size).toBe(3);
+    }
+  });
+
+  it("shares cache between extractPaletteFromCoverUrl and getCachedCoverAccent", async () => {
+    const url = "http://asset.localhost/covers/multi.jpg";
+    const loader = vi.fn(async () => makeSolidRgba(185, 65, 210));
+
+    const palette = await extractPaletteFromCoverUrl(url, loader);
+    expect(palette).not.toBeNull();
+    expect(getCachedCoverPalette(url)).toEqual(palette);
+    expect(getCachedCoverAccent(url)).toBe(palette![0]);
+    expect(await extractAccentFromCoverUrl(url, loader)).toBe(palette![0]);
     expect(loader).toHaveBeenCalledTimes(1);
   });
 });

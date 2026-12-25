@@ -137,6 +137,27 @@ export const api = {
     return "accent";
   },
 
+  async saveAmbientBackground(enabled: boolean): Promise<void> {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem("mmplayer.ambientBackground", enabled ? "1" : "0");
+    }
+    await safeInvoke(
+      "update_setting",
+      { key: "ambient_background", value: enabled ? "true" : "false" },
+      () => undefined
+    );
+  },
+
+  loadAmbientBackground(): boolean {
+    if (typeof localStorage !== "undefined") {
+      const saved = localStorage.getItem("mmplayer.ambientBackground");
+      if (saved === "0" || saved === "false") {
+        return false;
+      }
+    }
+    return true;
+  },
+
   async getTrackLyrics(trackId: number): Promise<TrackLyrics | null> {
     return safeInvoke<TrackLyrics | null>(
       "get_track_lyrics",
