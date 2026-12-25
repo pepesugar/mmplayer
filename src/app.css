@@ -352,6 +352,7 @@ button:not(:disabled):hover > .material-symbol[data-icon="tune"] {
 input[type="range"].m3-slider {
   -webkit-appearance: none;
   appearance: none;
+  margin: 0;
   height: 16px;
   background: transparent;
   cursor: pointer;

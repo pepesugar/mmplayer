@@ -156,20 +156,18 @@
         <div class="flex items-center justify-end">
           <button
             type="button"
-            class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] border-[1.75px] text-base font-bold leading-none transition-all duration-150 hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_10%,transparent)]"
-            style="border-color: {playerStore.lyricsVisible
-              ? 'var(--md-sys-color-on-surface)'
-              : 'var(--md-sys-color-outline)'}; color: {playerStore.lyricsVisible
-              ? 'var(--md-sys-color-on-surface)'
-              : 'var(--md-sys-color-on-surface-variant)'}; background-color: {playerStore.lyricsVisible
-              ? 'color-mix(in srgb, var(--md-sys-color-on-surface) 12%, transparent)'
-              : 'transparent'};"
+            class="flex h-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] px-4 text-sm font-semibold tracking-tight transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+            style="background-color: {playerStore.lyricsVisible
+              ? 'var(--md-sys-color-secondary-container)'
+              : 'color-mix(in srgb, var(--md-sys-color-surface-container-high) 80%, transparent)'}; color: {playerStore.lyricsVisible
+              ? 'var(--md-sys-color-on-secondary-container)'
+              : 'var(--md-sys-color-on-surface-variant)'};"
             onclick={() => playerStore.toggleLyricsVisibility()}
             title={playerStore.lyricsVisible ? "Скрыть текст песни" : "Показать текст песни"}
             aria-label="Переключить отображение текста песни"
             aria-pressed={playerStore.lyricsVisible}
           >
-            A
+            Тт
           </button>
         </div>
       </div>
@@ -273,12 +271,12 @@
 
       <!-- Borderless Floating Bottom Control Bar (макет fullscreen-player.png) -->
       <div
-        class="borderless-bar relative z-10 grid shrink-0 grid-cols-[minmax(240px,1fr)_minmax(440px,2.1fr)_minmax(180px,0.85fr)] items-end gap-6 px-10 pb-6 pt-4"
+        class="borderless-bar relative z-10 grid shrink-0 grid-cols-[minmax(240px,1fr)_minmax(440px,2fr)_minmax(240px,1fr)] items-center gap-6 px-10 pb-6 pt-4"
         in:fly={{ y: 16, duration: 260, easing: m3EmphasizedEase }}
       >
         <!-- Left Zone: Title/Artists + Info + Favorite + Playlist Add -->
-        <div class="flex min-w-0 items-center gap-2.5 pb-0.5">
-          <div class="min-w-0 flex-1">
+        <div class="flex min-w-0 items-center gap-3">
+          <div class="min-w-0">
             <div
               class="truncate text-base font-bold leading-snug"
               style="color: var(--md-sys-color-on-surface);"
@@ -361,7 +359,7 @@
 
             <button
               type="button"
-              class="flex h-12 w-12 items-center justify-center rounded-full shadow-md transition-transform hover:scale-105 active:scale-95"
+              class="flex h-12 items-center justify-center rounded-[var(--md-sys-shape-fab)] px-8 shadow-md transition-transform hover:scale-105 active:scale-95"
               style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
               onclick={() => playerStore.togglePlayPause()}
               title={playerStore.isPlaying ? "Пауза" : "Воспроизвести"}
@@ -422,7 +420,7 @@
         </div>
 
         <!-- Right Zone: Queue + Hover Vertical Volume + Audio Panel (exit via Esc / F11) -->
-        <div class="flex items-center justify-end gap-2 pb-0.5">
+        <div class="flex items-center justify-end gap-2">
           <button
             type="button"
             class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_10%,transparent)]"
@@ -440,9 +438,9 @@
 
           <!-- Hover Vertical Volume Slider (click icon = Mute/Unmute) -->
           <div class="volume-hover-group relative flex items-center justify-center">
-            <div class="volume-popover pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 pb-2.5 opacity-0 transition-all duration-150">
+            <div class="volume-popover pointer-events-none absolute bottom-full left-1/2 pb-2.5 opacity-0 transition-all duration-150">
               <div
-                class="flex flex-col items-center gap-2 rounded-[var(--md-sys-shape-fab)] border px-2 py-3 shadow-2xl"
+                class="flex flex-col items-center gap-2 rounded-[var(--md-sys-shape-fab)] border px-2.5 py-3 shadow-2xl"
                 style="background-color: color-mix(in srgb, var(--md-sys-color-surface-container-high) 92%, transparent); border-color: var(--md-sys-color-outline-variant); backdrop-filter: blur(14px);"
               >
                 <span
@@ -451,7 +449,7 @@
                 >
                   {volumePct}%
                 </span>
-                <div class="relative flex h-28 w-7 items-center justify-center">
+                <div class="relative flex h-28 w-8 items-center justify-center">
                   <input
                     type="range"
                     min="0"
@@ -459,7 +457,7 @@
                     step="0.01"
                     value={playerStore.effectiveVolume}
                     oninput={handleVolume}
-                    class="m3-slider w-28 -rotate-90"
+                    class="m3-slider h-4 w-28 shrink-0 -rotate-90"
                     style="--slider-pct: {volumePct}%;"
                     aria-label="Громкость"
                   />
