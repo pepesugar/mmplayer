@@ -211,7 +211,7 @@
       type="button"
       class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-40"
       style="color: var(--md-sys-color-on-surface-variant);"
-      onclick={(e) => track && playlistMenuStore.open(track.id, e)}
+      onclick={() => track && playlistMenuStore.openFromMiniPlayer(track.id)}
       disabled={!track}
       title="Добавить в плейлист"
       aria-label="Добавить в плейлист"

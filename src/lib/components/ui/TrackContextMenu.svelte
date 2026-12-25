@@ -13,6 +13,7 @@
   import { rovingKeynav } from "$lib/utils/focusA11y";
 
   const req = $derived(trackMenuStore.request);
+  let menuEl = $state<HTMLDivElement | null>(null);
   const track = $derived(
     req ? (libraryStore.getTrackById(req.track.id) ?? req.track) : null
   );
@@ -75,11 +76,14 @@
     modalStore.openTrackInfo(trackId);
   }
 
-  function handleAddToPlaylist(event: MouseEvent) {
+  function handleAddToPlaylist() {
     if (!track) return;
     const trackId = track.id;
+    const rect = menuEl?.getBoundingClientRect();
+    const left = rect ? rect.left : trackMenuStore.anchorX;
+    const top = rect ? rect.top : trackMenuStore.anchorY;
     trackMenuStore.close();
-    playlistMenuStore.open(trackId, event);
+    playlistMenuStore.openReplacingMenu(trackId, left, top);
   }
 
   function handleToggleFavorite() {
@@ -109,6 +113,7 @@
     }}
   >
     <div
+      bind:this={menuEl}
       class="fixed w-56 overflow-hidden rounded-[var(--md-sys-shape-menu)] border shadow-xl"
       class:origin-top-right={trackMenuStore.align === "button"}
       class:origin-top-left={trackMenuStore.align === "cursor"}
