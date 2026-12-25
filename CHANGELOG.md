@@ -2,6 +2,13 @@
 
 Все значимые изменения проекта MMPlayer документируются в этом файле.
 
+## 10.3.1 — 2026-12-26
+
+### Исправлено
+- **Размер и обрезка обложки при слайде в полноэкранном плеере (`src/lib/components/player/FullscreenPlayer.svelte`, `src/lib/utils/trackTransition.test.ts`):** возвращён `relative` на контейнер `.cover-frame` в безрамочном и оконном режимах (утерянный при слиянии `10.3.0`) и закреплены `position: relative; overflow: hidden; isolation: isolate;` в CSS. Обложка вернулась к исходному квадратному размеру (`min(56vh, 43vw)` / `min(52vh, 42vw)`), перестала перекрывать строку аудио-метаданных и больше не вылетает поверх текста песни при слайде; переключение `оконный <-> безрамочный` сбрасывает `coverTransition` в `"none"`, не проигрывая повторно прошлый слайд. Покрыто регрессионным тестом.
+- **Откат трека и ложный обратный слайд при быстром переключении (`src-tauri/src/commands.rs`, `src/lib/stores/player.svelte.ts`, `src/lib/stores/player.test.ts`):** в `emitter_loop` событие `queue-changed` теперь отправляется до `track-started`, а устаревшие `track-started` и `playback-progress` от предыдущего трека подавляются, пока декодер открывает новый файл (`snapshot_matches_queue`); на фронтенде `PlayerStore.applyPlaybackProgress` дополнительно отбрасывает запоздавшие тики прошлого трека, а `applyQueueSnapshot` сразу активирует метаданные/текст/акцент нового трека без дублирования запросов. Покрыто юнит-тестами (Cargo и Vitest).
+- **Отмена устаревшего извлечения палитры обложки (`src/lib/stores/theme.svelte.ts`, `src/lib/stores/theme.test.ts`):** восстановлена передача `AbortSignal` в `extractPaletteFromCoverUrl` на пути экстрактора по умолчанию при быстром переключении треков. Покрыто юнит-тестом.
+
 ## 10.3.0 — 2026-12-26
 
 ### Добавлено
