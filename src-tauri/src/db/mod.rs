@@ -54,6 +54,7 @@ pub fn init(conn: &Connection) -> Result<(), rusqlite::Error> {
     migrate_v4(conn)?;
     migrate_v5(conn)?;
     migrate_v7(conn)?;
+    migrate_v8(conn)?;
     Ok(())
 }
 
@@ -368,6 +369,34 @@ fn migrate_v7(conn: &Connection) -> Result<(), rusqlite::Error> {
     // перепарсил файлы с пустыми RG-колонками (см. scan_folder).
     conn.execute(
         "DELETE FROM settings WHERE key = 'rg_backfill_done'",
+        [],
+    )?;
+    Ok(())
+}
+
+/// Миграция до схемы v8: колонка `playlists.description` — пользовательское
+/// описание плейлиста (пустая строка по умолчанию).
+///
+/// Условие запуска — ОТСУТСТВИЕ колонки (аналогично migrate_v5/migrate_v7:
+/// `schema.sql` проставляет отметку v8 раньше миграций).
+fn migrate_v8(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let has_description = {
+        let mut stmt = conn.prepare("PRAGMA table_info(playlists)")?;
+        let cols: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        cols.iter().any(|c| c == "description")
+    };
+    if has_description {
+        return Ok(());
+    }
+    conn.execute(
+        "ALTER TABLE playlists ADD COLUMN description TEXT NOT NULL DEFAULT ''",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version, applied_at)
+         VALUES (8, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
         [],
     )?;
     Ok(())
@@ -1561,6 +1590,7 @@ pub const FAVORITES_PLAYLIST_NAME: &str = "Избранное";
 pub struct PlaylistItem {
     pub id: i64,
     pub name: String,
+    pub description: String,
     pub is_favorites: bool,
     pub track_ids: Vec<i64>,
     /// Пользовательская обложка (путь внутри каталога covers) или NULL — коллаж из треков.
@@ -1628,11 +1658,11 @@ fn load_playlist_track_ids(
 pub fn list_playlists(conn: &Connection) -> Result<Vec<PlaylistItem>, rusqlite::Error> {
     ensure_favorites_playlist(conn)?;
     let mut stmt = conn.prepare(
-        "SELECT id, name, system_key, cover_path, created_at, updated_at
+        "SELECT id, name, description, system_key, cover_path, created_at, updated_at
          FROM playlists
          ORDER BY CASE WHEN system_key = ?1 THEN 0 ELSE 1 END, created_at DESC, id DESC",
     )?;
-    let raw: Vec<(i64, String, Option<String>, Option<String>, String, String)> = stmt
+    let raw: Vec<(i64, String, String, Option<String>, Option<String>, String, String)> = stmt
         .query_map([FAVORITES_SYSTEM_KEY], |row| {
             Ok((
                 row.get(0)?,
@@ -1641,17 +1671,19 @@ pub fn list_playlists(conn: &Connection) -> Result<Vec<PlaylistItem>, rusqlite::
                 row.get(3)?,
                 row.get(4)?,
                 row.get(5)?,
+                row.get(6)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut result = Vec::with_capacity(raw.len());
-    for (id, name, system_key, cover_path, created_at, updated_at) in raw {
+    for (id, name, description, system_key, cover_path, created_at, updated_at) in raw {
         let is_favorites = system_key.as_deref() == Some(FAVORITES_SYSTEM_KEY);
         let track_ids = load_playlist_track_ids(conn, id, is_favorites)?;
         result.push(PlaylistItem {
             id,
             name,
+            description,
             is_favorites,
             track_ids,
             cover_path,
@@ -1735,16 +1767,36 @@ pub fn create_playlist(
     name: &str,
     initial_track_id: Option<i64>,
 ) -> Result<PlaylistItem, DbError> {
+    create_playlist_with_description(conn, name, initial_track_id, "")
+}
+
+/// Создать пользовательский плейлист с описанием (опционально сразу с первым треком).
+pub fn create_playlist_with_description(
+    conn: &Connection,
+    name: &str,
+    initial_track_id: Option<i64>,
+    description: &str,
+) -> Result<PlaylistItem, DbError> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return Err(DbError::InvalidInput("Название плейлиста не может быть пустым".into()));
     }
+    let trimmed_desc = description.trim();
     conn.execute(
-        "INSERT INTO playlists (name, created_at, updated_at)
-         VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
-        [trimmed],
+        "INSERT INTO playlists (name, description, created_at, updated_at)
+         VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+        rusqlite::params![trimmed, trimmed_desc],
     )
-    .map_err(DbError::Sql)?;
+    .map_err(|e| match e {
+        rusqlite::Error::SqliteFailure(err, _)
+            if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
+            DbError::InvalidInput(format!(
+                "Плейлист с названием «{trimmed}» уже существует"
+            ))
+        }
+        other => DbError::Sql(other),
+    })?;
     let id = conn.last_insert_rowid();
 
     if let Some(track_id) = initial_track_id {
@@ -1763,6 +1815,7 @@ pub fn create_playlist(
     Ok(PlaylistItem {
         id,
         name: trimmed.to_string(),
+        description: trimmed_desc.to_string(),
         is_favorites: false,
         track_ids,
         cover_path: None,
@@ -1910,6 +1963,77 @@ pub fn rename_playlist(conn: &Connection, playlist_id: i64, new_name: &str) -> R
         return Err(DbError::NotFound(format!("Плейлист #{playlist_id} не найден")));
     }
     Ok(())
+}
+
+/// Обновить название и описание пользовательского плейлиста.
+/// Системный «Избранное» редактировать нельзя; дубликат имени (без учёта
+/// регистра) возвращает `DbError::InvalidInput`.
+pub fn update_playlist(
+    conn: &Connection,
+    playlist_id: i64,
+    new_name: &str,
+    new_description: &str,
+) -> Result<PlaylistItem, DbError> {
+    let trimmed_name = new_name.trim();
+    if trimmed_name.is_empty() {
+        return Err(DbError::InvalidInput(
+            "Название плейлиста не может быть пустым".into(),
+        ));
+    }
+    let trimmed_desc = new_description.trim();
+
+    let (system_key, cover_path, created_at): (Option<String>, Option<String>, String) = conn
+        .query_row(
+            "SELECT system_key, cover_path, created_at FROM playlists WHERE id = ?1",
+            [playlist_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(DbError::Sql)?
+        .ok_or_else(|| DbError::NotFound(format!("Плейлист #{playlist_id} не найден")))?;
+
+    if system_key.is_some() {
+        return Err(DbError::InvalidInput(
+            "Системный плейлист «Избранное» нельзя редактировать".into(),
+        ));
+    }
+
+    conn.execute(
+        "UPDATE playlists
+         SET name = ?1, description = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?3",
+        rusqlite::params![trimmed_name, trimmed_desc, playlist_id],
+    )
+    .map_err(|e| match e {
+        rusqlite::Error::SqliteFailure(err, _)
+            if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
+            DbError::InvalidInput(format!(
+                "Плейлист с названием «{trimmed_name}» уже существует"
+            ))
+        }
+        other => DbError::Sql(other),
+    })?;
+
+    let updated_at: String = conn
+        .query_row(
+            "SELECT updated_at FROM playlists WHERE id = ?1",
+            [playlist_id],
+            |row| row.get(0),
+        )
+        .map_err(DbError::Sql)?;
+    let track_ids = load_playlist_track_ids(conn, playlist_id, false).map_err(DbError::Sql)?;
+
+    Ok(PlaylistItem {
+        id: playlist_id,
+        name: trimmed_name.to_string(),
+        description: trimmed_desc.to_string(),
+        is_favorites: false,
+        track_ids,
+        cover_path,
+        created_at,
+        updated_at,
+    })
 }
 
 /// Записать пользовательскую обложку плейлиста (путь к копии внутри каталога
@@ -3615,6 +3739,61 @@ mod tests {
             get_setting(&conn, "dsp_state").unwrap().as_deref(),
             Some(r#"{"bypass":true}"#)
         );
+    }
+
+    #[test]
+    fn playlist_description_create_update_and_migrate_v8() {
+        let conn = mem_conn();
+        let fav_id = list_playlists(&conn).unwrap()[0].id;
+
+        let created = create_playlist_with_description(
+            &conn,
+            "Вечерний джаз",
+            None,
+            "  Спокойные треки для вечера  ",
+        )
+        .unwrap();
+        assert_eq!(created.name, "Вечерний джаз");
+        assert_eq!(created.description, "Спокойные треки для вечера");
+
+        let dup = create_playlist_with_description(&conn, "Вечерний джаз", None, "");
+        assert!(matches!(dup.unwrap_err(), DbError::InvalidInput(_)));
+
+        let updated = update_playlist(
+            &conn,
+            created.id,
+            "Ночной джаз",
+            "Обновлённое описание",
+        )
+        .unwrap();
+        assert_eq!(updated.name, "Ночной джаз");
+        assert_eq!(updated.description, "Обновлённое описание");
+
+        let listed = list_playlists(&conn).unwrap();
+        let found = listed.iter().find(|p| p.id == created.id).unwrap();
+        assert_eq!(found.name, "Ночной джаз");
+        assert_eq!(found.description, "Обновлённое описание");
+
+        assert!(matches!(
+            update_playlist(&conn, fav_id, "Другое", "описание").unwrap_err(),
+            DbError::InvalidInput(_)
+        ));
+        assert!(matches!(
+            update_playlist(&conn, created.id, "   ", "описание").unwrap_err(),
+            DbError::InvalidInput(_)
+        ));
+        assert!(matches!(
+            update_playlist(&conn, 9999, "Нет", "").unwrap_err(),
+            DbError::NotFound(_)
+        ));
+
+        // Проверка идемпотентности migrate_v8 на БД без колонки description.
+        conn.execute("ALTER TABLE playlists DROP COLUMN description", []).unwrap();
+        conn.execute("DELETE FROM schema_version WHERE version = 8", []).unwrap();
+        init(&conn).unwrap();
+        let after_mig = list_playlists(&conn).unwrap();
+        let after_found = after_mig.iter().find(|p| p.id == created.id).unwrap();
+        assert_eq!(after_found.description, "");
     }
 }
 

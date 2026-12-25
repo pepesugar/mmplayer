@@ -561,15 +561,22 @@ pub fn toggle_favorite_album(state: State<'_, AppState>, album_id: i64) -> Resul
     })
 }
 
-/// Создать пользовательский плейлист (опционально с первым треком).
+/// Создать пользовательский плейлист (опционально с первым треком и описанием).
 #[tauri::command]
 pub fn create_playlist(
     state: State<'_, AppState>,
     name: String,
     initial_track_id: Option<i64>,
+    description: Option<String>,
 ) -> Result<PlaylistItem, String> {
     with_conn(&state, |conn| {
-        db::create_playlist(conn, &name, initial_track_id).map_err(|e| e.to_string())
+        db::create_playlist_with_description(
+            conn,
+            &name,
+            initial_track_id,
+            description.as_deref().unwrap_or(""),
+        )
+        .map_err(|e| e.to_string())
     })
 }
 
@@ -673,6 +680,72 @@ pub fn rename_playlist(
     with_conn(&state, |conn| {
         db::rename_playlist(conn, playlist_id, &new_name).map_err(|e| e.to_string())
     })
+}
+
+/// Обновить название и описание пользовательского плейлиста.
+#[tauri::command]
+pub fn update_playlist(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+    name: String,
+    description: String,
+) -> Result<PlaylistItem, String> {
+    with_conn(&state, |conn| {
+        db::update_playlist(conn, playlist_id, &name, &description).map_err(|e| e.to_string())
+    })
+}
+
+const MAX_COVER_PREVIEW_BYTES: usize = 20 * 1024 * 1024;
+
+/// Компактный Base64-кодировщик без внешних крейтов (для превью выбранной обложки).
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Прочитать локальный файл обложки и вернуть data-URL для предпросмотра
+/// в окне создания/редактирования плейлиста до сохранения в каталог covers.
+#[tauri::command]
+pub fn read_cover_image_preview(image_path: String) -> Result<String, String> {
+    let source = std::path::PathBuf::from(&image_path);
+    if !source.is_file() {
+        return Err(format!("файл обложки не найден: {image_path}"));
+    }
+    let ext = cover_image_ext(&source)?;
+    let bytes = std::fs::read(&source).map_err(|e| format!("чтение обложки: {e}"))?;
+    if bytes.is_empty() {
+        return Err("файл обложки пуст".into());
+    }
+    if bytes.len() > MAX_COVER_PREVIEW_BYTES {
+        return Err("файл обложки слишком большой (максимум 20 МБ)".into());
+    }
+    let mime = match ext {
+        "jpg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        _ => "application/octet-stream",
+    };
+    Ok(format!("data:{mime};base64,{}", encode_base64(&bytes)))
 }
 
 /// Установить пользовательскую обложку плейлиста: копия изображения кладётся в
@@ -2064,6 +2137,35 @@ mod tests {
         assert_eq!(file.audio.sample_rate, Some(44_100));
         assert_eq!(file.audio.channels, Some(2));
         assert!(file.audio.duration_ms > 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn encode_base64_matches_rfc4648_vectors() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn read_cover_image_preview_encodes_png_and_rejects_bad_ext() {
+        let dir = std::env::temp_dir()
+            .join("mmplayer-cmd-cover-preview")
+            .join(std::process::id().to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let png = dir.join("cover.png");
+        std::fs::write(&png, b"\x89PNG\r\n").unwrap();
+        let data_url = read_cover_image_preview(png.to_string_lossy().to_string()).unwrap();
+        assert!(data_url.starts_with("data:image/png;base64,"));
+
+        let txt = dir.join("not-image.txt");
+        std::fs::write(&txt, b"hello").unwrap();
+        assert!(read_cover_image_preview(txt.to_string_lossy().to_string()).is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
