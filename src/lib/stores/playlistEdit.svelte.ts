@@ -1,14 +1,18 @@
+export type PlaylistEditorState =
+  | { mode: "create" }
+  | { mode: "edit"; playlistId: string };
+
 /**
- * Состояние меню управления плейлистом (переименовать / обложка / удалить)
- * и связанных диалогов: переименование и подтверждение удаления.
+ * Состояние меню управления плейлистом и связанных диалогов:
+ * единый редактор (создание / редактирование) и подтверждение удаления.
  */
 export class PlaylistEditStore {
   playlistId = $state<string | null>(null);
   anchorX = $state<number>(0);
   anchorY = $state<number>(0);
 
-  /** Плейлист, для которого открыт диалог переименования. */
-  renameFor = $state<string | null>(null);
+  /** Активный режим диалога создания/редактирования плейлиста. */
+  editor = $state<PlaylistEditorState | null>(null);
   /** Плейлист, для которого открыто подтверждение удаления. */
   confirmDeleteFor = $state<string | null>(null);
 
@@ -17,7 +21,9 @@ export class PlaylistEditStore {
   open(playlistId: string, event?: MouseEvent): void {
     this.playlistId = playlistId;
     if (event) {
-      const rect = (event.currentTarget as HTMLElement | null)?.getBoundingClientRect();
+      const rect = (
+        event.currentTarget as HTMLElement | null
+      )?.getBoundingClientRect();
       this.anchorX = rect ? rect.left : event.clientX;
       this.anchorY = rect ? rect.bottom + 8 : event.clientY + 8;
     } else {
@@ -30,18 +36,23 @@ export class PlaylistEditStore {
     this.playlistId = null;
   }
 
-  openRename(playlistId: string): void {
-    this.renameFor = playlistId;
+  openCreate(): void {
     this.close();
+    this.editor = { mode: "create" };
+  }
+
+  openEdit(playlistId: string): void {
+    this.close();
+    this.editor = { mode: "edit", playlistId };
+  }
+
+  closeEditor(): void {
+    this.editor = null;
   }
 
   requestDelete(playlistId: string): void {
     this.confirmDeleteFor = playlistId;
     this.close();
-  }
-
-  closeRename(): void {
-    this.renameFor = null;
   }
 
   closeDelete(): void {

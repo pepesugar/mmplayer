@@ -23,6 +23,7 @@ import {
   setPlaylistCover as ipcSetPlaylistCover,
   toggleFavoriteAlbum as ipcToggleFavoriteAlbum,
   toggleFavoriteTrack as ipcToggleFavoriteTrack,
+  updatePlaylist as ipcUpdatePlaylist,
 } from "$lib/api";
 import { api } from "$lib/api/client";
 import {
@@ -875,6 +876,190 @@ export class LibraryStore {
     return created;
   }
 
+  /**
+   * Создать плейлист из модального окна редактора (название, описание и
+   * опциональная обложка). В Tauri дожидается реального ID из SQLite и
+   * копирования обложки, чтобы сразу открыть готовый плейлист и показать
+   * валидационные ошибки прямо в форме.
+   */
+  async createPlaylistWithDetails(input: {
+    name: string;
+    description?: string;
+    coverImagePath?: string | null;
+    coverPreviewUrl?: string | null;
+  }): Promise<{ playlist: Playlist | null; error: string | null }> {
+    const trimmedName = input.name.trim();
+    if (!trimmedName) {
+      return { playlist: null, error: "Название плейлиста не может быть пустым" };
+    }
+    const trimmedDesc = (input.description ?? "").trim();
+
+    const duplicate = this.playlists.some(
+      (p) => p.name.toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (duplicate) {
+      return {
+        playlist: null,
+        error: `Плейлист с названием «${trimmedName}» уже существует`,
+      };
+    }
+
+    const insertPlaylist = (pl: Playlist) => {
+      const favIndex = this.playlists.findIndex((p) => p.isFavorites);
+      if (favIndex >= 0) {
+        this.playlists = [
+          ...this.playlists.slice(0, favIndex + 1),
+          pl,
+          ...this.playlists.slice(favIndex + 1),
+        ];
+      } else {
+        this.playlists = [pl, ...this.playlists];
+      }
+    };
+
+    if (isTauriRuntime()) {
+      try {
+        const saved = await ipcCreatePlaylist(trimmedName, undefined, trimmedDesc);
+        let coverPath = saved.coverPath;
+        if (input.coverImagePath) {
+          coverPath = await ipcSetPlaylistCover(saved.id, input.coverImagePath);
+        }
+        const mapped = this.mapUserPlaylistItem(
+          { ...saved, coverPath, description: trimmedDesc },
+          defaultCoverUrlResolver()
+        );
+        if (!this.playlists.some((p) => p.id === mapped.id)) {
+          insertPlaylist(mapped);
+        }
+        this.error = null;
+        return { playlist: mapped, error: null };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.error = message;
+        return { playlist: null, error: message };
+      }
+    }
+
+    const tempId = `pl-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const trackById = new Map(this.tracks.map((t) => [t.id, t]));
+    const visuals = resolvePlaylistCover(tempId, trimmedName, [], trackById);
+    const customCoverUrl = input.coverPreviewUrl ?? input.coverImagePath ?? null;
+    const created: Playlist = {
+      id: tempId,
+      name: trimmedName,
+      description: trimmedDesc,
+      subtitle: "Локальный плейлист",
+      coverUrl: customCoverUrl ?? visuals.coverUrl,
+      coverUrls: visuals.coverUrls,
+      customCoverUrl,
+      accentColor: visuals.accentColor,
+      trackIds: [],
+      isFavorite: false,
+      isFavorites: false,
+      createdAt: new Date().toISOString(),
+    };
+    insertPlaylist(created);
+    return { playlist: created, error: null };
+  }
+
+  /**
+   * Обновить название, описание и обложку пользовательского плейлиста из
+   * единого модального окна редактирования.
+   */
+  async updatePlaylistDetails(
+    playlistId: string,
+    input: {
+      name: string;
+      description: string;
+      coverAction: "keep" | "clear" | { set: string; previewUrl?: string | null };
+    }
+  ): Promise<{ ok: boolean; error: string | null }> {
+    const target = this.playlists.find((p) => p.id === playlistId);
+    if (!target || target.isFavorites) {
+      return { ok: false, error: "Этот плейлист нельзя редактировать" };
+    }
+    const trimmedName = input.name.trim();
+    if (!trimmedName) {
+      return { ok: false, error: "Название плейлиста не может быть пустым" };
+    }
+    const trimmedDesc = input.description.trim();
+
+    const duplicate = this.playlists.some(
+      (p) => p.id !== playlistId && p.name.toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (duplicate) {
+      return {
+        ok: false,
+        error: `Плейлист с названием «${trimmedName}» уже существует`,
+      };
+    }
+
+    const trackById = new Map(this.tracks.map((t) => [t.id, t]));
+    const fallbackVisuals = resolvePlaylistCover(
+      String(target.dbId ?? target.id),
+      trimmedName,
+      target.trackIds,
+      trackById
+    );
+
+    if (isTauriRuntime() && target.dbId !== undefined) {
+      try {
+        await ipcUpdatePlaylist(target.dbId, trimmedName, trimmedDesc);
+        let nextCustomCoverUrl = target.customCoverUrl ?? null;
+
+        if (input.coverAction === "clear") {
+          if (target.customCoverUrl) {
+            await ipcClearPlaylistCover(target.dbId);
+          }
+          nextCustomCoverUrl = null;
+        } else if (typeof input.coverAction === "object") {
+          const savedPath = await ipcSetPlaylistCover(target.dbId, input.coverAction.set);
+          nextCustomCoverUrl = convertFileSrc(savedPath);
+        }
+
+        this.playlists = this.playlists.map((p) =>
+          p.id === playlistId
+            ? {
+                ...p,
+                name: trimmedName,
+                description: trimmedDesc,
+                customCoverUrl: nextCustomCoverUrl,
+                coverUrl: nextCustomCoverUrl ?? fallbackVisuals.coverUrl,
+                coverUrls: fallbackVisuals.coverUrls,
+              }
+            : p
+        );
+        this.error = null;
+        return { ok: true, error: null };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.error = message;
+        return { ok: false, error: message };
+      }
+    }
+
+    let nextCustomCoverUrl = target.customCoverUrl ?? null;
+    if (input.coverAction === "clear") {
+      nextCustomCoverUrl = null;
+    } else if (typeof input.coverAction === "object") {
+      nextCustomCoverUrl = input.coverAction.previewUrl ?? input.coverAction.set;
+    }
+
+    this.playlists = this.playlists.map((p) =>
+      p.id === playlistId
+        ? {
+            ...p,
+            name: trimmedName,
+            description: trimmedDesc,
+            customCoverUrl: nextCustomCoverUrl,
+            coverUrl: nextCustomCoverUrl ?? fallbackVisuals.coverUrl,
+            coverUrls: fallbackVisuals.coverUrls,
+          }
+        : p
+    );
+    return { ok: true, error: null };
+  }
+
   /** Переименовать плейлист (оптимистично; откат при ошибке IPC). */
   renamePlaylist(playlistId: string, newName: string): boolean {
     const target = this.playlists.find((p) => p.id === playlistId);
@@ -961,6 +1146,7 @@ export class LibraryStore {
       id: `pl-${p.id}`,
       dbId: p.id,
       name: p.name,
+      description: p.description ?? "",
       subtitle: "Локальный плейлист",
       coverUrl: customCoverUrl ?? visuals.coverUrl,
       coverUrls: visuals.coverUrls,

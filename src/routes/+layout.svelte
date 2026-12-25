@@ -45,8 +45,8 @@
 
   function handleKeydown(event: KeyboardEvent) {
     if (event.key === "Escape") {
-      if (playlistEditStore.renameFor !== null) {
-        playlistEditStore.closeRename();
+      if (playlistEditStore.editor !== null) {
+        playlistEditStore.closeEditor();
       } else if (playlistEditStore.confirmDeleteFor !== null) {
         playlistEditStore.closeDelete();
       } else if (trackMenuStore.isOpen) {
