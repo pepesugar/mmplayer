@@ -143,11 +143,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           git config user.name 'mmplayer-release-bot'
           git config user.email 'actions@github.com'
-          git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
-          git diff --cached --quiet
-          if ($LASTEXITCODE -eq 0) {
+          $changed = git status --porcelain -- package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+          if (-not $changed) {
             'Версии уже синхронизированы — коммит не требуется.'
           } else {
+            git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
             git commit -m "chore(release): v$env:VERSION [skip ci]"
             git push origin HEAD:main
           }
