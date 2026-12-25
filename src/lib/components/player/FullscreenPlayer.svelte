@@ -14,7 +14,17 @@
     formatDuration,
   } from "$lib/utils/format";
   import { coverFallback } from "$lib/utils/coverFallback";
-  import { m3EmphasizedEase } from "$lib/utils/motion";
+  import { isRealAlbumCoverUrl } from "$lib/theme/coverAccent";
+  import {
+    m3CoverSlide,
+    m3EmphasizedEase,
+    prefersReducedMotion,
+  } from "$lib/utils/motion";
+  import {
+    getAdjacentTrackIds,
+    resolveTrackTransition,
+    type TrackTransitionSpec,
+  } from "$lib/utils/trackTransition";
 
   const HERO_KEY = "player:fullscreen";
 
@@ -64,6 +74,93 @@
 
   let lyricsContainer = $state<HTMLDivElement | null>(null);
   let lastScrolledIndex = -1;
+
+  // Отслеживаем предыдущий трек и очередь до обновления DOM, чтобы in:/out:
+  // переходы обложки всегда получали точное направление слайда и не срабатывали
+  // при открытии/закрытии полноэкранного плеера (где работает Hero-полёт).
+  let wasFullscreenOpen = false;
+  let prevTrackId: number | null = null;
+  let prevQueueIndex = -1;
+  let prevQueueIds: number[] = [];
+  let coverTransition = $state<TrackTransitionSpec>({
+    mode: "none",
+    direction: 1,
+  });
+  const preloadedCoverUrls = new Set<string>();
+
+  $effect.pre(() => {
+    const isOpen = playerStore.fullscreenOpen;
+    const currentId = track?.id ?? null;
+    const nextQueueIndex = playerStore.queueIndex;
+    const nextQueueIds = playerStore.queueIds;
+    const repeatMode = playerStore.repeatMode;
+
+    if (!isOpen || currentId === null) {
+      wasFullscreenOpen = false;
+      prevTrackId = null;
+      prevQueueIndex = -1;
+      prevQueueIds = [];
+      coverTransition = { mode: "none", direction: 1 };
+      return;
+    }
+
+    if (!wasFullscreenOpen) {
+      wasFullscreenOpen = true;
+      prevTrackId = currentId;
+      prevQueueIndex = nextQueueIndex;
+      prevQueueIds = [...nextQueueIds];
+      coverTransition = { mode: "none", direction: 1 };
+      return;
+    }
+
+    if (currentId !== prevTrackId) {
+      const stepHint = playerStore.consumeStepHint();
+      coverTransition =
+        heroStore.activeFlight !== null
+          ? { mode: "none", direction: 1 }
+          : resolveTrackTransition({
+              prevTrackId,
+              nextTrackId: currentId,
+              prevQueueIndex,
+              nextQueueIndex,
+              prevQueueIds,
+              nextQueueIds,
+              repeatMode,
+              stepHint,
+              reducedMotion: prefersReducedMotion(),
+            });
+      prevTrackId = currentId;
+      prevQueueIndex = nextQueueIndex;
+      prevQueueIds = [...nextQueueIds];
+    } else if (nextQueueIndex !== prevQueueIndex || nextQueueIds !== prevQueueIds) {
+      prevQueueIndex = nextQueueIndex;
+      prevQueueIds = [...nextQueueIds];
+    }
+  });
+
+  // Прогрев обложек соседних треков (prev/next) в декодере браузера, чтобы при
+  // слайде текстура въезжала без пустого кадра.
+  $effect(() => {
+    if (!playerStore.fullscreenOpen || typeof Image === "undefined") return;
+    const { prevId, nextId } = getAdjacentTrackIds(
+      playerStore.queueIds,
+      playerStore.queueIndex,
+      playerStore.repeatMode
+    );
+    for (const id of [nextId, prevId]) {
+      if (id === null) continue;
+      const url = libraryStore.getTrackById(id)?.albumCoverUrl;
+      if (!isRealAlbumCoverUrl(url) || preloadedCoverUrls.has(url)) continue;
+      if (preloadedCoverUrls.size >= 32) {
+        const oldest = preloadedCoverUrls.values().next().value;
+        if (oldest !== undefined) preloadedCoverUrls.delete(oldest);
+      }
+      preloadedCoverUrls.add(url);
+      const img = new Image();
+      img.decoding = "async";
+      img.src = url;
+    }
+  });
 
   // Сброс: при (пере)открытии плеера или текста нужно снова прокрутить к активной строке.
   $effect(() => {
@@ -222,21 +319,39 @@
         >
           <div
             use:bindHeroTarget
-            class="overflow-hidden rounded-[var(--md-sys-shape-dialog)] border"
+            class="relative overflow-hidden rounded-[var(--md-sys-shape-dialog)] border"
             style="width: min(52vh, 42vw); aspect-ratio: 1 / 1; background-color: var(--md-sys-color-surface-container-high); border-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 70%, transparent); box-shadow: 0 28px 72px rgba(0, 0, 0, 0.48), 0 8px 24px rgba(0, 0, 0, 0.3); visibility: {coverHidden ? 'hidden' : 'visible'};"
           >
-            {#if track.albumCoverUrl}
-              <img
-                src={track.albumCoverUrl}
-                alt={track.albumTitle}
-                class="h-full w-full object-cover"
-                use:coverFallback={track.albumTitle}
-              />
-            {:else}
-              <div class="flex h-full w-full items-center justify-center opacity-50">
-                <Icon name="album" size={112} />
+            {#key track.id}
+              <div
+                class="absolute inset-0 h-full w-full will-change-transform"
+                in:m3CoverSlide={{
+                  mode: coverTransition.mode,
+                  direction: coverTransition.direction,
+                  phase: "in",
+                }}
+                out:m3CoverSlide={{
+                  mode: coverTransition.mode,
+                  direction: coverTransition.direction,
+                  phase: "out",
+                }}
+              >
+                {#if track.albumCoverUrl}
+                  <img
+                    src={track.albumCoverUrl}
+                    alt={track.albumTitle}
+                    decoding="sync"
+                    loading="eager"
+                    class="h-full w-full object-cover"
+                    use:coverFallback={track.albumTitle}
+                  />
+                {:else}
+                  <div class="flex h-full w-full items-center justify-center opacity-50">
+                    <Icon name="album" size={112} />
+                  </div>
+                {/if}
               </div>
-            {/if}
+            {/key}
           </div>
 
           {#if audioMetadataText}

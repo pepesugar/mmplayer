@@ -2,6 +2,14 @@
 
 Все значимые изменения проекта MMPlayer документируются в этом файле.
 
+## 10.1.0 — 2026-12-25
+
+### Добавлено
+- **Плавный слайд обложки при смене трека в полноэкранном плеере (`src/lib/utils/trackTransition.ts`, `src/lib/utils/trackTransition.test.ts`, `src/lib/utils/motion.ts`, `src/lib/utils/motion.test.ts`, `src/lib/components/player/FullscreenPlayer.svelte`, `src/lib/stores/player.svelte.ts`, `src/lib/stores/player.test.ts`):** при переключении треков в пределах 5 позиций очереди (включая зацикливание `repeat: "all"`) обложка плавно сдвигается по направлению перехода (`m3CoverSlide` на GPU `translate3d` + `scale` + `opacity` с кривой `m3EmphasizedEase`), не затрагивая Hero-полёт открытия/закрытия; при дальних прыжках (`> 5`), смене очереди или `prefers-reduced-motion` применяется мягкий кроссфейд. Добавлены подсказки направления навигации (`lastStepHint`) на случай рассинхрона IPC-событий и прогрев соседних обложек (`prev`/`next`). Покрыто юнит-тестами.
+
+### Улучшено
+- **Быстрое извлечение акцентного цвета из обложки (`src/lib/theme/coverAccent.ts`, `src/lib/theme/coverAccent.test.ts`, `src/lib/stores/theme.svelte.ts`, `src/lib/stores/theme.test.ts`, `src/lib/stores/player.svelte.ts`):** размер сэмпла уменьшен с `64×64` до `32×32` на переиспользуемом offscreen `<canvas>`, добавлены `AbortSignal`-отмена устаревших загрузок (с подсчётом ссылок без отравления кэша и без лишних прогонов `QuantizerCelebi` при быстром переключении треков), таймаут загрузки (`4000 ms`), ограниченный LRU-кэш (`256` записей) и отложенный префетч акцента следующего трека очереди. Покрыто юнит-тестами.
+
 ## 10.0.4 — 2026-12-25
 
 ### Исправлено
