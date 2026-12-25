@@ -108,6 +108,7 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Encoding utf8 -Value 'RELEASE_BODY_EOF'
 
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Проверить, что тег ещё не существует
         shell: pwsh
@@ -122,6 +123,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:VERSION)) {
+            throw 'Переменная окружения VERSION пуста — шаг «Определить версию» не отработал.'
+          }
           npm pkg set "version=$env:VERSION"
 
           # tauri.conf.json — точечная замена значения "version" (без переформатирования файла).
@@ -134,7 +138,7 @@ jobs:
           $cargo = [regex]::Replace($cargo, '(?m)^(version\s*=\s*)"[^"]*"', ('$1"' + $env:VERSION + '"'))
           Set-Content -Path 'src-tauri/Cargo.toml' -Encoding utf8 -Value $cargo
 
-          cargo update -p mmplayer --quiet
+          cargo update -p mmplayer --quiet --manifest-path src-tauri/Cargo.toml
 
       - name: Закоммитить синхронизированные версии
         id: commit
