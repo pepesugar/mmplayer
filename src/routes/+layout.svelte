@@ -59,6 +59,8 @@
         playerStore.closeQueue();
       } else if (modalStore.isOpen) {
         modalStore.close();
+      } else if (playerStore.osFullscreen) {
+        void playerStore.exitOsFullscreen();
       } else if (playerStore.fullscreenOpen) {
         playerStore.closeFullscreen();
       }
@@ -71,6 +73,12 @@
       (target.tagName === "INPUT" ||
         target.tagName === "TEXTAREA" ||
         target.isContentEditable);
+
+    if (event.key === "F11" && playerStore.fullscreenOpen && !isInput) {
+      event.preventDefault();
+      void playerStore.toggleOsFullscreen();
+      return;
+    }
 
     if (event.code === "Space" && !isInput) {
       event.preventDefault();

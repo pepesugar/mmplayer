@@ -158,6 +158,40 @@ export const api = {
     return true;
   },
 
+  /** Переключить настоящий безрамочный полноэкранный режим окна ОС (скрывает шапку Windows и панель задач). */
+  async setWindowFullscreen(enabled: boolean): Promise<boolean> {
+    if (isTauriRuntime()) {
+      try {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const win = getCurrentWindow();
+        await win.setFullscreen(enabled);
+        return await win.isFullscreen();
+      } catch {
+        return enabled;
+      }
+    }
+    if (typeof document !== "undefined") {
+      try {
+        if (
+          enabled &&
+          !document.fullscreenElement &&
+          typeof document.documentElement.requestFullscreen === "function"
+        ) {
+          await document.documentElement.requestFullscreen();
+        } else if (
+          !enabled &&
+          document.fullscreenElement &&
+          typeof document.exitFullscreen === "function"
+        ) {
+          await document.exitFullscreen();
+        }
+      } catch {
+        // Ignore browser fullscreen gesture errors in non-Tauri dev previews.
+      }
+    }
+    return enabled;
+  },
+
   async getTrackLyrics(trackId: number): Promise<TrackLyrics | null> {
     return safeInvoke<TrackLyrics | null>(
       "get_track_lyrics",
