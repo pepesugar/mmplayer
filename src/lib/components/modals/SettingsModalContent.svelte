@@ -201,7 +201,7 @@
   });
 
   const tabs: Array<{ id: SettingsTab; label: string; icon: string; keywords: string }> = [
-    { id: "themes", label: "Темы", icon: "palette", keywords: "темы цвет светлый темный oled олед amoled черный чёрный циан по умол палитра акцент альбом динамическая" },
+    { id: "themes", label: "Темы", icon: "palette", keywords: "темы цвет светлый темный oled олед amoled черный чёрный белый монохром по умол палитра акцент альбом динамическая живой фон" },
     { id: "sound", label: "Звук", icon: "graphic_eq", keywords: "звук эквалайзер eq параметрический replaygain vst плагины обработка" },
     { id: "storage", label: "Хранилище", icon: "folder", keywords: "хранилище медиатека папка сканирование переиндексация" },
   ];
@@ -387,8 +387,8 @@
                         <span>{item.label}</span>
                         {#if item.value === "oled"}
                           <span
-                            class="inline-block h-2 w-2 shrink-0 rounded-full"
-                            style="background-color: #00E5FF; box-shadow: 0 0 6px rgba(0, 229, 255, 0.6);"
+                            class="inline-block h-2 w-2 shrink-0 rounded-full border border-white/70"
+                            style="background-color: #FFFFFF; box-shadow: 0 0 6px rgba(255, 255, 255, 0.45);"
                             aria-hidden="true"
                           ></span>
                         {/if}

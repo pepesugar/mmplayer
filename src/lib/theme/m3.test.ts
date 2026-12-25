@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SEED_HEX,
-  OLED_SEED_HEX,
+  OLED_ACCENT_HEX,
   applyM3Tokens,
   generateM3Tokens,
 } from "./m3";
@@ -35,19 +35,20 @@ describe("generateM3Tokens", () => {
     expect(redFull.surfaceContainer).not.toBe(blueFull.surfaceContainer);
   });
 
-  it("generates true-black OLED palette with fixed icy-cyan accent regardless of seed or scope", () => {
+  it("generates true-black OLED palette with fixed pure-white accent regardless of seed or scope", () => {
     const oledFromRedAccent = generateM3Tokens("#D85C5C", "oled", "accent");
     const oledFromGreenFull = generateM3Tokens("#2E9E6B", "oled", "full");
-    const oledDefault = generateM3Tokens(OLED_SEED_HEX, "oled", "accent");
+    const oledDefault = generateM3Tokens(OLED_ACCENT_HEX, "oled", "accent");
 
     expect(oledDefault.background).toBe("#000000");
     expect(oledDefault.surface).toBe("#000000");
     expect(oledDefault.surfaceContainerLowest).toBe("#000000");
+    expect(oledDefault.primary).toBe("#FFFFFF");
+    expect(oledDefault.onPrimary).toBe("#000000");
     expect(oledDefault.surfaceContainer).not.toBe("#000000");
     expect(oledDefault.surfaceContainerHigh).not.toBe(
       oledDefault.surfaceContainer
     );
-    expect(oledDefault.primary).toMatch(/^#[0-9a-f]{6}$/i);
 
     // Fixed accent & surfaces regardless of album seed or dynamic color scope
     expect(oledFromRedAccent).toEqual(oledDefault);

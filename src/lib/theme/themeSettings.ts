@@ -19,7 +19,7 @@ export const DARK_SUBMENU_OPTIONS: readonly DarkThemeSubmenuOption[] = [
   {
     value: "oled",
     label: "OLED",
-    description: "Чистый чёрный · ледяной циан",
+    description: "Чистый чёрный · белый акцент",
     icon: "contrast",
   },
 ];
@@ -37,7 +37,7 @@ export function getDarkSegmentLabel(mode: ThemeMode): string {
 
 export function getThemeModeDescription(mode: ThemeMode): string {
   if (mode === "oled") {
-    return "Глубокий чёрный OLED-интерфейс в духе TIDAL с фиксированным акцентом ледяного циана.";
+    return "Глубокий чёрный OLED-интерфейс в духе TIDAL с чистым белым акцентом.";
   }
   return "Выбор светлой, тёмной (включая OLED) или системной цветовой схемы интерфейса.";
 }
@@ -47,7 +47,7 @@ export function getDynamicColorDescription(
   isOled: boolean
 ): string {
   if (isOled) {
-    return "В теме OLED закреплён фирменный акцент ледяного циана — адаптивное окрашивание обложкой отключено.";
+    return "В теме OLED закреплён чистый белый акцент — адаптивное окрашивание обложкой отключено.";
   }
   return scope === "full"
     ? "Вся палитра поверхностей и фонов тонируется под обложку текущего трека (Material You)."

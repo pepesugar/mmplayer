@@ -1,7 +1,6 @@
 import {
   Hct,
   MaterialDynamicColors,
-  SchemeFidelity,
   SchemeTonalSpot,
   argbFromHex,
   hexFromArgb,
@@ -10,8 +9,8 @@ import {
 import type { DynamicColorScope, ResolvedTheme } from "$lib/types";
 
 export const DEFAULT_SEED_HEX = "#8C7AE6";
-/** Фирменный ледяной циан (в духе TIDAL) — фиксированный акцент темы OLED. */
-export const OLED_SEED_HEX = "#00E5FF";
+/** Чистый белый акцент для монохромной OLED-темы в духе TIDAL. */
+export const OLED_ACCENT_HEX = "#FFFFFF";
 
 export interface M3ColorTokens {
   background: string;
@@ -64,7 +63,7 @@ function normalizeResolvedTheme(theme: boolean | ResolvedTheme): ResolvedTheme {
  * Generates an official Material Design 3 palette from a seed hex via Google's
  * HCT color space, paired with a crisp desktop surface hierarchy:
  * - light / dark: dynamic album accent (or full Material You surfaces)
- * - oled: true-black TIDAL-inspired hierarchy with locked icy-cyan accent
+ * - oled: true-black TIDAL-inspired hierarchy with locked pure-white accent
  */
 export function generateM3Tokens(
   seedHex: string,
@@ -76,16 +75,56 @@ export function generateM3Tokens(
   const isOled = resolved === "oled";
   const isDark = resolved !== "light";
 
-  let argb: number;
-  try {
-    argb = argbFromHex(isOled ? OLED_SEED_HEX : seedHex);
-  } catch {
-    argb = argbFromHex(isOled ? OLED_SEED_HEX : DEFAULT_SEED_HEX);
+  if (isOled) {
+    return {
+      primary: OLED_ACCENT_HEX,
+      onPrimary: "#000000",
+      primaryContainer: "#26262C",
+      onPrimaryContainer: "#FFFFFF",
+      secondary: "#D4D4DC",
+      onSecondary: "#0A0A0D",
+      secondaryContainer: "#1D1D22",
+      onSecondaryContainer: "#FFFFFF",
+      tertiary: "#B8B8C4",
+      onTertiary: "#0A0A0D",
+      tertiaryContainer: "#232329",
+      onTertiaryContainer: "#F5F5F7",
+      error: "#F2B8B5",
+      onError: "#601410",
+      errorContainer: "#8C1D18",
+      onErrorContainer: "#F9DEDC",
+      background: "#000000",
+      surface: "#000000",
+      surfaceDim: "#000000",
+      surfaceBright: "#242429",
+      surfaceContainerLowest: "#000000",
+      surfaceContainerLow: "#070709",
+      surfaceContainer: "#0E0E11",
+      surfaceContainerHigh: "#16161B",
+      surfaceContainerHighest: "#202026",
+      onSurface: "#F5F5F7",
+      onSurfaceVariant: "#9A9AA4",
+      outline: "rgba(255, 255, 255, 0.20)",
+      outlineVariant: "rgba(255, 255, 255, 0.09)",
+      scrim: "#000000",
+      shadow: "#000000",
+      inverseSurface: "#F5F5F7",
+      inverseOnSurface: "#0A0A0D",
+      inversePrimary: "#111114",
+      miniPlayerSurface: "#08080A",
+      islandBorder: "rgba(255, 255, 255, 0.08)",
+      miniPlayerBorder: "rgba(255, 255, 255, 0.11)",
+    };
   }
 
-  const scheme = isOled
-    ? new SchemeFidelity(Hct.fromInt(argb), true, contrastLevel)
-    : new SchemeTonalSpot(Hct.fromInt(argb), isDark, contrastLevel);
+  let argb: number;
+  try {
+    argb = argbFromHex(seedHex);
+  } catch {
+    argb = argbFromHex(DEFAULT_SEED_HEX);
+  }
+
+  const scheme = new SchemeTonalSpot(Hct.fromInt(argb), isDark, contrastLevel);
   const c = MaterialDynamicColors;
 
   const dynamicAccents = {
@@ -111,28 +150,6 @@ export function generateM3Tokens(
     inverseOnSurface: hexFromArgb(c.inverseOnSurface.getArgb(scheme)),
     inversePrimary: hexFromArgb(c.inversePrimary.getArgb(scheme)),
   };
-
-  if (isOled) {
-    return {
-      ...dynamicAccents,
-      background: "#000000",
-      surface: "#000000",
-      surfaceDim: "#000000",
-      surfaceBright: "#242429",
-      surfaceContainerLowest: "#000000",
-      surfaceContainerLow: "#070709",
-      surfaceContainer: "#0E0E11",
-      surfaceContainerHigh: "#16161B",
-      surfaceContainerHighest: "#202026",
-      onSurface: "#F5F5F7",
-      onSurfaceVariant: "#9A9AA4",
-      outline: "rgba(255, 255, 255, 0.20)",
-      outlineVariant: "rgba(255, 255, 255, 0.09)",
-      miniPlayerSurface: "#08080A",
-      islandBorder: "rgba(255, 255, 255, 0.08)",
-      miniPlayerBorder: "rgba(255, 255, 255, 0.11)",
-    };
-  }
 
   if (scope === "full") {
     const surfaceLowest = hexFromArgb(c.surfaceContainerLowest.getArgb(scheme));
