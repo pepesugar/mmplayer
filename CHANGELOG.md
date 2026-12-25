@@ -7,6 +7,9 @@
 ### Добавлено
 - **Пайплайн сборки и релиза GitHub Actions (`.github/workflows/release.yml`, `README.md`):** релиз автоматически выпускается при пуше в `main`, когда меняется исходный код приложения (изменения только документации релиз не запускают). Версия и описание релиза берутся из верхней записи `CHANGELOG.md`: пайплайн ставит тег `vX.Y.Z`, синхронизирует версии в `package.json` / `tauri.conf.json` / `Cargo.toml` / `Cargo.lock` бот-коммитом, а перед сборкой прогоняет проверки (`svelte-check`, vitest, `cargo test`) и публикует GitHub Release с установщиками NSIS и MSI через `tauri-apps/tauri-action@v1`. Если версия в CHANGELOG не поднята (тег уже существует), job падает с ошибкой.
 
+### Исправлено
+- **Пайплайн релиза (`.github/workflows/release.yml`):** версия из CHANGELOG теперь записывается в окружение шага (`$GITHUB_ENV`), а не только в output — раньше `$env:VERSION` была пустой и `npm pkg set` падал; `cargo update -p mmplayer` запускается с `--manifest-path src-tauri/Cargo.toml` (раньше искал манифест в корне репозитория и падал с «could not find Cargo.toml»); добавлена проверка непустой `VERSION` перед синхронизацией. Версии файлов синхронизированы до 10.0.3 (`tauri.conf.json`, `Cargo.toml`, `Cargo.lock`).
+
 ## 10.0.2 — 2026-12-25
 
 ### Исправлено
