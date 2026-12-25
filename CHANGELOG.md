@@ -2,6 +2,15 @@
 
 Все значимые изменения проекта MMPlayer документируются в этом файле.
 
+## 10.2.0 — 2026-12-25
+
+### Добавлено
+- **Живой переливающийся фон полноэкранного плеера (`src/lib/theme/coverAccent.ts`, `src/lib/theme/coverAccent.test.ts`, `src/lib/stores/theme.svelte.ts`, `src/lib/stores/theme.test.ts`, `src/lib/api/client.ts`, `src/lib/components/modals/SettingsModalContent.svelte`, `src/lib/components/player/FullscreenPlayer.svelte`):** извлечение до 3 доминирующих цветов из обложки альбома (`extractPaletteFromImageBytes` + `harmonizeAmbientPalette` в пространстве HCT с единым кэшем по URL), 3-слойный GPU-перелив фона в развёрнутом плеере с плавным перетеканием при смене трека (на OLED — глубокое свечение поверх `#000000`, на светлой — мягкая пастель, отключение анимации при `prefers-reduced-motion`) и отдельный переключатель «Живой фон полноэкранного плеера» в настройках (доступен на всех темах, включая OLED). Покрыто юнит-тестами.
+- **Безрамочный полноэкранный режим ОС и специальная раскладка (`src-tauri/capabilities/default.json`, `src/lib/api/client.ts`, `src/lib/stores/player.svelte.ts`, `src/lib/stores/player.test.ts`, `src/routes/+layout.svelte`, `src/lib/components/player/FullscreenPlayer.svelte`):** в оконном развёрнутом плеере добавлена кнопка входа в безрамочный режим (`fullscreen`, через Tauri `setFullscreen`, полностью скрывающий шапку Windows и панель задач). В безрамочном режиме применяется специальная раскладка: стрелка сворачивания сверху по центру, кнопка `[A]` переключения текста справа сверху, центрированный текст песни с мягким размытием неактивных строк, плавающая нижняя панель с кнопкой `info` рядом с названием трека и вертикальным ползунком громкости при наведении на иконку (клик по иконке — Mute/Unmute). Выход из безрамочного режима — по `Esc` (первый `Esc` возвращает оконный плеер, второй сворачивает его) и `F11`; сворачивание плеера автоматически выходит из безрамочного режима. Покрыто юнит-тестами.
+
+### Изменено
+- **Чистый белый акцент в теме OLED (`src/lib/theme/m3.ts`, `src/lib/theme/m3.test.ts`, `src/app.css`, `src/lib/theme/themeSettings.ts`, `src/lib/components/modals/SettingsModalContent.svelte`):** акцент OLED-темы переведён с голубого на чистый белый (`#FFFFFF` / `#000000` на кнопках, нейтрально-графитовые контейнеры), обновлены стартовые CSS-токены, подписи и индикатор OLED в меню выбора темы.
+
 ## 10.1.0 — 2026-12-25
 
 ### Добавлено
