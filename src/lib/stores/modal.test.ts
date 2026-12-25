@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ModalStore } from "./modal.svelte";
+import { ModalStore, shouldHideModalTopBar } from "./modal.svelte";
 
 describe("ModalStore", () => {
   it("replaces modal content via stack and supports back navigation", () => {
@@ -88,5 +88,16 @@ describe("ModalStore", () => {
 
     store.back();
     expect(store.current).toEqual({ type: "trackInfo", trackId: 42 });
+  });
+
+  it("hides floating modal top bar only when overlapping scroller scrolls down", () => {
+    // Полноразмерный скроллер (Свойства трека / Настройки): top совпадает с диалогом.
+    expect(shouldHideModalTopBar(0, 100, 100)).toBe(false);
+    expect(shouldHideModalTopBar(12, 100, 100)).toBe(false);
+    expect(shouldHideModalTopBar(13, 100, 100)).toBe(true);
+    expect(shouldHideModalTopBar(180, 100, 100)).toBe(true);
+
+    // Внутренний список ниже шапки (Релиз / Исполнитель): top ниже 56px от диалога.
+    expect(shouldHideModalTopBar(240, 172, 100)).toBe(false);
   });
 });

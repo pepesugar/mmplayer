@@ -2,7 +2,11 @@
   import { fade } from "svelte/transition";
   import Icon from "$lib/components/ui/Icon.svelte";
   import { heroStore } from "$lib/stores/hero.svelte";
-  import { modalStore } from "$lib/stores/modal.svelte";
+  import {
+    MODAL_TOP_BAR_ZONE_PX,
+    modalStore,
+    shouldHideModalTopBar,
+  } from "$lib/stores/modal.svelte";
   import { m3Modal } from "$lib/utils/motion";
   import { trapTab } from "$lib/utils/focusA11y";
   import ArtistModalContent from "./ArtistModalContent.svelte";
@@ -21,6 +25,14 @@
     return "";
   });
 
+  const entryScrollKey = $derived.by(() => {
+    if (!entry) return "";
+    if (entry.type === "settings") return `${entryKey}:${entry.tab}`;
+    if (entry.type === "artist") return `${entryKey}:${entry.tab}`;
+    if (entry.type === "release") return `${entryKey}:${entry.tab ?? "tracks"}`;
+    return entryKey;
+  });
+
   function dialogIn(node: Element) {
     if (heroStore.isExpandActive()) {
       return fade(node, { duration: 220 });
@@ -36,6 +48,7 @@
   }
 
   let dialogEl = $state<HTMLDivElement | null>(null);
+  let topBarHidden = $state(false);
 
   // Focus trap: Tab не уводит фокус за пределы диалога (a11y).
   function handleKeydown(event: KeyboardEvent) {
@@ -47,6 +60,34 @@
     if (entry && dialogEl) {
       dialogEl.focus();
     }
+  });
+
+  // Сбрасываем скрытие верхней панели при смене модального экрана или вкладки.
+  $effect(() => {
+    void entryScrollKey;
+    topBarHidden = false;
+  });
+
+  // Скрываем плавающий крестик (и «Назад») при прокрутке контента,
+  // заходящего под верхнюю панель (например, «Свойства файла» и «Настройки»).
+  $effect(() => {
+    const el = dialogEl;
+    if (!el || !entry) return;
+    const onScroll = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      const dialogTop = el.getBoundingClientRect().top;
+      const scrollerTop = target.getBoundingClientRect().top;
+      if (scrollerTop - dialogTop < MODAL_TOP_BAR_ZONE_PX) {
+        topBarHidden = shouldHideModalTopBar(
+          target.scrollTop,
+          scrollerTop,
+          dialogTop
+        );
+      }
+    };
+    el.addEventListener("scroll", onScroll, true);
+    return () => el.removeEventListener("scroll", onScroll, true);
   });
 </script>
 
@@ -74,13 +115,19 @@
     >
       <!-- Top bar: Back (if stack > 1) and Close -->
       <div class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between p-3">
-        <div class="pointer-events-auto">
+        <div
+          class="transition-all duration-150 {topBarHidden
+            ? 'pointer-events-none -translate-y-2 opacity-0'
+            : 'pointer-events-auto translate-y-0 opacity-100'}"
+          aria-hidden={topBarHidden}
+        >
           {#if modalStore.canGoBack}
             <button
               type="button"
-              class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
-              style="background-color: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface);"
+              class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] bg-transparent transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+              style="color: var(--md-sys-color-on-surface);"
               onclick={() => modalStore.back()}
+              tabindex={topBarHidden ? -1 : undefined}
               title="Назад"
               aria-label="Назад"
             >
@@ -89,12 +136,18 @@
           {/if}
         </div>
 
-        <div class="pointer-events-auto">
+        <div
+          class="transition-all duration-150 {topBarHidden
+            ? 'pointer-events-none -translate-y-2 opacity-0'
+            : 'pointer-events-auto translate-y-0 opacity-100'}"
+          aria-hidden={topBarHidden}
+        >
           <button
             type="button"
             class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
             style="background-color: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface);"
             onclick={() => modalStore.close()}
+            tabindex={topBarHidden ? -1 : undefined}
             title="Закрыть (Esc)"
             aria-label="Закрыть"
           >

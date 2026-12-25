@@ -1,6 +1,25 @@
 import { heroStore } from "$lib/stores/hero.svelte";
 import type { ArtistTab, FavoritesTab, ModalEntry, ReleaseKind, SettingsTab } from "$lib/types";
 
+export const MODAL_TOP_BAR_ZONE_PX = 56;
+export const MODAL_SCROLL_HIDE_THRESHOLD_PX = 12;
+
+/**
+ * Возвращает true, если прокручиваемая область модального окна заходит под
+ * плавающую верхнюю панель (крестик/назад) и пользователь прокрутил вниз —
+ * в этом случае плавающие кнопки скрываются, чтобы не перекрывать контент.
+ */
+export function shouldHideModalTopBar(
+  scrollTop: number,
+  scrollerTop: number,
+  dialogTop: number
+): boolean {
+  return (
+    scrollerTop - dialogTop < MODAL_TOP_BAR_ZONE_PX &&
+    scrollTop > MODAL_SCROLL_HIDE_THRESHOLD_PX
+  );
+}
+
 export class ModalStore {
   stack = $state<ModalEntry[]>([]);
 
