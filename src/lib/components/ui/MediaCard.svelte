@@ -183,4 +183,16 @@
   .m3-card:hover {
     background-color: var(--md-sys-color-surface-container-high);
   }
+
+  /* OLED (TIDAL): карточки без «коробки» в покое — обложки на чистом #000000,
+     при наведении/фокусе плавно проявляется графитовая подложка с тонкой рамкой. */
+  :global([data-theme="oled"]) .m3-card {
+    background-color: transparent;
+    border-color: transparent;
+  }
+  :global([data-theme="oled"]) .m3-card:hover,
+  :global([data-theme="oled"]) .m3-card:focus-visible {
+    background-color: var(--md-sys-color-surface-container-high);
+    border-color: var(--md-sys-color-outline-variant);
+  }
 </style>

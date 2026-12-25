@@ -2,7 +2,7 @@
 
 Все значимые изменения проекта MMPlayer документируются в этом файле.
 
-## 10.1.0 — 2026-12-25
+## 10.3.0 — 2026-12-26
 
 ### Добавлено
 - **Плавный слайд обложки при смене трека в полноэкранном плеере (`src/lib/utils/trackTransition.ts`, `src/lib/utils/trackTransition.test.ts`, `src/lib/utils/motion.ts`, `src/lib/utils/motion.test.ts`, `src/lib/components/player/FullscreenPlayer.svelte`, `src/lib/stores/player.svelte.ts`, `src/lib/stores/player.test.ts`):** при переключении треков в пределах 5 позиций очереди (включая зацикливание `repeat: "all"`) обложка плавно сдвигается по направлению перехода (`m3CoverSlide` на GPU `translate3d` + `scale` + `opacity` с кривой `m3EmphasizedEase`), не затрагивая Hero-полёт открытия/закрытия; при дальних прыжках (`> 5`), смене очереди или `prefers-reduced-motion` применяется мягкий кроссфейд. Добавлены подсказки направления навигации (`lastStepHint`) на случай рассинхрона IPC-событий и прогрев соседних обложек (`prev`/`next`). Покрыто юнит-тестами.
@@ -10,6 +10,26 @@
 ### Улучшено
 - **Быстрое извлечение акцентного цвета из обложки (`src/lib/theme/coverAccent.ts`, `src/lib/theme/coverAccent.test.ts`, `src/lib/stores/theme.svelte.ts`, `src/lib/stores/theme.test.ts`, `src/lib/stores/player.svelte.ts`):** размер сэмпла уменьшен с `64×64` до `32×32` на переиспользуемом offscreen `<canvas>`, добавлены `AbortSignal`-отмена устаревших загрузок (с подсчётом ссылок без отравления кэша и без лишних прогонов `QuantizerCelebi` при быстром переключении треков), таймаут загрузки (`4000 ms`), ограниченный LRU-кэш (`256` записей) и отложенный префетч акцента следующего трека очереди. Покрыто юнит-тестами.
 
+## 10.2.1 — 2026-12-25
+
+### Исправлено
+- **Безрамочный полноэкранный плеер (`FullscreenPlayer.svelte`, `app.css`):** кнопка Play/Pause приведена к скруглённо-квадратной форме extended FAB (`h-12 px-8 rounded-[var(--md-sys-shape-fab)]`), как в оконном развёрнутом плеере; кнопка переключения текста в правом верхнем углу приведена к единому системному шаблону `Тт`; выровнены три колонки нижней панели по симметричной сетке `1fr / 2fr / 1fr` и по вертикальному центру (Play/Pause и прогресс-бар теперь строго под обложкой и верхней стрелкой `v`), убран лишний разрыв между названием трека и кнопками `info` / `♥` / `≡+`, а также исправлено двойное смещение (`-translate-x-1/2` + `transform`) и отступ `.m3-slider` у всплывающего вертикального ползунка громкости.
+
+## 10.2.0 — 2026-12-25
+
+### Добавлено
+- **Живой переливающийся фон полноэкранного плеера (`src/lib/theme/coverAccent.ts`, `src/lib/theme/coverAccent.test.ts`, `src/lib/stores/theme.svelte.ts`, `src/lib/stores/theme.test.ts`, `src/lib/api/client.ts`, `src/lib/components/modals/SettingsModalContent.svelte`, `src/lib/components/player/FullscreenPlayer.svelte`):** извлечение до 3 доминирующих цветов из обложки альбома (`extractPaletteFromImageBytes` + `harmonizeAmbientPalette` в пространстве HCT с единым кэшем по URL), 3-слойный GPU-перелив фона в развёрнутом плеере с плавным перетеканием при смене трека (на OLED — глубокое свечение поверх `#000000`, на светлой — мягкая пастель, отключение анимации при `prefers-reduced-motion`) и отдельный переключатель «Живой фон полноэкранного плеера» в настройках (доступен на всех темах, включая OLED). Покрыто юнит-тестами.
+- **Безрамочный полноэкранный режим ОС и специальная раскладка (`src-tauri/capabilities/default.json`, `src/lib/api/client.ts`, `src/lib/stores/player.svelte.ts`, `src/lib/stores/player.test.ts`, `src/routes/+layout.svelte`, `src/lib/components/player/FullscreenPlayer.svelte`):** в оконном развёрнутом плеере добавлена кнопка входа в безрамочный режим (`fullscreen`, через Tauri `setFullscreen`, полностью скрывающий шапку Windows и панель задач). В безрамочном режиме применяется специальная раскладка: стрелка сворачивания сверху по центру, кнопка `[A]` переключения текста справа сверху, центрированный текст песни с мягким размытием неактивных строк, плавающая нижняя панель с кнопкой `info` рядом с названием трека и вертикальным ползунком громкости при наведении на иконку (клик по иконке — Mute/Unmute). Выход из безрамочного режима — по `Esc` (первый `Esc` возвращает оконный плеер, второй сворачивает его) и `F11`; сворачивание плеера автоматически выходит из безрамочного режима. Покрыто юнит-тестами.
+
+### Изменено
+- **Чистый белый акцент в теме OLED (`src/lib/theme/m3.ts`, `src/lib/theme/m3.test.ts`, `src/app.css`, `src/lib/theme/themeSettings.ts`, `src/lib/components/modals/SettingsModalContent.svelte`):** акцент OLED-темы переведён с голубого на чистый белый (`#FFFFFF` / `#000000` на кнопках, нейтрально-графитовые контейнеры), обновлены стартовые CSS-токены, подписи и индикатор OLED в меню выбора темы.
+
+## 10.1.0 — 2026-12-25
+
+### Добавлено
+- **Тема OLED в стиле TIDAL (`src/lib/types/index.ts`, `src/lib/theme/m3.ts`, `src/lib/theme/m3.test.ts`, `src/lib/stores/theme.svelte.ts`, `src/lib/stores/theme.test.ts`, `src/lib/api/client.ts`):** добавлен новый режим оформления `oled` с абсолютно чёрным холстом (`#000000`), нейтральной графитовой иерархией контейнеров, hairline-границами и закреплённым фирменным акцентом ледяного циана (`#00E5FF`, `SchemeFidelity`). На OLED окрашивание цветом активного альбома отключено (`dynamicColorLocked`), при этом `seedHex` текущего трека сохраняется в памяти и мгновенно применяется при возврате на светлую/тёмную тему; режим сохраняется в `localStorage` и через `update_setting("theme_mode")`. Покрыто юнит-тестами.
+- **Выбор «Тёмный / OLED» и блокировка окрашивания в настройках (`src/lib/components/modals/SettingsModalContent.svelte`, `src/lib/theme/themeSettings.ts`, `src/lib/theme/themeSettings.test.ts`):** нажатие на сегмент «темный» в блоке «Цвет темы» открывает выпадающее M3-меню с выбором «Тёмный» / «OLED» (при выбранном OLED сегмент отображает `OLED`, системный режим «по умол.» остаётся привязан к обычной светлой/тёмной теме). Блок «Окрашивание цветом активного альбома» на OLED затемняется, помечается иконкой замка (`lock`) и при попытке нажатия выводит M3-снекбар о недоступности на теме OLED; поиск по настройкам дополнен ключевыми словами `oled`/`amoled`/`циан`. Покрыто юнит-тестами.
+- **TIDAL OLED-стили интерфейса (`src/app.html`, `src/app.css`, `src/lib/components/ui/MediaCard.svelte`, `src/lib/components/player/FullscreenPlayer.svelte`, `src/lib/components/modals/ModalHost.svelte`, `src/lib/components/player/QueuePanel.svelte`, `src/lib/components/player/AudioPanel.svelte`, `src/lib/components/settings/ParametricEqCanvas.svelte`):** карточки альбомов и миксов на OLED в покое не имеют рамки и сливаются с `#000000`, проявляя графитовую подложку и тонкий контур при наведении; полноэкранный плеер переведён на `#000000` с приглушённым циановым свечением обложки; усилены scrim и границы модальных окон, очереди и аудиопанели; добавлены раннее выставление `data-theme="oled"` до первого кадра и обновление канваса параметрического EQ при смене `seedHex`.
 ## 10.0.4 — 2026-12-25
 
 ### Исправлено

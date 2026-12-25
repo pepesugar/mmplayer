@@ -104,7 +104,12 @@ export const api = {
   loadThemeMode(): ThemeMode {
     if (typeof localStorage !== "undefined") {
       const saved = localStorage.getItem("mmplayer.themeMode");
-      if (saved === "system" || saved === "light" || saved === "dark") {
+      if (
+        saved === "system" ||
+        saved === "light" ||
+        saved === "dark" ||
+        saved === "oled"
+      ) {
         return saved;
       }
     }
@@ -130,6 +135,61 @@ export const api = {
       }
     }
     return "accent";
+  },
+
+  async saveAmbientBackground(enabled: boolean): Promise<void> {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem("mmplayer.ambientBackground", enabled ? "1" : "0");
+    }
+    await safeInvoke(
+      "update_setting",
+      { key: "ambient_background", value: enabled ? "true" : "false" },
+      () => undefined
+    );
+  },
+
+  loadAmbientBackground(): boolean {
+    if (typeof localStorage !== "undefined") {
+      const saved = localStorage.getItem("mmplayer.ambientBackground");
+      if (saved === "0" || saved === "false") {
+        return false;
+      }
+    }
+    return true;
+  },
+
+  /** Переключить настоящий безрамочный полноэкранный режим окна ОС (скрывает шапку Windows и панель задач). */
+  async setWindowFullscreen(enabled: boolean): Promise<boolean> {
+    if (isTauriRuntime()) {
+      try {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const win = getCurrentWindow();
+        await win.setFullscreen(enabled);
+        return await win.isFullscreen();
+      } catch {
+        return enabled;
+      }
+    }
+    if (typeof document !== "undefined") {
+      try {
+        if (
+          enabled &&
+          !document.fullscreenElement &&
+          typeof document.documentElement.requestFullscreen === "function"
+        ) {
+          await document.documentElement.requestFullscreen();
+        } else if (
+          !enabled &&
+          document.fullscreenElement &&
+          typeof document.exitFullscreen === "function"
+        ) {
+          await document.exitFullscreen();
+        }
+      } catch {
+        // Ignore browser fullscreen gesture errors in non-Tauri dev previews.
+      }
+    }
+    return enabled;
   },
 
   async getTrackLyrics(trackId: number): Promise<TrackLyrics | null> {

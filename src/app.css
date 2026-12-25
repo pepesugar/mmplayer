@@ -58,6 +58,33 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* Стартовые OLED-токены до гидратации (исключают серое мигание при запуске) */
+:root[data-theme="oled"] {
+  --md-sys-color-background: #000000;
+  --md-sys-color-surface: #000000;
+  --md-sys-color-surface-dim: #000000;
+  --md-sys-color-surface-bright: #242429;
+  --md-sys-color-surface-container-lowest: #000000;
+  --md-sys-color-surface-container-low: #070709;
+  --md-sys-color-surface-container: #0e0e11;
+  --md-sys-color-surface-container-high: #16161b;
+  --md-sys-color-surface-container-highest: #202026;
+  --md-sys-color-mini-player: #08080a;
+  --md-sys-color-island-border: rgba(255, 255, 255, 0.08);
+  --md-sys-color-mini-player-border: rgba(255, 255, 255, 0.11);
+  --md-sys-color-primary: #ffffff;
+  --md-sys-color-on-primary: #000000;
+  --md-sys-color-primary-container: #26262c;
+  --md-sys-color-on-primary-container: #ffffff;
+  --md-sys-color-secondary-container: #1d1d22;
+  --md-sys-color-on-secondary-container: #ffffff;
+  --md-sys-color-on-surface: #f5f5f7;
+  --md-sys-color-on-surface-variant: #9a9aa4;
+  --md-sys-color-outline: rgba(255, 255, 255, 0.2);
+  --md-sys-color-outline-variant: rgba(255, 255, 255, 0.09);
+  color-scheme: dark;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -325,6 +352,7 @@ button:not(:disabled):hover > .material-symbol[data-icon="tune"] {
 input[type="range"].m3-slider {
   -webkit-appearance: none;
   appearance: none;
+  margin: 0;
   height: 16px;
   background: transparent;
   cursor: pointer;
@@ -361,6 +389,21 @@ input[type="range"].m3-slider::-webkit-slider-thumb {
 
 input[type="range"].m3-slider:hover::-webkit-slider-thumb {
   transform: scale(1.35);
+}
+
+/* OLED (TIDAL-style): чёткая дорожка слайдера и мягкое белое свечение бегунка */
+:root[data-theme="oled"] input[type="range"].m3-slider::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    to right,
+    var(--md-sys-color-primary) 0%,
+    var(--md-sys-color-primary) var(--slider-pct, 0%),
+    rgba(255, 255, 255, 0.16) var(--slider-pct, 0%),
+    rgba(255, 255, 255, 0.16) 100%
+  );
+}
+
+:root[data-theme="oled"] input[type="range"].m3-slider:hover::-webkit-slider-thumb {
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.45);
 }
 
 input[type="range"].m3-slider:disabled {

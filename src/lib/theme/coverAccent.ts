@@ -1,15 +1,19 @@
 import {
+  Hct,
   QuantizerCelebi,
   Score,
+  argbFromHex,
   argbFromRgb,
   hexFromArgb,
 } from "@material/material-color-utilities";
+import type { AmbientPalette } from "$lib/types";
 
 export const MAX_SAMPLE_DIMENSION = 32;
 export const DEFAULT_ACCENT_CACHE_LIMIT = 256;
 export const DEFAULT_IMAGE_LOAD_TIMEOUT_MS = 4000;
 const QUANTIZER_MAX_COLORS = 128;
 const NO_COLOR_SENTINEL = 0;
+const DEFAULT_AMBIENT_FALLBACK = "#8C7AE6";
 
 export interface CoverAccentLoadOptions {
   signal?: AbortSignal;
@@ -17,22 +21,23 @@ export interface CoverAccentLoadOptions {
 }
 
 interface InFlightEntry {
-  promise: Promise<string | null>;
+  promise: Promise<string[] | null>;
   controller: AbortController;
   refCount: number;
 }
 
 /**
- * Bounded LRU in-memory cache of resolved cover accent hex values by cover URL.
+ * Bounded LRU in-memory cache of resolved cover palettes (1..3 ranked hex
+ * colors) by cover URL.
  * `null` means extraction produced no usable chromatic color or failed,
  * so the caller should keep the album's generated fallback color.
  */
-const accentCache = new Map<string, string | null>();
+const accentCache = new Map<string, string[] | null>();
 const inFlightRequests = new Map<string, InFlightEntry>();
 let accentCacheLimit = DEFAULT_ACCENT_CACHE_LIMIT;
 let sharedSampleCanvas: HTMLCanvasElement | null = null;
 
-function readCachedAccent(coverUrl: string): string | null | undefined {
+function readCachedPalette(coverUrl: string): string[] | null | undefined {
   if (!accentCache.has(coverUrl)) return undefined;
   const value = accentCache.get(coverUrl) ?? null;
   // Refresh LRU recency
@@ -41,7 +46,7 @@ function readCachedAccent(coverUrl: string): string | null | undefined {
   return value;
 }
 
-function writeCachedAccent(coverUrl: string, value: string | null): void {
+function writeCachedPalette(coverUrl: string, value: string[] | null): void {
   if (accentCache.has(coverUrl)) {
     accentCache.delete(coverUrl);
   }
@@ -105,15 +110,16 @@ export function computeSampleSize(
 }
 
 /**
- * Extracts the best Material Design 3 seed hex color from raw RGBA pixel bytes
+ * Extracts up to `desired` ranked chromatic hex colors from raw RGBA pixel bytes
  * using Google's QuantizerCelebi + Score pipeline.
  *
- * Returns `null` if there are no opaque pixels or if the image is purely
- * achromatic (grayscale/black/white) and yields no suitable theme accent.
+ * Returns an empty array if there are no opaque pixels or if the image is purely
+ * achromatic (grayscale/black/white).
  */
-export function extractAccentFromImageBytes(
-  imageBytes: Uint8ClampedArray | Uint8Array | readonly number[]
-): string | null {
+export function extractPaletteFromImageBytes(
+  imageBytes: Uint8ClampedArray | Uint8Array | readonly number[],
+  desired = 3
+): string[] {
   const pixels: number[] = [];
   for (let i = 0; i + 3 < imageBytes.length; i += 4) {
     const a = imageBytes[i + 3];
@@ -125,26 +131,107 @@ export function extractAccentFromImageBytes(
   }
 
   if (pixels.length === 0) {
-    return null;
+    return [];
   }
 
   const quantized = QuantizerCelebi.quantize(pixels, QUANTIZER_MAX_COLORS);
   if (quantized.size === 0) {
-    return null;
+    return [];
   }
 
   const ranked = Score.score(quantized, {
-    desired: 1,
+    desired: Math.max(1, desired),
     fallbackColorARGB: NO_COLOR_SENTINEL,
     filter: true,
   });
 
-  const top = ranked[0];
-  if (top === undefined || top === NO_COLOR_SENTINEL) {
-    return null;
+  const unique: string[] = [];
+  for (const argb of ranked) {
+    if (argb === NO_COLOR_SENTINEL) continue;
+    const hex = hexFromArgb(argb);
+    if (!unique.includes(hex)) {
+      unique.push(hex);
+    }
   }
+  return unique;
+}
 
-  return hexFromArgb(top);
+/**
+ * Extracts the best Material Design 3 seed hex color from raw RGBA pixel bytes
+ * using Google's QuantizerCelebi + Score pipeline.
+ *
+ * Returns `null` if there are no opaque pixels or if the image is purely
+ * achromatic (grayscale/black/white) and yields no suitable theme accent.
+ */
+export function extractAccentFromImageBytes(
+  imageBytes: Uint8ClampedArray | Uint8Array | readonly number[]
+): string | null {
+  return extractPaletteFromImageBytes(imageBytes, 1)[0] ?? null;
+}
+
+function tuneAmbientHex(
+  hex: string,
+  hueShiftDeg = 0,
+  targetTone = 48
+): string {
+  let argb: number;
+  try {
+    argb = argbFromHex(hex);
+  } catch {
+    argb = argbFromHex(DEFAULT_AMBIENT_FALLBACK);
+  }
+  const hct = Hct.fromInt(argb);
+  const hue = (hct.hue + hueShiftDeg + 360) % 360;
+  const chroma = Math.max(28, Math.min(72, hct.chroma));
+  return hexFromArgb(Hct.from(hue, chroma, targetTone).toInt());
+}
+
+/**
+ * Builds a rich 3-color ambient tuple for the fullscreen player's living
+ * background from 0..3 extracted cover colors plus a fallback hex.
+ */
+export function harmonizeAmbientPalette(
+  extractedColors: readonly string[] | null | undefined,
+  fallbackHex: string | null | undefined
+): AmbientPalette {
+  const safeFallback =
+    fallbackHex && fallbackHex.startsWith("#")
+      ? fallbackHex
+      : DEFAULT_AMBIENT_FALLBACK;
+  const colors = (extractedColors ?? []).filter((c) => c.startsWith("#"));
+
+  if (colors.length >= 3) {
+    return [
+      tuneAmbientHex(colors[0], 0, 50),
+      tuneAmbientHex(colors[1], 0, 44),
+      tuneAmbientHex(colors[2], 0, 54),
+    ];
+  }
+  if (colors.length === 2) {
+    return [
+      tuneAmbientHex(colors[0], 0, 50),
+      tuneAmbientHex(colors[1], 0, 44),
+      tuneAmbientHex(colors[0], 34, 54),
+    ];
+  }
+  const base = colors[0] ?? safeFallback;
+  return [
+    tuneAmbientHex(base, 0, 50),
+    tuneAmbientHex(base, 32, 42),
+    tuneAmbientHex(base, -28, 56),
+  ];
+}
+
+/**
+ * Synchronous lookup in the cover palette cache.
+ * Returns `undefined` on cache miss, `null` if extraction previously failed or
+ * found no chromatic color, or the cached array of 1..3 hex strings.
+ */
+export function getCachedCoverPalette(
+  coverUrl: string | null | undefined
+): string[] | null | undefined {
+  if (!isRealAlbumCoverUrl(coverUrl)) return undefined;
+  return readCachedPalette(coverUrl);
 }
 
 /**
@@ -155,8 +242,9 @@ export function extractAccentFromImageBytes(
 export function getCachedCoverAccent(
   coverUrl: string | null | undefined
 ): string | null | undefined {
-  if (!isRealAlbumCoverUrl(coverUrl)) return undefined;
-  return readCachedAccent(coverUrl);
+  const cached = getCachedCoverPalette(coverUrl);
+  if (cached === undefined) return undefined;
+  return cached?.[0] ?? null;
 }
 
 /**
@@ -172,7 +260,7 @@ export function setCoverAccentCacheLimit(limit: number): void {
   }
 }
 
-/** Clears the in-memory cover accent cache (primarily for tests). */
+/** Clears the in-memory cover accent/palette cache (primarily for tests). */
 export function clearCoverAccentCache(): void {
   for (const entry of inFlightRequests.values()) {
     entry.controller.abort();
@@ -291,14 +379,14 @@ function attachCallerSignal(
   coverUrl: string,
   entry: InFlightEntry,
   signal?: AbortSignal
-): Promise<string | null> {
+): Promise<string[] | null> {
   if (!signal) {
     return entry.promise.finally(() => {
       entry.refCount = Math.max(0, entry.refCount - 1);
     });
   }
 
-  return new Promise<string | null>((resolve) => {
+  return new Promise<string[] | null>((resolve) => {
     let settled = false;
 
     const onAbort = () => {
@@ -341,7 +429,7 @@ function attachCallerSignal(
 }
 
 /**
- * Extracts and caches the Material 3 accent color for an album cover URL.
+ * Extracts and caches up to 3 ranked chromatic colors for an album cover URL.
  *
  * Supports cancellation via `options.signal`: when all waiters for a URL abort
  * before extraction finishes, the image load is aborted, QuantizerCelebi is
@@ -350,16 +438,16 @@ function attachCallerSignal(
  * Returns `null` when the URL is missing, procedural SVG, unreadable,
  * achromatic, or aborted — signalling the caller to keep the fallback color.
  */
-export async function extractAccentFromCoverUrl(
+export async function extractPaletteFromCoverUrl(
   coverUrl: string | null | undefined,
   loader: ImageBytesLoader = loadImageBytesViaCanvas,
   options?: CoverAccentLoadOptions
-): Promise<string | null> {
+): Promise<string[] | null> {
   if (!isRealAlbumCoverUrl(coverUrl) || options?.signal?.aborted) {
     return null;
   }
 
-  const cached = readCachedAccent(coverUrl);
+  const cached = readCachedPalette(coverUrl);
   if (cached !== undefined) {
     return cached;
   }
@@ -386,15 +474,16 @@ export async function extractAccentFromCoverUrl(
       if (controller.signal.aborted) {
         return null;
       }
-      const accent = bytes ? extractAccentFromImageBytes(bytes) : null;
+      const colors = bytes ? extractPaletteFromImageBytes(bytes, 3) : [];
       if (controller.signal.aborted) {
         return null;
       }
-      writeCachedAccent(coverUrl, accent);
-      return accent;
+      const result = colors.length > 0 ? colors : null;
+      writeCachedPalette(coverUrl, result);
+      return result;
     } catch {
       if (!controller.signal.aborted) {
-        writeCachedAccent(coverUrl, null);
+        writeCachedPalette(coverUrl, null);
       }
       return null;
     } finally {
@@ -406,4 +495,19 @@ export async function extractAccentFromCoverUrl(
 
   inFlightRequests.set(coverUrl, createdEntry);
   return attachCallerSignal(coverUrl, createdEntry, options?.signal);
+}
+
+/**
+ * Extracts and caches the Material 3 accent color for an album cover URL.
+ *
+ * Returns `null` when the URL is missing, procedural SVG, unreadable, or
+ * achromatic — signalling the caller to keep the generated fallback color.
+ */
+export async function extractAccentFromCoverUrl(
+  coverUrl: string | null | undefined,
+  loader: ImageBytesLoader = loadImageBytesViaCanvas,
+  options?: CoverAccentLoadOptions
+): Promise<string | null> {
+  const palette = await extractPaletteFromCoverUrl(coverUrl, loader, options);
+  return palette?.[0] ?? null;
 }
