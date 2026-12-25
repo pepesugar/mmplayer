@@ -98,12 +98,15 @@ export class PlaylistMenuStore {
   trackId = $state<number | null>(null);
   placement = $state<PlaylistMenuPlacement>("button");
   anchorRect = $state<AnchorRect>({ left: 240, top: 240, right: 280, bottom: 280 });
+  private onBack = $state<(() => void) | null>(null);
 
   isOpen = $derived(this.trackId !== null);
+  canGoBack = $derived(this.onBack !== null);
 
   open(trackId: number, event?: MouseEvent): void {
     this.trackId = trackId;
     this.placement = "button";
+    this.onBack = null;
     if (event) {
       const rect = (
         event.currentTarget as HTMLElement | null
@@ -131,16 +134,30 @@ export class PlaylistMenuStore {
   openFromMiniPlayer(trackId: number): void {
     this.trackId = trackId;
     this.placement = "miniplayer";
+    this.onBack = null;
   }
 
-  openReplacingMenu(trackId: number, left: number, top: number): void {
+  openReplacingMenu(
+    trackId: number,
+    left: number,
+    top: number,
+    onBack?: () => void
+  ): void {
     this.trackId = trackId;
     this.placement = "replace";
     this.anchorRect = { left, top, right: left, bottom: top };
+    this.onBack = onBack ?? null;
+  }
+
+  goBack(): void {
+    const callback = this.onBack;
+    this.close();
+    callback?.();
   }
 
   close(): void {
     this.trackId = null;
+    this.onBack = null;
   }
 }
 

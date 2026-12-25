@@ -15,6 +15,13 @@ export interface TrackMenuRequest {
 
 export type TrackMenuAlign = "cursor" | "button";
 
+export interface TrackMenuSnapshot {
+  request: TrackMenuRequest;
+  anchorX: number;
+  anchorY: number;
+  align: TrackMenuAlign;
+}
+
 const MENU_WIDTH = 224;
 const MENU_HEIGHT_DEFAULT = 300;
 const MENU_HEIGHT_WITH_REMOVE = 344;
@@ -135,6 +142,15 @@ export class TrackMenuStore {
     this.anchorX = event.clientX;
     this.anchorY = event.clientY;
     this.align = "cursor";
+    this.isOpen = true;
+  }
+
+  reopen(snapshot: TrackMenuSnapshot): void {
+    playlistMenuStore.close();
+    this.request = snapshot.request;
+    this.anchorX = snapshot.anchorX;
+    this.anchorY = snapshot.anchorY;
+    this.align = snapshot.align;
     this.isOpen = true;
   }
 

@@ -131,4 +131,22 @@ describe("PlaylistMenuStore", () => {
     expect(store.isOpen).toBe(false);
     expect(store.trackId).toBeNull();
   });
+
+  it("supports back navigation callback when replacing track context menu", () => {
+    const store = new PlaylistMenuStore();
+    let returned = false;
+
+    store.openReplacingMenu(15, 400, 220, () => {
+      returned = true;
+    });
+    expect(store.canGoBack).toBe(true);
+
+    store.goBack();
+    expect(returned).toBe(true);
+    expect(store.isOpen).toBe(false);
+    expect(store.canGoBack).toBe(false);
+
+    store.openFromMiniPlayer(15);
+    expect(store.canGoBack).toBe(false);
+  });
 });

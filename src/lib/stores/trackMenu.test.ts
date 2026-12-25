@@ -74,5 +74,17 @@ describe("TrackMenuStore", () => {
     store.close();
     expect(store.isOpen).toBe(false);
     expect(store.request).toBeNull();
+
+    store.reopen({
+      request: { track, tracks: INITIAL_TRACKS, index: 0 },
+      anchorX: 320,
+      anchorY: 240,
+      align: "cursor",
+    });
+    expect(store.isOpen).toBe(true);
+    expect(store.anchorX).toBe(320);
+    expect(store.anchorY).toBe(240);
+    expect(store.align).toBe("cursor");
+    expect(store.request?.track.id).toBe(track.id);
   });
 });

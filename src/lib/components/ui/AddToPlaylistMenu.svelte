@@ -142,16 +142,34 @@
       tabindex="-1"
     >
       <!-- Header -->
-      <div class="flex items-center justify-between pb-2 pl-5 pr-3 pt-3">
-        <span
-          class="text-sm font-semibold"
-          style="color: var(--md-sys-color-on-surface);"
-        >
-          Добавить в плейлист
-        </span>
+      <div
+        class="flex items-center justify-between gap-1 pb-2 pr-3 pt-3 {playlistMenuStore.canGoBack
+          ? 'pl-2'
+          : 'pl-5'}"
+      >
+        <div class="flex min-w-0 items-center gap-1">
+          {#if playlistMenuStore.canGoBack}
+            <button
+              type="button"
+              class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--md-sys-shape-button-small)] bg-transparent transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+              style="color: var(--md-sys-color-on-surface);"
+              onclick={() => playlistMenuStore.goBack()}
+              title="Назад"
+              aria-label="Назад к меню трека"
+            >
+              <Icon name="arrow_back" size={19} />
+            </button>
+          {/if}
+          <span
+            class="truncate text-sm font-semibold"
+            style="color: var(--md-sys-color-on-surface);"
+          >
+            Добавить в плейлист
+          </span>
+        </div>
         <button
           type="button"
-          class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
           style="background-color: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface);"
           onclick={() => playlistMenuStore.close()}
           aria-label="Закрыть"

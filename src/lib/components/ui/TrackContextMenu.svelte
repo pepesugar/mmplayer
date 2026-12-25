@@ -77,13 +77,21 @@
   }
 
   function handleAddToPlaylist() {
-    if (!track) return;
+    if (!track || !req) return;
     const trackId = track.id;
     const rect = menuEl?.getBoundingClientRect();
     const left = rect ? rect.left : trackMenuStore.anchorX;
     const top = rect ? rect.top : trackMenuStore.anchorY;
+    const snapshot = {
+      request: req,
+      anchorX: trackMenuStore.anchorX,
+      anchorY: trackMenuStore.anchorY,
+      align: trackMenuStore.align,
+    };
     trackMenuStore.close();
-    playlistMenuStore.openReplacingMenu(trackId, left, top);
+    playlistMenuStore.openReplacingMenu(trackId, left, top, () => {
+      trackMenuStore.reopen(snapshot);
+    });
   }
 
   function handleToggleFavorite() {
