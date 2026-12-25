@@ -49,6 +49,10 @@ function shuffleArray<T>(items: T[]): T[] {
   return arr;
 }
 
+const SEEK_SETTLE_MIN_MS = 150;
+const SEEK_GUARD_TIMEOUT_MS = 650;
+const SEEK_MATCH_TOLERANCE_MS = 2000;
+
 export class PlayerStore {
   queueIds = $state<number[]>([]);
   queueIndex = $state<number>(-1);
@@ -61,6 +65,7 @@ export class PlayerStore {
   repeatMode = $state<RepeatMode>("off");
   shuffle = $state<boolean>(false);
   lastError = $state<string | null>(null);
+  isScrubbing = $state<boolean>(false);
 
   fullscreenOpen = $state<boolean>(false);
   audioPanelOpen = $state<boolean>(false);
@@ -72,6 +77,10 @@ export class PlayerStore {
   private timerId: ReturnType<typeof setInterval> | null = null;
   private unlisteners: Array<() => void> = [];
   private queueRevision = -1;
+  private scrubDirty = false;
+  private pendingSeekTargetMs: number | null = null;
+  private pendingSeekNotBefore = 0;
+  private pendingSeekUntil = 0;
 
   isPlaying = $derived(this.playbackState === "playing");
 
@@ -113,16 +122,11 @@ export class PlayerStore {
 
       const unsubs = await Promise.all([
         onPlaybackProgress((p) => {
-          if (p.trackId !== null && p.trackId !== this.activeTrackId) {
-            this.activeTrackId = p.trackId;
-            this.onTrackActivated(p.trackId);
-          }
-          this.positionMs = p.positionMs;
-          if (p.durationMs > 0) {
-            this.backendDurationMs = p.durationMs;
-          }
+          this.applyPlaybackProgress(p);
         }),
         onTrackStarted((p) => {
+          this.clearSeekGuard();
+          this.cancelScrub();
           this.activeTrackId = p.trackId;
           this.positionMs = p.positionMs ?? 0;
           if (p.durationMs !== undefined && p.durationMs > 0) {
@@ -165,6 +169,8 @@ export class PlayerStore {
 
     const ids = tracks.map((t) => t.id);
     const nextIndex = clamp(startIndex, 0, ids.length - 1);
+    this.clearSeekGuard();
+    this.cancelScrub();
 
     if (isTauriRuntime()) {
       this.lastError = null;
@@ -215,6 +221,8 @@ export class PlayerStore {
   }
 
   playLibraryShuffled(): void {
+    this.clearSeekGuard();
+    this.cancelScrub();
     if (isTauriRuntime()) {
       this.lastError = null;
       this.shuffle = true;
@@ -287,6 +295,8 @@ export class PlayerStore {
   }
 
   stop(): void {
+    this.clearSeekGuard();
+    this.cancelScrub();
     if (isTauriRuntime()) {
       void ipcStop().catch((err) => {
         this.lastError = err instanceof Error ? err.message : String(err);
@@ -299,6 +309,8 @@ export class PlayerStore {
   }
 
   next(): void {
+    this.clearSeekGuard();
+    this.cancelScrub();
     if (isTauriRuntime()) {
       void ipcNextTrack().catch((err) => {
         this.lastError = err instanceof Error ? err.message : String(err);
@@ -337,6 +349,8 @@ export class PlayerStore {
   }
 
   previous(): void {
+    this.clearSeekGuard();
+    this.cancelScrub();
     if (isTauriRuntime()) {
       void ipcPreviousTrack().catch((err) => {
         this.lastError = err instanceof Error ? err.message : String(err);
@@ -369,17 +383,89 @@ export class PlayerStore {
     }
   }
 
-  seek(ms: number): void {
+  private getEffectiveDurationMs(): number {
     // durationMs === 0 means "unknown": fall back to the backend-reported duration.
     const trackDuration = this.currentTrack?.durationMs ?? 0;
-    const duration =
-      trackDuration > 0
-        ? trackDuration
-        : (this.backendDurationMs ?? 0);
+    return trackDuration > 0 ? trackDuration : (this.backendDurationMs ?? 0);
+  }
+
+  private clearSeekGuard(): void {
+    this.pendingSeekTargetMs = null;
+    this.pendingSeekNotBefore = 0;
+    this.pendingSeekUntil = 0;
+  }
+
+  applyPlaybackProgress(
+    p: { trackId: number | null; positionMs: number; durationMs: number },
+    now = Date.now()
+  ): void {
+    if (p.trackId !== null && p.trackId !== this.activeTrackId) {
+      this.activeTrackId = p.trackId;
+      this.clearSeekGuard();
+      this.cancelScrub();
+      this.onTrackActivated(p.trackId);
+    }
+    if (p.durationMs > 0) {
+      this.backendDurationMs = p.durationMs;
+    }
+    // Пока пользователь тянет ползунок, входящие тики не должны перебивать позицию.
+    if (this.isScrubbing) {
+      return;
+    }
+    if (this.pendingSeekTargetMs !== null) {
+      if (now >= this.pendingSeekUntil) {
+        this.clearSeekGuard();
+      } else if (
+        now >= this.pendingSeekNotBefore &&
+        Math.abs(p.positionMs - this.pendingSeekTargetMs) <=
+          SEEK_MATCH_TOLERANCE_MS
+      ) {
+        this.clearSeekGuard();
+      } else {
+        // Игнорируем устаревший тик позиции, выпущенный бэкендом до завершения seek.
+        return;
+      }
+    }
+    this.positionMs = p.positionMs;
+  }
+
+  beginScrub(): void {
+    this.isScrubbing = true;
+    this.scrubDirty = false;
+  }
+
+  previewScrub(ms: number): void {
+    const duration = this.getEffectiveDurationMs();
+    this.positionMs = clamp(ms, 0, duration);
+    this.scrubDirty = true;
+  }
+
+  commitScrub(ms?: number, now = Date.now()): void {
+    if (!this.isScrubbing) return;
+    const wasDirty = this.scrubDirty;
+    this.isScrubbing = false;
+    this.scrubDirty = false;
+    if (!wasDirty && ms === undefined) return;
+    const target = ms !== undefined ? ms : this.positionMs;
+    if (!wasDirty && target === this.positionMs) return;
+    this.seek(target, now);
+  }
+
+  cancelScrub(): void {
+    this.isScrubbing = false;
+    this.scrubDirty = false;
+  }
+
+  seek(ms: number, now = Date.now()): void {
+    const duration = this.getEffectiveDurationMs();
     const clamped = clamp(ms, 0, duration);
     this.positionMs = clamped;
+    this.pendingSeekTargetMs = clamped;
+    this.pendingSeekNotBefore = now + SEEK_SETTLE_MIN_MS;
+    this.pendingSeekUntil = now + SEEK_GUARD_TIMEOUT_MS;
     if (isTauriRuntime()) {
       void ipcSeek(clamped).catch((err) => {
+        this.clearSeekGuard();
         this.lastError = err instanceof Error ? err.message : String(err);
       });
     }
@@ -482,6 +568,8 @@ export class PlayerStore {
   playQueueIndex(index: number): void {
     if (index < 0 || index >= this.queueIds.length) return;
     this.lastError = null;
+    this.clearSeekGuard();
+    this.cancelScrub();
 
     if (isTauriRuntime()) {
       this.queueIndex = index;
@@ -583,6 +671,8 @@ export class PlayerStore {
 
   clearQueue(): void {
     this.lastError = null;
+    this.clearSeekGuard();
+    this.cancelScrub();
     this.queueIds = [];
     this.queueIndex = -1;
     this.activeTrackId = null;
@@ -665,7 +755,7 @@ export class PlayerStore {
   private startTicker(): void {
     this.stopTicker();
     this.timerId = setInterval(() => {
-      if (!this.isPlaying || !this.currentTrack) return;
+      if (!this.isPlaying || !this.currentTrack || this.isScrubbing) return;
       const nextPos = this.positionMs + 250;
       if (nextPos >= this.currentTrack.durationMs) {
         this.next();

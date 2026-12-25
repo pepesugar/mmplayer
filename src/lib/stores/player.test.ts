@@ -158,3 +158,113 @@ describe("PlayerStore queue management", () => {
     }
   });
 });
+
+describe("PlayerStore progress scrubbing & seek guard", () => {
+  it("keeps scrubbed position locked against incoming playback-progress ticks until commit", () => {
+    const store = new PlayerStore();
+    try {
+      const track = INITIAL_TRACKS[0];
+      store.playTracks([track], 0);
+      store.applyPlaybackProgress({
+        trackId: track.id,
+        positionMs: 34_000,
+        durationMs: track.durationMs,
+      }, 1_000);
+      expect(store.positionMs).toBe(34_000);
+
+      // Пользователь зажал ползунок и тянет к 1:24
+      store.beginScrub();
+      store.previewScrub(60_000);
+      expect(store.positionMs).toBe(60_000);
+
+      // Во время перетаскивания пришёл старый тик бэкенда — позиция не должна отпрыгивать
+      store.applyPlaybackProgress({
+        trackId: track.id,
+        positionMs: 36_000,
+        durationMs: track.durationMs,
+      }, 1_100);
+      expect(store.positionMs).toBe(60_000);
+
+      store.previewScrub(84_000);
+      expect(store.positionMs).toBe(84_000);
+
+      // Отпускание фиксирует seek на 84_000 в t=1_200
+      store.commitScrub(84_000, 1_200);
+      expect(store.isScrubbing).toBe(false);
+      expect(store.positionMs).toBe(84_000);
+
+      // Устаревший тик сразу после seek (t=1_250, позиция 45_000) должен игнорироваться
+      store.applyPlaybackProgress({
+        trackId: track.id,
+        positionMs: 45_000,
+        durationMs: track.durationMs,
+      }, 1_250);
+      expect(store.positionMs).toBe(84_000);
+
+      // Как только бэкенд подтвердил позицию около цели после окна стабилизации — синхронизация возобновляется
+      store.applyPlaybackProgress({
+        trackId: track.id,
+        positionMs: 84_180,
+        durationMs: track.durationMs,
+      }, 1_400);
+      expect(store.positionMs).toBe(84_180);
+    } finally {
+      store.destroy();
+    }
+  });
+
+  it("releases seek guard after timeout even if backend lands outside match tolerance", () => {
+    const store = new PlayerStore();
+    try {
+      const track = INITIAL_TRACKS[0];
+      store.playTracks([track], 0);
+      store.seek(50_000, 2_000);
+      expect(store.positionMs).toBe(50_000);
+
+      // До истечения таймаута далёкий тик игнорируется
+      store.applyPlaybackProgress({
+        trackId: track.id,
+        positionMs: 10_000,
+        durationMs: track.durationMs,
+      }, 2_400);
+      expect(store.positionMs).toBe(50_000);
+
+      // После истечения таймаута (2_000 + 650 = 2_650) позиция снова синхронизируется с бэкендом
+      store.applyPlaybackProgress({
+        trackId: track.id,
+        positionMs: 55_000,
+        durationMs: track.durationMs,
+      }, 2_700);
+      expect(store.positionMs).toBe(55_000);
+    } finally {
+      store.destroy();
+    }
+  });
+
+  it("does not trigger seek when clicking thumb without changing position", () => {
+    const store = new PlayerStore();
+    try {
+      const track = INITIAL_TRACKS[0];
+      store.playTracks([track], 0);
+      store.applyPlaybackProgress({
+        trackId: track.id,
+        positionMs: 25_000,
+        durationMs: track.durationMs,
+      }, 1_000);
+
+      store.beginScrub();
+      store.commitScrub(25_000, 1_050);
+      expect(store.isScrubbing).toBe(false);
+
+      // Поскольку seek не отправлялся, обычный следующий тик принимается сразу без задержки
+      store.applyPlaybackProgress({
+        trackId: track.id,
+        positionMs: 25_120,
+        durationMs: track.durationMs,
+      }, 1_100);
+      expect(store.positionMs).toBe(25_120);
+    } finally {
+      store.destroy();
+    }
+  });
+});

@@ -84,8 +84,8 @@
 
       <button
         type="button"
-        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
-        style="color: var(--md-sys-color-on-surface-variant);"
+        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] bg-transparent transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        style="color: var(--md-sys-color-on-surface);"
         onclick={() => playerStore.closeAudioPanel()}
         aria-label="Закрыть аудио панель"
       >
