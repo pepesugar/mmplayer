@@ -1,0 +1,181 @@
+# Релизный пайплайн MMPlayer.
+#
+# Релиз выпускается при пуше в main, когда изменился исходный код приложения
+# (frontend, backend, статика, иконки или сборочные конфиги). Пуши, меняющие
+# только документацию (docs/, mockups/, *.md), релиз не запускают.
+#
+# Источник версии — верхняя запись CHANGELOG.md (`## X.Y.Z — дата`), которая
+# поднимается вместе с изменениями по правилам проекта (AGENTS.md).
+# Тело релиза — текст этой записи CHANGELOG.
+#
+# Если тег vX.Y.Z уже существует (версия не поднята), job падает с ошибкой —
+# дисциплина: пуш исходников без поднятия версии не проходит.
+
+name: release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'src-tauri/src/**'
+      - 'src-tauri/capabilities/**'
+      - 'src-tauri/icons/**'
+      - 'src-tauri/Cargo.toml'
+      - 'src-tauri/Cargo.lock'
+      - 'src-tauri/build.rs'
+      - 'src-tauri/tauri.conf.json'
+      - 'static/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'svelte.config.js'
+      - 'vite.config.js'
+      - 'tsconfig.json'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Проверки (svelte-check, vitest, cargo test)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Установка зависимостей
+        run: npm ci
+
+      - name: svelte-check
+        run: npm run check
+
+      - name: vitest
+        run: npm run test
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: cargo test
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+  release:
+    name: Сборка и релиз Windows (NSIS + MSI)
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Определить версию и описание из CHANGELOG.md
+        id: version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lines = @(Get-Content -Path 'CHANGELOG.md' -Encoding utf8)
+          $header = $lines | Where-Object { $_ -match '^## ([0-9]+\.[0-9]+\.[0-9]+)' } | Select-Object -First 1
+          if (-not $header) {
+            throw 'В CHANGELOG.md не найден заголовок версии (## X.Y.Z).'
+          }
+          $version = [regex]::Match($header, '([0-9]+\.[0-9]+\.[0-9]+)').Value
+
+          # Тело секции версии: от строки после заголовка до следующего `## `.
+          $startIndex = [array]::IndexOf($lines, $header) + 1
+          $bodyLines = @()
+          for ($i = $startIndex; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^## ') { break }
+            $bodyLines += $lines[$i]
+          }
+          $body = ($bodyLines -join "`n").Trim()
+
+          if ([string]::IsNullOrWhiteSpace($body)) {
+            throw "В CHANGELOG.md запись версии $version не содержит описания изменений."
+          }
+
+          # Многострочная переменная окружения для releaseBody (формат $GITHUB_ENV).
+          Add-Content -Path $env:GITHUB_ENV -Encoding utf8 -Value 'RELEASE_BODY<<RELEASE_BODY_EOF'
+          Add-Content -Path $env:GITHUB_ENV -Encoding utf8 -Value $body
+          Add-Content -Path $env:GITHUB_ENV -Encoding utf8 -Value 'RELEASE_BODY_EOF'
+
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Проверить, что тег ещё не существует
+        shell: pwsh
+        run: |
+          $tag = "v$env:VERSION"
+          $existing = git ls-remote --tags origin "refs/tags/$tag"
+          if ($existing) {
+            throw "Тег $tag уже существует, но исходный код изменился. Поднимите версию в CHANGELOG.md и package.json."
+          }
+
+      - name: Синхронизировать версии (package.json, tauri.conf.json, Cargo.toml, Cargo.lock)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm pkg set "version=$env:VERSION"
+
+          # tauri.conf.json — точечная замена значения "version" (без переформатирования файла).
+          $conf = Get-Content -Path 'src-tauri/tauri.conf.json' -Raw
+          $conf = [regex]::Replace($conf, '("(?:version|Version)"\s*:\s*)"[^"]*"', ('$1"' + $env:VERSION + '"'), 1)
+          Set-Content -Path 'src-tauri/tauri.conf.json' -Encoding utf8 -Value $conf
+
+          # Cargo.toml — версия пакета ([package].version; других полей version в манифесте нет).
+          $cargo = Get-Content -Path 'src-tauri/Cargo.toml' -Raw
+          $cargo = [regex]::Replace($cargo, '(?m)^(version\s*=\s*)"[^"]*"', ('$1"' + $env:VERSION + '"'))
+          Set-Content -Path 'src-tauri/Cargo.toml' -Encoding utf8 -Value $cargo
+
+          cargo update -p mmplayer --quiet
+
+      - name: Закоммитить синхронизированные версии
+        id: commit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config user.name 'mmplayer-release-bot'
+          git config user.email 'actions@github.com'
+          $changed = git status --porcelain -- package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+          if (-not $changed) {
+            'Версии уже синхронизированы — коммит не требуется.'
+          } else {
+            git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+            git commit -m "chore(release): v$env:VERSION [skip ci]"
+            git push origin HEAD:main
+          }
+          "sha=$(git rev-parse HEAD)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Установка зависимостей
+        run: npm ci
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Сборка и публикация релиза (tauri-action)
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: 'v__VERSION__'
+          releaseName: 'MMPlayer v__VERSION__'
+          releaseBody: '${{ env.RELEASE_BODY }}'
+          releaseDraft: false
+          prerelease: false
+          releaseCommitish: '${{ steps.commit.outputs.sha }}'
+          uploadUpdaterJson: false
