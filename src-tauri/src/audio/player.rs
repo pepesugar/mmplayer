@@ -491,6 +491,33 @@ struct PlayerWorker {
     opener: Option<Box<dyn FnMut() -> Result<(Stream, u32), PlayerError> + Send>>,
 }
 
+/// Коалесинг подряд идущих `PlayerCommand::Seek` в очереди команд:
+/// оставляет только последний целевой таймкод, а первую не-Seek команду
+/// возвращает в `pending` для немедленной обработки на следующей итерации.
+fn coalesce_seek_command(
+    command: PlayerCommand,
+    cmd_rx: &Receiver<PlayerCommand>,
+) -> (PlayerCommand, Option<PlayerCommand>) {
+    match command {
+        PlayerCommand::Seek { mut position_ms } => {
+            let mut next_non_seek = None;
+            while let Ok(next) = cmd_rx.try_recv() {
+                match next {
+                    PlayerCommand::Seek { position_ms: newer_ms } => {
+                        position_ms = newer_ms;
+                    }
+                    other => {
+                        next_non_seek = Some(other);
+                        break;
+                    }
+                }
+            }
+            (PlayerCommand::Seek { position_ms }, next_non_seek)
+        }
+        other => (other, None),
+    }
+}
+
 impl PlayerWorker {
     fn new(
         cmd_rx: Receiver<PlayerCommand>,
@@ -527,8 +554,11 @@ impl PlayerWorker {
     /// Главный цикл decode-потока. При отсутствии активного декодера блокируется
     /// в `recv` (без холостого опроса), иначе — `recv_timeout` + декодирование.
     fn run(mut self) {
+        let mut pending_command: Option<PlayerCommand> = None;
         loop {
-            let command = if self.decoder.is_none() {
+            let command = if let Some(command) = pending_command.take() {
+                command
+            } else if self.decoder.is_none() {
                 match self.cmd_rx.recv() {
                     Ok(command) => command,
                     Err(_) => break, // PlayerHandle уничтожен
@@ -543,6 +573,8 @@ impl PlayerWorker {
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
             };
+            let (command, next_pending) = coalesce_seek_command(command, &self.cmd_rx);
+            pending_command = next_pending;
             if self.handle_command(command) {
                 break;
             }
@@ -3586,5 +3618,24 @@ mod tests {
 
         handle.shutdown();
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// Подряд идущие команды Seek сворачиваются в последнюю, а следующая
+    /// не-Seek команда сохраняется для немедленной обработки без потерь.
+    #[test]
+    fn coalesce_seek_keeps_latest_target_and_preserves_trailing_command() {
+        let (tx, rx) = mpsc::sync_channel::<PlayerCommand>(8);
+        tx.send(PlayerCommand::Seek { position_ms: 20_000 }).unwrap();
+        tx.send(PlayerCommand::Seek { position_ms: 45_000 }).unwrap();
+        tx.send(PlayerCommand::Seek { position_ms: 84_000 }).unwrap();
+        tx.send(PlayerCommand::Pause).unwrap();
+        tx.send(PlayerCommand::Seek { position_ms: 90_000 }).unwrap();
+
+        let (coalesced, pending) =
+            coalesce_seek_command(PlayerCommand::Seek { position_ms: 10_000 }, &rx);
+        assert!(matches!(coalesced, PlayerCommand::Seek { position_ms: 84_000 }));
+        assert!(matches!(pending, Some(PlayerCommand::Pause)));
+        // Команда после Pause осталась в канале и не была потеряна.
+        assert!(matches!(rx.try_recv(), Ok(PlayerCommand::Seek { position_ms: 90_000 })));
     }
 }

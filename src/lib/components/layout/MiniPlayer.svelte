@@ -37,9 +37,61 @@
     playerStore.openFullscreen();
   }
 
-  function handleSeek(event: Event) {
+  let detachScrubListeners: (() => void) | null = null;
+
+  function detachScrub() {
+    detachScrubListeners?.();
+    detachScrubListeners = null;
+  }
+
+  $effect(() => {
+    return () => {
+      if (detachScrubListeners) {
+        detachScrub();
+        playerStore.cancelScrub();
+      }
+    };
+  });
+
+  function handleSeekStart(event: PointerEvent) {
+    if (event.button !== 0 || !track) return;
+    const input = event.currentTarget as HTMLInputElement;
+    detachScrub();
+    playerStore.beginScrub();
+
+    const finish = () => {
+      detachScrub();
+      playerStore.commitScrub(Number(input.value));
+    };
+    const cancel = () => {
+      detachScrub();
+      playerStore.cancelScrub();
+    };
+    window.addEventListener("pointerup", finish, { once: true });
+    window.addEventListener("pointercancel", cancel, { once: true });
+    window.addEventListener("blur", cancel, { once: true });
+    detachScrubListeners = () => {
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("blur", cancel);
+    };
+  }
+
+  function handleSeekInput(event: Event) {
     const val = Number((event.currentTarget as HTMLInputElement).value);
-    playerStore.seek(val);
+    if (playerStore.isScrubbing) {
+      playerStore.previewScrub(val);
+    } else {
+      playerStore.seek(val);
+    }
+  }
+
+  function handleSeekChange(event: Event) {
+    const val = Number((event.currentTarget as HTMLInputElement).value);
+    if (playerStore.isScrubbing) {
+      detachScrub();
+      playerStore.commitScrub(val);
+    }
   }
 
   function handleVolume(event: Event) {
@@ -175,7 +227,9 @@
           min="0"
           max={durationMs || 1}
           value={playerStore.positionMs}
-          oninput={handleSeek}
+          onpointerdown={handleSeekStart}
+          oninput={handleSeekInput}
+          onchange={handleSeekChange}
           disabled={!track}
           class="m3-slider flex-1"
           style="--slider-pct: {progressPct}%;"

@@ -1,6 +1,7 @@
 import { createVirtualizer, type VirtualItem } from "@tanstack/svelte-virtual";
 import { get } from "svelte/store";
 import { describe, expect, it } from "vitest";
+import tracksViewSource from "$lib/components/views/TracksView.svelte?raw";
 import { INITIAL_TRACKS } from "$lib/api/mockData";
 import {
   computeCenteredScrollTop,
@@ -124,5 +125,15 @@ describe("virtualTracks", () => {
     expect(computeCenteredScrollTop(0, 400, 52, 6)).toBe(0);
     // Row 20 center = 6 + 20 * 52 + 26 = 1072; minus 200 = 872
     expect(computeCenteredScrollTop(20, 400, 52, 6)).toBe(872);
+  });
+
+  it("renders floating jump-to-current button without border outline", () => {
+    const match = tracksViewSource.match(
+      /<button[\s\S]*?aria-label="Перейти к текущему треку"[\s\S]*?<\/button>/
+    );
+    expect(match).not.toBeNull();
+    const buttonMarkup = match![0];
+    expect(buttonMarkup).not.toMatch(/\bborder\b/);
+    expect(buttonMarkup).not.toContain("border-color");
   });
 });
