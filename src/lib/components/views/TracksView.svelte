@@ -425,8 +425,8 @@
   {#if jumpDirection}
     <button
       type="button"
-      class="absolute bottom-5 right-6 z-20 flex items-center gap-2 rounded-[var(--md-sys-shape-fab)] border px-4 py-2.5 text-sm font-medium shadow-xl transition-transform hover:scale-[1.02] active:scale-95"
-      style="background-color: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); border-color: color-mix(in srgb, var(--md-sys-color-primary) 32%, var(--md-sys-color-outline-variant));"
+      class="absolute bottom-5 right-6 z-20 flex items-center gap-2 rounded-[var(--md-sys-shape-fab)] px-4 py-2.5 text-sm font-medium shadow-xl transition-transform hover:scale-[1.02] active:scale-95"
+      style="background-color: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);"
       in:m3Popover={{ duration: 180, startScale: 0.92, y: 8 }}
       out:fade={{ duration: 130 }}
       onclick={scrollToCurrentTrack}
