@@ -58,10 +58,11 @@
     </div>
 
     <div class="flex items-center gap-2">
-      <!-- Создать плейлист (временно без действия до макета) -->
+      <!-- Создать плейлист -->
       <button
         type="button"
         class="playlist-create-btn inline-flex h-10 items-center gap-2 rounded-[var(--md-sys-shape-button-small)] px-4 text-sm font-medium transition-colors"
+        onclick={() => playlistEditStore.openCreate()}
         aria-label="Создать плейлист"
       >
         <Icon name="add" size={18} />

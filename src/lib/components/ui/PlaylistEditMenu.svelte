@@ -1,7 +1,6 @@
 <script lang="ts">
   import { fade } from "svelte/transition";
   import Icon from "$lib/components/ui/Icon.svelte";
-  import { api } from "$lib/api/client";
   import { libraryStore } from "$lib/stores/library.svelte";
   import { playlistEditStore } from "$lib/stores/playlistEdit.svelte";
   import { m3Popover } from "$lib/utils/motion";
@@ -10,8 +9,9 @@
   const playlist = $derived(
     playlistEditStore.playlistId === null
       ? null
-      : libraryStore.playlists.find((p) => p.id === playlistEditStore.playlistId) ??
-          null
+      : (libraryStore.playlists.find(
+          (p) => p.id === playlistEditStore.playlistId
+        ) ?? null)
   );
 
   let posStyle = $derived.by(() => {
@@ -19,9 +19,9 @@
       return `left: ${playlistEditStore.anchorX}px; top: ${playlistEditStore.anchorY}px;`;
     }
     const width = 224;
-    // Высота по константам разметки (R6): 5-6 пунктов h-10 (40dp) + заголовок.
+    // Высота по константам разметки (R6): 3 пункта h-10 (40dp) + заголовок + разделители.
     const MENU_ITEM_H = 40;
-    const height = MENU_ITEM_H * (playlist?.customCoverUrl ? 6 : 5) + 26;
+    const height = MENU_ITEM_H * 3 + 42;
     const left = Math.max(
       12,
       Math.min(playlistEditStore.anchorX, window.innerWidth - width - 12)
@@ -33,24 +33,9 @@
     return `left: ${left}px; top: ${top}px;`;
   });
 
-  function handleRename() {
+  function handleEdit() {
     if (!playlist) return;
-    playlistEditStore.openRename(playlist.id);
-  }
-
-  async function handleChangeCover() {
-    if (!playlist) return;
-    const imagePath = await api.pickCoverImage();
-    if (imagePath) {
-      libraryStore.setPlaylistCover(playlist.id, imagePath);
-    }
-    playlistEditStore.close();
-  }
-
-  function handleClearCover() {
-    if (!playlist) return;
-    libraryStore.clearPlaylistCover(playlist.id);
-    playlistEditStore.close();
+    playlistEditStore.openEdit(playlist.id);
   }
 
   function handleDelete() {
@@ -118,33 +103,11 @@
         type="button"
         role="menuitem"
         class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
-        onclick={handleRename}
+        onclick={handleEdit}
       >
         <Icon name="edit" size={18} />
-        <span>Переименовать</span>
+        <span>Редактировать плейлист</span>
       </button>
-
-      <button
-        type="button"
-        role="menuitem"
-        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
-        onclick={handleChangeCover}
-      >
-        <Icon name="image" size={18} />
-        <span>Изменить обложку</span>
-      </button>
-
-      {#if playlist.customCoverUrl}
-        <button
-          type="button"
-          role="menuitem"
-          class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
-          onclick={handleClearCover}
-        >
-          <Icon name="hide_image" size={18} />
-          <span>Убрать обложку</span>
-        </button>
-      {/if}
 
       <div
         class="my-1 border-t"
