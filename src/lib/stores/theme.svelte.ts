@@ -3,6 +3,7 @@ import {
   extractAccentFromCoverUrl,
   getCachedCoverAccent,
   isRealAlbumCoverUrl,
+  type CoverAccentLoadOptions,
 } from "$lib/theme/coverAccent";
 import {
   DEFAULT_SEED_HEX,
@@ -13,8 +14,16 @@ import {
 import type { DynamicColorScope, ThemeMode } from "$lib/types";
 
 export type CoverAccentExtractor = (
-  coverUrl: string | null | undefined
+  coverUrl: string | null | undefined,
+  options?: CoverAccentLoadOptions
 ) => Promise<string | null>;
+
+const defaultCoverAccentExtractor: CoverAccentExtractor = (
+  coverUrl,
+  options
+) => extractAccentFromCoverUrl(coverUrl, undefined, options);
+
+const PREFETCH_DELAY_MS = 120;
 
 export class ThemeStore {
   mode = $state<ThemeMode>(api.loadThemeMode());
@@ -36,6 +45,9 @@ export class ThemeStore {
 
   private mediaCleanup: (() => void) | null = null;
   private seedRequestSeq = 0;
+  private activeExtractionAbort: AbortController | null = null;
+  private prefetchTimer: ReturnType<typeof setTimeout> | null = null;
+  private prefetchAbort: AbortController | null = null;
 
   init(): () => void {
     this.apply();
@@ -50,9 +62,12 @@ export class ThemeStore {
       return () => {
         this.mediaCleanup?.();
         this.mediaCleanup = null;
+        this.cancelPendingExtractions();
       };
     }
-    return () => {};
+    return () => {
+      this.cancelPendingExtractions();
+    };
   }
 
   setMode(mode: ThemeMode): void {
@@ -69,11 +84,14 @@ export class ThemeStore {
 
   setSeedHex(hex: string | null | undefined): void {
     this.seedRequestSeq += 1;
+    this.abortActiveExtraction();
     this.applySeedHex(hex);
   }
 
   /**
    * Updates the M3 theme seed color from a real album cover image.
+   * Aborts any superseded in-flight cover load so rapid track skipping does not
+   * pile up image decodes or QuantizerCelebi runs.
    * When the album has no real cover (null or procedural SVG stub), or when
    * extraction fails / yields no chromatic color, keeps `fallbackHex`
    * (the generated album accent color).
@@ -81,9 +99,11 @@ export class ThemeStore {
   async setSeedFromCover(
     coverUrl: string | null | undefined,
     fallbackHex: string | null | undefined,
-    extractor: CoverAccentExtractor = extractAccentFromCoverUrl
+    extractor: CoverAccentExtractor = defaultCoverAccentExtractor
   ): Promise<string> {
     const seq = ++this.seedRequestSeq;
+    this.abortActiveExtraction();
+
     const fallback =
       fallbackHex && fallbackHex.startsWith("#")
         ? fallbackHex
@@ -94,7 +114,7 @@ export class ThemeStore {
       return fallback;
     }
 
-    if (extractor === extractAccentFromCoverUrl) {
+    if (extractor === defaultCoverAccentExtractor) {
       const cached = getCachedCoverAccent(coverUrl);
       if (cached !== undefined) {
         const resolved = cached ?? fallback;
@@ -103,8 +123,21 @@ export class ThemeStore {
       }
     }
 
-    const extracted = await extractor(coverUrl);
-    if (seq !== this.seedRequestSeq) {
+    const controller = new AbortController();
+    this.activeExtractionAbort = controller;
+
+    let extracted: string | null;
+    try {
+      extracted = await extractor(coverUrl, { signal: controller.signal });
+    } catch {
+      extracted = null;
+    } finally {
+      if (this.activeExtractionAbort === controller) {
+        this.activeExtractionAbort = null;
+      }
+    }
+
+    if (seq !== this.seedRequestSeq || controller.signal.aborted) {
       return this.seedHex;
     }
 
@@ -114,8 +147,75 @@ export class ThemeStore {
     return finalHex;
   }
 
+  /**
+   * Warms the cover accent cache for an upcoming track after a short debounce so
+   * the next track switch resolves synchronously without re-quantizing.
+   */
+  prefetchCover(
+    coverUrl: string | null | undefined,
+    extractor: CoverAccentExtractor = defaultCoverAccentExtractor,
+    delayMs = PREFETCH_DELAY_MS
+  ): void {
+    this.cancelPrefetch();
+
+    if (!isRealAlbumCoverUrl(coverUrl)) {
+      return;
+    }
+
+    if (
+      extractor === defaultCoverAccentExtractor &&
+      getCachedCoverAccent(coverUrl) !== undefined
+    ) {
+      return;
+    }
+
+    const run = () => {
+      this.prefetchTimer = null;
+      const controller = new AbortController();
+      this.prefetchAbort = controller;
+      void Promise.resolve(
+        extractor(coverUrl, { signal: controller.signal })
+      )
+        .catch(() => null)
+        .finally(() => {
+          if (this.prefetchAbort === controller) {
+            this.prefetchAbort = null;
+          }
+        });
+    };
+
+    if (delayMs <= 0) {
+      run();
+    } else {
+      this.prefetchTimer = setTimeout(run, delayMs);
+    }
+  }
+
+  cancelPendingExtractions(): void {
+    this.abortActiveExtraction();
+    this.cancelPrefetch();
+  }
+
   apply(): void {
     applyM3Tokens(this.tokens, this.isDark);
+  }
+
+  private abortActiveExtraction(): void {
+    if (this.activeExtractionAbort) {
+      this.activeExtractionAbort.abort();
+      this.activeExtractionAbort = null;
+    }
+  }
+
+  private cancelPrefetch(): void {
+    if (this.prefetchTimer !== null) {
+      clearTimeout(this.prefetchTimer);
+      this.prefetchTimer = null;
+    }
+    if (this.prefetchAbort) {
+      this.prefetchAbort.abort();
+      this.prefetchAbort = null;
+    }
   }
 
   private applySeedHex(hex: string | null | undefined): void {

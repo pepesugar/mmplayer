@@ -731,11 +731,33 @@ export class PlayerStore {
         track.albumAccentColor
       );
     }
+    this.prefetchNextTrackCover();
     if (this.currentAudioInfo?.trackId !== trackId) {
       this.currentAudioInfo = null;
     }
     void this.loadLyrics(trackId);
     void this.loadAudioInfo(trackId);
+  }
+
+  private prefetchNextTrackCover(): void {
+    const len = this.queueIds.length;
+    if (len < 2 || this.queueIndex < 0) return;
+
+    let nextIndex = this.queueIndex + 1;
+    if (nextIndex >= len) {
+      if (this.repeatMode === "all") {
+        nextIndex = 0;
+      } else {
+        return;
+      }
+    }
+
+    const nextTrackId = this.queueIds[nextIndex];
+    if (nextTrackId === undefined || nextTrackId === this.currentTrackId) return;
+    const nextTrack = libraryStore.getTrackById(nextTrackId);
+    if (nextTrack?.albumCoverUrl) {
+      themeStore.prefetchCover(nextTrack.albumCoverUrl);
+    }
   }
 
   private async loadLyrics(trackId: number): Promise<void> {
