@@ -82,8 +82,10 @@
 
   // Отслеживаем предыдущий трек и очередь до обновления DOM, чтобы in:/out:
   // переходы обложки всегда получали точное направление слайда и не срабатывали
-  // при открытии/закрытии полноэкранного плеера (где работает Hero-полёт).
+  // при открытии/закрытии полноэкранного плеера (где работает Hero-полёт)
+  // или при переключении оконный <-> безрамочный режим.
   let wasFullscreenOpen = false;
+  let prevIsBorderless = false;
   let prevTrackId: number | null = null;
   let prevQueueIndex = -1;
   let prevQueueIds: number[] = [];
@@ -95,6 +97,7 @@
 
   $effect.pre(() => {
     const isOpen = playerStore.fullscreenOpen;
+    const borderless = isBorderless;
     const currentId = track?.id ?? null;
     const nextQueueIndex = playerStore.queueIndex;
     const nextQueueIds = playerStore.queueIds;
@@ -102,6 +105,7 @@
 
     if (!isOpen || currentId === null) {
       wasFullscreenOpen = false;
+      prevIsBorderless = borderless;
       prevTrackId = null;
       prevQueueIndex = -1;
       prevQueueIds = [];
@@ -111,6 +115,16 @@
 
     if (!wasFullscreenOpen) {
       wasFullscreenOpen = true;
+      prevIsBorderless = borderless;
+      prevTrackId = currentId;
+      prevQueueIndex = nextQueueIndex;
+      prevQueueIds = [...nextQueueIds];
+      coverTransition = { mode: "none", direction: 1 };
+      return;
+    }
+
+    if (borderless !== prevIsBorderless) {
+      prevIsBorderless = borderless;
       prevTrackId = currentId;
       prevQueueIndex = nextQueueIndex;
       prevQueueIds = [...nextQueueIds];
@@ -334,7 +348,7 @@
           >
             <div
               use:bindHeroTarget
-              class="cover-frame overflow-hidden rounded-[var(--md-sys-shape-dialog)] border"
+              class="cover-frame relative overflow-hidden rounded-[var(--md-sys-shape-dialog)] border"
               style="width: min(56vh, 43vw); aspect-ratio: 1 / 1; background-color: var(--md-sys-color-surface-container-high); border-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 85%, transparent); visibility: {coverHidden ? 'hidden' : 'visible'};"
             >
               {#key track.id}
@@ -731,7 +745,7 @@
           >
             <div
               use:bindHeroTarget
-              class="cover-frame overflow-hidden rounded-[var(--md-sys-shape-dialog)] border"
+              class="cover-frame relative overflow-hidden rounded-[var(--md-sys-shape-dialog)] border"
               style="width: min(52vh, 42vw); aspect-ratio: 1 / 1; background-color: var(--md-sys-color-surface-container-high); border-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 70%, transparent); visibility: {coverHidden ? 'hidden' : 'visible'};"
             >
               {#key track.id}
@@ -1206,6 +1220,9 @@
 
   /* ── Cover frame ambient shadow ────────────────────────────────────── */
   .cover-frame {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
     box-shadow:
       0 28px 72px rgba(0, 0, 0, 0.48),
       0 10px 32px color-mix(in srgb, var(--ambient-1) 24%, rgba(0, 0, 0, 0.32));
