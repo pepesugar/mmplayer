@@ -92,7 +92,7 @@
       tabindex="-1"
     >
       <p
-        class="truncate px-3 pb-1 pt-1.5 text-[11px] font-semibold tracking-wide"
+        class="truncate px-4 pb-1 pt-2.5 text-[11px] font-semibold tracking-wide"
         style="color: var(--md-sys-color-on-surface-variant);"
         title={playlist.name}
       >
@@ -102,11 +102,11 @@
       <button
         type="button"
         role="menuitem"
-        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-4 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleEdit}
       >
-        <Icon name="edit" size={18} />
-        <span>Редактировать плейлист</span>
+        <Icon name="edit" size={18} class="shrink-0" />
+        <span class="truncate">Редактировать плейлист</span>
       </button>
 
       <div
@@ -117,11 +117,11 @@
       <button
         type="button"
         role="menuitem"
-        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-4 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleExport}
       >
-        <Icon name="file_download" size={18} />
-        <span>Экспорт в M3U8…</span>
+        <Icon name="file_download" size={18} class="shrink-0" />
+        <span class="truncate">Экспорт в M3U8…</span>
       </button>
 
       <div
@@ -132,12 +132,12 @@
       <button
         type="button"
         role="menuitem"
-        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-error)_14%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-4 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-error)_14%,transparent)]"
         style="color: var(--md-sys-color-error);"
         onclick={handleDelete}
       >
-        <Icon name="delete" size={18} />
-        <span>Удалить плейлист</span>
+        <Icon name="delete" size={18} class="shrink-0" />
+        <span class="truncate">Удалить плейлист</span>
       </button>
     </div>
   </div>

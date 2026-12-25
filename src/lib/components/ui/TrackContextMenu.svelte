@@ -143,21 +143,21 @@
       <button
         type="button"
         role="menuitem"
-        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-4 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handlePlay}
       >
-        <Icon name="play_arrow" filled size={18} />
-        <span>Воспроизвести</span>
+        <Icon name="play_arrow" filled size={18} class="shrink-0" />
+        <span class="truncate">Воспроизвести</span>
       </button>
 
       <button
         type="button"
         role="menuitem"
-        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-4 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleEnqueue}
       >
-        <Icon name="queue_music" size={18} />
-        <span>Добавить в очередь</span>
+        <Icon name="queue_music" size={18} class="shrink-0" />
+        <span class="truncate">Добавить в очередь</span>
       </button>
 
       <div
@@ -168,31 +168,31 @@
       <button
         type="button"
         role="menuitem"
-        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-4 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleOpenArtist}
       >
-        <Icon name="person" size={18} />
-        <span>Перейти к исполнителю</span>
+        <Icon name="person" size={18} class="shrink-0" />
+        <span class="truncate">Перейти к исполнителю</span>
       </button>
 
       <button
         type="button"
         role="menuitem"
-        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-4 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleOpenAlbum}
       >
-        <Icon name="album" size={18} />
-        <span>Перейти к альбому</span>
+        <Icon name="album" size={18} class="shrink-0" />
+        <span class="truncate">Перейти к альбому</span>
       </button>
 
       <button
         type="button"
         role="menuitem"
-        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-4 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleOpenProperties}
       >
-        <Icon name="info" size={18} />
-        <span>Свойства файла</span>
+        <Icon name="info" size={18} class="shrink-0" />
+        <span class="truncate">Свойства файла</span>
       </button>
 
       <div
@@ -203,21 +203,21 @@
       <button
         type="button"
         role="menuitem"
-        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-4 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleAddToPlaylist}
       >
-        <Icon name="playlist_add" size={18} />
-        <span>Добавить в плейлист</span>
+        <Icon name="playlist_add" size={18} class="shrink-0" />
+        <span class="truncate">Добавить в плейлист</span>
       </button>
 
       <button
         type="button"
         role="menuitem"
-        class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        class="flex h-10 w-full items-center gap-2.5 px-4 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
         onclick={handleToggleFavorite}
       >
-        <Icon name="favorite" filled={track.isFavorite} size={18} />
-        <span>
+        <Icon name="favorite" filled={track.isFavorite} size={18} class="shrink-0" />
+        <span class="truncate">
           {track.isFavorite ? "Убрать из избранного" : "В избранное"}
         </span>
       </button>
@@ -231,12 +231,12 @@
         <button
           type="button"
           role="menuitem"
-          class="flex h-10 w-full items-center gap-2.5 px-3 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-error)_14%,transparent)]"
+          class="flex h-10 w-full items-center gap-2.5 px-4 text-left text-sm transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-error)_14%,transparent)]"
           style="color: var(--md-sys-color-error);"
           onclick={handleRemoveFromPlaylist}
         >
-          <Icon name="delete" size={18} />
-          <span>Удалить из плейлиста</span>
+          <Icon name="delete" size={18} class="shrink-0" />
+          <span class="truncate">Удалить из плейлиста</span>
         </button>
       {/if}
     </div>
