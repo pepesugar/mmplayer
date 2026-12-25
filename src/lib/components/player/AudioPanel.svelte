@@ -53,8 +53,7 @@
 
 {#if playerStore.audioPanelOpen}
   <div
-    class="fixed bottom-22 right-4 z-50 w-[min(94vw,430px)] origin-bottom-right rounded-[var(--md-sys-shape-dialog)] border px-5 pb-5 pt-3 shadow-2xl"
-    style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
+    class="audio-popover fixed bottom-22 right-4 z-50 w-[min(94vw,430px)] origin-bottom-right rounded-[var(--md-sys-shape-dialog)] border px-5 pb-5 pt-3 shadow-2xl"
     in:m3Popover={{ duration: 220, startScale: 0.93, y: 12 }}
     out:m3Popover={{ duration: 150, startScale: 0.95, y: 8 }}
     role="dialog"
@@ -220,3 +219,13 @@
     </div>
   </div>
 {/if}
+
+<style>
+  .audio-popover {
+    background-color: var(--md-sys-color-surface-container-high);
+    border-color: var(--md-sys-color-outline-variant);
+  }
+  :global([data-theme="oled"]) .audio-popover {
+    border-color: rgba(255, 255, 255, 0.13);
+  }
+</style>

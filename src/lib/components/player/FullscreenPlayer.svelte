@@ -107,8 +107,7 @@
 
 {#if playerStore.fullscreenOpen && track}
   <section
-    class="fixed inset-0 z-30 flex flex-col overflow-hidden"
-    style="background: radial-gradient(circle at 24% 38%, color-mix(in srgb, var(--md-sys-color-primary-container) 58%, var(--md-sys-color-surface)) 0%, var(--md-sys-color-surface) 72%);"
+    class="fullscreen-bg fixed inset-0 z-30 flex flex-col overflow-hidden"
     in:fade={{ duration: 260 }}
     out:fade={{ duration: 200 }}
     aria-label="Полноэкранный плеер"
@@ -257,8 +256,8 @@
 
     <!-- Wide 3-Zone Bottom Control Bar -->
     <div
-      class="grid shrink-0 grid-cols-[minmax(240px,1fr)_minmax(420px,2fr)_minmax(240px,1fr)] items-center gap-6 border-t"
-      style="padding: 1.25rem 2.5rem; background-color: color-mix(in srgb, var(--md-sys-color-surface-container-low) 84%, transparent); border-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 65%, transparent); backdrop-filter: blur(12px);"
+      class="fullscreen-bar grid shrink-0 grid-cols-[minmax(240px,1fr)_minmax(420px,2fr)_minmax(240px,1fr)] items-center gap-6 border-t"
+      style="padding: 1.25rem 2.5rem; backdrop-filter: blur(12px);"
       in:fly={{ y: 20, duration: 280, delay: 40, easing: m3EmphasizedEase }}
     >
       <!-- Left Zone: Track title, clickable artist, favorite + playlist_add -->
@@ -462,6 +461,44 @@
 {/if}
 
 <style>
+  .fullscreen-bg {
+    background: radial-gradient(
+      circle at 24% 38%,
+      color-mix(
+        in srgb,
+        var(--md-sys-color-primary-container) 58%,
+        var(--md-sys-color-surface)
+      ) 0%,
+      var(--md-sys-color-surface) 72%
+    );
+  }
+
+  :global([data-theme="oled"]) .fullscreen-bg {
+    background: radial-gradient(
+      circle at 24% 38%,
+      color-mix(in srgb, var(--md-sys-color-primary-container) 26%, #000000) 0%,
+      #000000 66%
+    );
+  }
+
+  .fullscreen-bar {
+    background-color: color-mix(
+      in srgb,
+      var(--md-sys-color-surface-container-low) 84%,
+      transparent
+    );
+    border-color: color-mix(
+      in srgb,
+      var(--md-sys-color-outline-variant) 65%,
+      transparent
+    );
+  }
+
+  :global([data-theme="oled"]) .fullscreen-bar {
+    background-color: color-mix(in srgb, var(--md-sys-color-mini-player) 92%, transparent);
+    border-color: var(--md-sys-color-mini-player-border);
+  }
+
   .lyrics-mask {
     -webkit-mask-image: linear-gradient(
       to bottom,

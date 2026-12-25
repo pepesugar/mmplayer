@@ -469,15 +469,13 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="fixed inset-0 z-40 flex items-center justify-center p-6"
-    style="background-color: color-mix(in srgb, var(--md-sys-color-scrim) 64%, transparent);"
+    class="queue-scrim fixed inset-0 z-40 flex items-center justify-center p-6"
     in:fade={{ duration: 180 }}
     out:fade={{ duration: 150 }}
     onclick={() => playerStore.closeQueue()}
   >
     <div
-      class="relative flex h-[min(78vh,660px)] w-[min(92vw,960px)] flex-col overflow-hidden rounded-[var(--md-sys-shape-dialog)] border shadow-2xl"
-      style="background-color: var(--md-sys-color-surface-container); border-color: var(--md-sys-color-outline-variant);"
+      class="queue-surface relative flex h-[min(78vh,660px)] w-[min(92vw,960px)] flex-col overflow-hidden rounded-[var(--md-sys-shape-dialog)] border shadow-2xl"
       in:m3Modal={{ duration: 240, startScale: 0.95, y: 12 }}
       out:m3Modal={{ duration: 160, startScale: 0.96, y: 8 }}
       onclick={(e) => e.stopPropagation()}
@@ -699,6 +697,19 @@
 {/if}
 
 <style>
+  .queue-scrim {
+    background-color: color-mix(in srgb, var(--md-sys-color-scrim) 64%, transparent);
+  }
+  .queue-surface {
+    background-color: var(--md-sys-color-surface-container);
+    border-color: var(--md-sys-color-outline-variant);
+  }
+  :global([data-theme="oled"]) .queue-scrim {
+    background-color: color-mix(in srgb, var(--md-sys-color-scrim) 78%, transparent);
+  }
+  :global([data-theme="oled"]) .queue-surface {
+    border-color: rgba(255, 255, 255, 0.13);
+  }
   .queue-row {
     contain: layout style paint;
   }

@@ -95,6 +95,7 @@
     // Читаем темы-зависимости: смена темы/палитры пересчитывает кэш цветов.
     void themeStore.mode;
     void themeStore.dynamicScope;
+    void themeStore.seedHex;
     colors = readColors();
   });
 
