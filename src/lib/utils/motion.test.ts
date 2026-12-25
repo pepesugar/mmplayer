@@ -5,6 +5,7 @@ import {
   computeScaledBorderRadius,
   formatClipPathInset,
   interpolatePlayPausePaths,
+  m3CoverSlide,
   m3EmphasizedEase,
   m3Modal,
   m3Popover,
@@ -94,5 +95,51 @@ describe("motion utilities", () => {
     expect(modal.css?.(1, 0)).toContain("scale(1.0000)");
     expect(popover.css?.(0.5, 0.5)).toContain("translate3d");
     expect(toast.css?.(1, 0)).toContain("opacity: 1");
+  });
+
+  it("generates directional slide, fade, and instant configs in m3CoverSlide", () => {
+    const dummyNode = {} as Element;
+
+    const slideInNext = m3CoverSlide(dummyNode, {
+      mode: "slide",
+      direction: 1,
+      phase: "in",
+    });
+    expect(slideInNext.duration).toBe(320);
+    expect(slideInNext.css?.(0, 1)).toContain("translate3d(100.00%, 0, 0)");
+    expect(slideInNext.css?.(1, 0)).toContain("translate3d(0.00%, 0, 0)");
+    expect(slideInNext.css?.(0, 1)).toContain("z-index: 2");
+
+    const slideOutNext = m3CoverSlide(dummyNode, {
+      mode: "slide",
+      direction: 1,
+      phase: "out",
+    });
+    expect(slideOutNext.css?.(0, 1)).toContain("translate3d(-35.00%, 0, 0)");
+    expect(slideOutNext.css?.(0, 1)).toContain("scale(0.9200)");
+    expect(slideOutNext.css?.(0, 1)).toContain("z-index: 1");
+
+    const slideInPrev = m3CoverSlide(dummyNode, {
+      mode: "slide",
+      direction: -1,
+      phase: "in",
+    });
+    expect(slideInPrev.css?.(0, 1)).toContain("translate3d(-100.00%, 0, 0)");
+
+    const fadeMode = m3CoverSlide(dummyNode, {
+      mode: "fade",
+      direction: 1,
+      phase: "in",
+    });
+    expect(fadeMode.duration).toBe(180);
+    expect(fadeMode.css?.(0.5, 0.5)).toBe("opacity: 0.5000;");
+
+    const noneMode = m3CoverSlide(dummyNode, {
+      mode: "none",
+      direction: 1,
+      phase: "in",
+    });
+    expect(noneMode.duration).toBe(0);
+    expect(noneMode.css?.(0.5, 0.5)).toBe("");
   });
 });
