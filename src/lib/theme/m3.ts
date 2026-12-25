@@ -1,14 +1,17 @@
 import {
   Hct,
   MaterialDynamicColors,
+  SchemeFidelity,
   SchemeTonalSpot,
   argbFromHex,
   hexFromArgb,
 } from "@material/material-color-utilities";
 
-import type { DynamicColorScope } from "$lib/types";
+import type { DynamicColorScope, ResolvedTheme } from "$lib/types";
 
 export const DEFAULT_SEED_HEX = "#8C7AE6";
+/** Фирменный ледяной циан (в духе TIDAL) — фиксированный акцент темы OLED. */
+export const OLED_SEED_HEX = "#00E5FF";
 
 export interface M3ColorTokens {
   background: string;
@@ -50,25 +53,39 @@ export interface M3ColorTokens {
   miniPlayerBorder: string;
 }
 
+function normalizeResolvedTheme(theme: boolean | ResolvedTheme): ResolvedTheme {
+  if (typeof theme === "boolean") {
+    return theme ? "dark" : "light";
+  }
+  return theme;
+}
+
 /**
- * Generates an official Material Design 3 Tonal Spot palette from a seed hex
- * via Google's HCT color space, paired with a crisp 4-level FlClash-inspired
- * desktop surface hierarchy.
+ * Generates an official Material Design 3 palette from a seed hex via Google's
+ * HCT color space, paired with a crisp desktop surface hierarchy:
+ * - light / dark: dynamic album accent (or full Material You surfaces)
+ * - oled: true-black TIDAL-inspired hierarchy with locked icy-cyan accent
  */
 export function generateM3Tokens(
   seedHex: string,
-  isDark: boolean,
+  theme: boolean | ResolvedTheme,
   scope: DynamicColorScope = "accent",
   contrastLevel = 0
 ): M3ColorTokens {
+  const resolved = normalizeResolvedTheme(theme);
+  const isOled = resolved === "oled";
+  const isDark = resolved !== "light";
+
   let argb: number;
   try {
-    argb = argbFromHex(seedHex);
+    argb = argbFromHex(isOled ? OLED_SEED_HEX : seedHex);
   } catch {
-    argb = argbFromHex(DEFAULT_SEED_HEX);
+    argb = argbFromHex(isOled ? OLED_SEED_HEX : DEFAULT_SEED_HEX);
   }
 
-  const scheme = new SchemeTonalSpot(Hct.fromInt(argb), isDark, contrastLevel);
+  const scheme = isOled
+    ? new SchemeFidelity(Hct.fromInt(argb), true, contrastLevel)
+    : new SchemeTonalSpot(Hct.fromInt(argb), isDark, contrastLevel);
   const c = MaterialDynamicColors;
 
   const dynamicAccents = {
@@ -94,6 +111,28 @@ export function generateM3Tokens(
     inverseOnSurface: hexFromArgb(c.inverseOnSurface.getArgb(scheme)),
     inversePrimary: hexFromArgb(c.inversePrimary.getArgb(scheme)),
   };
+
+  if (isOled) {
+    return {
+      ...dynamicAccents,
+      background: "#000000",
+      surface: "#000000",
+      surfaceDim: "#000000",
+      surfaceBright: "#242429",
+      surfaceContainerLowest: "#000000",
+      surfaceContainerLow: "#070709",
+      surfaceContainer: "#0E0E11",
+      surfaceContainerHigh: "#16161B",
+      surfaceContainerHighest: "#202026",
+      onSurface: "#F5F5F7",
+      onSurfaceVariant: "#9A9AA4",
+      outline: "rgba(255, 255, 255, 0.20)",
+      outlineVariant: "rgba(255, 255, 255, 0.09)",
+      miniPlayerSurface: "#08080A",
+      islandBorder: "rgba(255, 255, 255, 0.08)",
+      miniPlayerBorder: "rgba(255, 255, 255, 0.11)",
+    };
+  }
 
   if (scope === "full") {
     const surfaceLowest = hexFromArgb(c.surfaceContainerLowest.getArgb(scheme));
@@ -217,17 +256,19 @@ const TOKEN_TO_CSS_VAR: Record<keyof M3ColorTokens, string> = {
  */
 export function applyM3Tokens(
   tokens: M3ColorTokens,
-  isDark: boolean,
+  theme: boolean | ResolvedTheme,
   root: HTMLElement | null = typeof document !== "undefined"
     ? document.documentElement
     : null
 ): void {
   if (!root) return;
+  const resolved = normalizeResolvedTheme(theme);
+  const isDark = resolved !== "light";
   for (const [key, cssVar] of Object.entries(TOKEN_TO_CSS_VAR) as Array<
     [keyof M3ColorTokens, string]
   >) {
     root.style.setProperty(cssVar, tokens[key]);
   }
-  root.dataset.theme = isDark ? "dark" : "light";
+  root.dataset.theme = resolved;
   root.style.colorScheme = isDark ? "dark" : "light";
 }

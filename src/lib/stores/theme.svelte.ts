@@ -10,7 +10,11 @@ import {
   generateM3Tokens,
   type M3ColorTokens,
 } from "$lib/theme/m3";
-import type { DynamicColorScope, ThemeMode } from "$lib/types";
+import type {
+  DynamicColorScope,
+  ResolvedTheme,
+  ThemeMode,
+} from "$lib/types";
 
 export type CoverAccentExtractor = (
   coverUrl: string | null | undefined
@@ -26,12 +30,23 @@ export class ThemeStore {
       : true
   );
 
-  isDark = $derived(
-    this.mode === "system" ? this.systemPrefersDark : this.mode === "dark"
+  resolvedTheme = $derived<ResolvedTheme>(
+    this.mode === "system"
+      ? this.systemPrefersDark
+        ? "dark"
+        : "light"
+      : this.mode
   );
 
+  isOled = $derived(this.resolvedTheme === "oled");
+
+  isDark = $derived(this.resolvedTheme !== "light");
+
+  /** В теме OLED закреплён фирменный акцент — окрашивание цветом обложки заблокировано. */
+  dynamicColorLocked = $derived(this.isOled);
+
   tokens = $derived<M3ColorTokens>(
-    generateM3Tokens(this.seedHex, this.isDark, this.dynamicScope)
+    generateM3Tokens(this.seedHex, this.resolvedTheme, this.dynamicScope)
   );
 
   private mediaCleanup: (() => void) | null = null;
@@ -62,6 +77,7 @@ export class ThemeStore {
   }
 
   setDynamicScope(scope: DynamicColorScope): void {
+    if (this.dynamicColorLocked) return;
     this.dynamicScope = scope;
     this.apply();
     void api.saveDynamicColorScope(scope);
@@ -115,14 +131,16 @@ export class ThemeStore {
   }
 
   apply(): void {
-    applyM3Tokens(this.tokens, this.isDark);
+    applyM3Tokens(this.tokens, this.resolvedTheme);
   }
 
   private applySeedHex(hex: string | null | undefined): void {
     const next = hex && hex.startsWith("#") ? hex : DEFAULT_SEED_HEX;
     if (this.seedHex === next) return;
     this.seedHex = next;
-    this.apply();
+    if (!this.isOled) {
+      this.apply();
+    }
   }
 }
 

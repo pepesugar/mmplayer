@@ -104,7 +104,12 @@ export const api = {
   loadThemeMode(): ThemeMode {
     if (typeof localStorage !== "undefined") {
       const saved = localStorage.getItem("mmplayer.themeMode");
-      if (saved === "system" || saved === "light" || saved === "dark") {
+      if (
+        saved === "system" ||
+        saved === "light" ||
+        saved === "dark" ||
+        saved === "oled"
+      ) {
         return saved;
       }
     }

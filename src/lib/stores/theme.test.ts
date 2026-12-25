@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "$lib/api/client";
 import { clearCoverAccentCache } from "$lib/theme/coverAccent";
 import { DEFAULT_SEED_HEX } from "$lib/theme/m3";
 import { ThemeStore } from "./theme.svelte";
@@ -139,5 +140,85 @@ describe("ThemeStore.setSeedFromCover", () => {
     expect(result).toBe("#2E9E6B");
     expect(store.seedHex).toBe("#2E9E6B");
     expect(applySpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ThemeStore OLED mode", () => {
+  it("resolves OLED as dark, locks dynamic color, and keeps icy-cyan tokens across seed changes", () => {
+    const store = new ThemeStore();
+    store.setMode("dark");
+    store.setDynamicScope("full");
+    store.setSeedHex("#D85C5C");
+    const darkRedPrimary = store.tokens.primary;
+
+    store.setMode("oled");
+    expect(store.resolvedTheme).toBe("oled");
+    expect(store.isOled).toBe(true);
+    expect(store.isDark).toBe(true);
+    expect(store.dynamicColorLocked).toBe(true);
+    expect(store.tokens.background).toBe("#000000");
+    expect(store.tokens.surface).toBe("#000000");
+
+    const oledPrimary = store.tokens.primary;
+    expect(oledPrimary).not.toBe(darkRedPrimary);
+
+    // Changing dynamic scope is ignored while OLED is active
+    store.setDynamicScope("accent");
+    expect(store.dynamicScope).toBe("full");
+
+    // Seed is still remembered in memory, but OLED tokens stay fixed and do not re-apply
+    const applySpy = vi.spyOn(store, "apply");
+    store.setSeedHex("#2E9E6B");
+    expect(store.seedHex).toBe("#2E9E6B");
+    expect(store.tokens.primary).toBe(oledPrimary);
+    expect(applySpy).not.toHaveBeenCalled();
+
+    // Switching back to dark immediately restores the remembered album seed color
+    store.setMode("dark");
+    expect(store.isOled).toBe(false);
+    expect(store.dynamicColorLocked).toBe(false);
+    expect(store.tokens.primary).not.toBe(oledPrimary);
+    expect(store.tokens.primary).not.toBe(darkRedPrimary);
+  });
+
+  it("maps system mode to regular dark/light rather than OLED", () => {
+    const store = new ThemeStore();
+    store.setMode("system");
+    store.systemPrefersDark = true;
+    expect(store.resolvedTheme).toBe("dark");
+    expect(store.isOled).toBe(false);
+
+    store.systemPrefersDark = false;
+    expect(store.resolvedTheme).toBe("light");
+    expect(store.isDark).toBe(false);
+  });
+
+  it("persists and reloads oled theme mode via localStorage", async () => {
+    const bag = new Map<string, string>();
+    const storageStub = {
+      getItem: (key: string) => bag.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        bag.set(key, value);
+      },
+      removeItem: (key: string) => {
+        bag.delete(key);
+      },
+      clear: () => {
+        bag.clear();
+      },
+      key: () => null,
+      length: 0,
+    };
+
+    vi.stubGlobal("localStorage", storageStub);
+    try {
+      await api.saveThemeMode("oled");
+      expect(api.loadThemeMode()).toBe("oled");
+
+      bag.set("mmplayer.themeMode", "unknown-mode");
+      expect(api.loadThemeMode()).toBe("dark");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
