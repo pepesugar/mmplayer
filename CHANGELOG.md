@@ -2,6 +2,13 @@
 
 Все значимые изменения проекта MMPlayer документируются в этом файле.
 
+## 10.1.0 — 2026-12-25
+
+### Добавлено
+- **Тема OLED в стиле TIDAL (`src/lib/types/index.ts`, `src/lib/theme/m3.ts`, `src/lib/theme/m3.test.ts`, `src/lib/stores/theme.svelte.ts`, `src/lib/stores/theme.test.ts`, `src/lib/api/client.ts`):** добавлен новый режим оформления `oled` с абсолютно чёрным холстом (`#000000`), нейтральной графитовой иерархией контейнеров, hairline-границами и закреплённым фирменным акцентом ледяного циана (`#00E5FF`, `SchemeFidelity`). На OLED окрашивание цветом активного альбома отключено (`dynamicColorLocked`), при этом `seedHex` текущего трека сохраняется в памяти и мгновенно применяется при возврате на светлую/тёмную тему; режим сохраняется в `localStorage` и через `update_setting("theme_mode")`. Покрыто юнит-тестами.
+- **Выбор «Тёмный / OLED» и блокировка окрашивания в настройках (`src/lib/components/modals/SettingsModalContent.svelte`, `src/lib/theme/themeSettings.ts`, `src/lib/theme/themeSettings.test.ts`):** нажатие на сегмент «темный» в блоке «Цвет темы» открывает выпадающее M3-меню с выбором «Тёмный» / «OLED» (при выбранном OLED сегмент отображает `OLED`, системный режим «по умол.» остаётся привязан к обычной светлой/тёмной теме). Блок «Окрашивание цветом активного альбома» на OLED затемняется, помечается иконкой замка (`lock`) и при попытке нажатия выводит M3-снекбар о недоступности на теме OLED; поиск по настройкам дополнен ключевыми словами `oled`/`amoled`/`циан`. Покрыто юнит-тестами.
+- **TIDAL OLED-стили интерфейса (`src/app.html`, `src/app.css`, `src/lib/components/ui/MediaCard.svelte`, `src/lib/components/player/FullscreenPlayer.svelte`, `src/lib/components/modals/ModalHost.svelte`, `src/lib/components/player/QueuePanel.svelte`, `src/lib/components/player/AudioPanel.svelte`, `src/lib/components/settings/ParametricEqCanvas.svelte`):** карточки альбомов и миксов на OLED в покое не имеют рамки и сливаются с `#000000`, проявляя графитовую подложку и тонкий контур при наведении; полноэкранный плеер переведён на `#000000` с приглушённым циановым свечением обложки; усилены scrim и границы модальных окон, очереди и аудиопанели; добавлены раннее выставление `data-theme="oled"` до первого кадра и обновление канваса параметрического EQ при смене `seedHex`.
+
 ## 10.0.2 — 2026-12-25
 
 ### Исправлено
