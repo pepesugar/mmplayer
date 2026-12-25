@@ -137,7 +137,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
 <div class="grid h-full grid-cols-[240px_minmax(0,1fr)] overflow-hidden">
   <!-- Left Column: Local Settings Search + Sections -->
   <div
-    class="flex flex-col border-r p-4 pt-18"
+    class="flex flex-col border-r p-4 {modalStore.canGoBack ? 'pt-14' : 'pt-4'}"
     style="background-color: var(--md-sys-color-surface-container-low); border-color: var(--md-sys-color-outline-variant);"
   >
     <div
@@ -177,7 +177,7 @@ import SoundTab from "$lib/components/settings/SoundTab.svelte";
   </div>
 
   <!-- Right Column: Section Content -->
-  <div class="flex flex-col overflow-y-auto p-6 pt-18">
+  <div class="flex flex-col overflow-y-auto p-6 pt-5">
     {#if activeTab === "themes"}
       <h2 class="mb-6 text-[length:var(--md-sys-typescale-title-large)] font-semibold" style="color: var(--md-sys-color-on-surface);">
         Темы
