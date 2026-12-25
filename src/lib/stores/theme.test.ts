@@ -38,7 +38,8 @@ describe("ThemeStore.setSeedFromCover", () => {
     );
 
     expect(extractor).toHaveBeenCalledWith(
-      "http://asset.localhost/covers/real.jpg"
+      "http://asset.localhost/covers/real.jpg",
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
     );
     expect(result).toBe("#2E9E6B");
     expect(store.seedHex).toBe("#2E9E6B");
@@ -140,6 +141,86 @@ describe("ThemeStore.setSeedFromCover", () => {
     expect(result).toBe("#2E9E6B");
     expect(store.seedHex).toBe("#2E9E6B");
     expect(applySpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts superseded extraction signals when switching tracks rapidly", async () => {
+    const store = new ThemeStore();
+    const signals: Array<AbortSignal | undefined> = [];
+
+    const extractor = vi.fn(
+      (
+        url: string | null | undefined,
+        options?: { signal?: AbortSignal }
+      ) => {
+        signals.push(options?.signal);
+        return new Promise<string | null>((resolve) => {
+          if (url?.endsWith("third.jpg")) {
+            resolve("#33AA77");
+          } else {
+            options?.signal?.addEventListener("abort", () => resolve(null), {
+              once: true,
+            });
+          }
+        });
+      }
+    );
+
+    const p1 = store.setSeedFromCover(
+      "http://asset.localhost/covers/first.jpg",
+      "#111111",
+      extractor
+    );
+    const p2 = store.setSeedFromCover(
+      "http://asset.localhost/covers/second.jpg",
+      "#222222",
+      extractor
+    );
+    const p3 = store.setSeedFromCover(
+      "http://asset.localhost/covers/third.jpg",
+      "#333333",
+      extractor
+    );
+
+    await Promise.all([p1, p2, p3]);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(true);
+    expect(signals[2]?.aborted).toBe(false);
+    expect(store.seedHex).toBe("#33AA77");
+  });
+
+  it("prefetches upcoming cover accent and cancels superseded prefetch", async () => {
+    const store = new ThemeStore();
+    const calls: string[] = [];
+    const signals: Array<AbortSignal | undefined> = [];
+
+    const extractor = vi.fn(
+      (
+        url: string | null | undefined,
+        options?: { signal?: AbortSignal }
+      ) => {
+        calls.push(url ?? "");
+        signals.push(options?.signal);
+        return Promise.resolve("#4488CC");
+      }
+    );
+
+    // Debounced prefetch superseded before timer fires must never invoke extractor
+    store.prefetchCover(
+      "http://asset.localhost/covers/skipped.jpg",
+      extractor,
+      500
+    );
+    store.prefetchCover(
+      "http://asset.localhost/covers/next.jpg",
+      extractor,
+      0
+    );
+
+    expect(calls).toEqual(["http://asset.localhost/covers/next.jpg"]);
+    expect(signals[0]?.aborted).toBe(false);
+
+    store.cancelPendingExtractions();
+    expect(signals[0]?.aborted).toBe(true);
   });
 });
 

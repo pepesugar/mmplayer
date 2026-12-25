@@ -158,6 +158,29 @@ describe("PlayerStore queue management", () => {
       store.destroy();
     }
   });
+
+  it("records and consumes navigation step hints on next/previous and clears them on queue replace", () => {
+    const store = new PlayerStore();
+    try {
+      const slice = INITIAL_TRACKS.slice(0, 4);
+      store.playTracks(slice, 1);
+      expect(store.lastStepHint).toBeNull();
+
+      store.next();
+      expect(store.lastStepHint?.direction).toBe(1);
+      expect(store.consumeStepHint()?.direction).toBe(1);
+      expect(store.lastStepHint).toBeNull();
+
+      store.previous();
+      expect(store.lastStepHint?.direction).toBe(-1);
+
+      // Replacing the queue clears any leftover step hint
+      store.playTracks(slice, 0);
+      expect(store.lastStepHint).toBeNull();
+    } finally {
+      store.destroy();
+    }
+  });
 });
 
 describe("PlayerStore borderless OS fullscreen mode", () => {

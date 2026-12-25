@@ -1,6 +1,7 @@
 import { Hct, argbFromHex } from "@material/material-color-utilities";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  MAX_SAMPLE_DIMENSION,
   clearCoverAccentCache,
   computeSampleSize,
   extractAccentFromCoverUrl,
@@ -11,6 +12,7 @@ import {
   getCachedCoverPalette,
   harmonizeAmbientPalette,
   isRealAlbumCoverUrl,
+  setCoverAccentCacheLimit,
 } from "./coverAccent";
 
 function makeSolidRgba(
@@ -72,6 +74,12 @@ describe("computeSampleSize", () => {
 
   it("keeps small images at their original dimensions", () => {
     expect(computeSampleSize(32, 48, 64)).toEqual({ width: 32, height: 48 });
+  });
+
+  it("defaults to compact MAX_SAMPLE_DIMENSION (32px) for fast quantization", () => {
+    expect(MAX_SAMPLE_DIMENSION).toBe(32);
+    expect(computeSampleSize(3000, 3000)).toEqual({ width: 32, height: 32 });
+    expect(computeSampleSize(1280, 640)).toEqual({ width: 32, height: 16 });
   });
 
   it("returns zero dimensions for non-positive inputs", () => {
@@ -150,6 +158,94 @@ describe("extractAccentFromCoverUrl", () => {
     expect(getCachedCoverAccent(url)).toBeNull();
     expect(await extractAccentFromCoverUrl(url, loader)).toBeNull();
     expect(loader).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts in-flight extraction without poisoning the cache", async () => {
+    const url = "http://asset.localhost/covers/aborted.jpg";
+    const ctrl = new AbortController();
+    let loaderSignal: AbortSignal | undefined;
+    let resolveLoader!: (bytes: Uint8ClampedArray | null) => void;
+
+    const loader = vi.fn(
+      (_u: string, opts?: { signal?: AbortSignal }) =>
+        new Promise<Uint8ClampedArray | null>((resolve) => {
+          loaderSignal = opts?.signal;
+          resolveLoader = resolve;
+        })
+    );
+
+    const pending = extractAccentFromCoverUrl(url, loader, {
+      signal: ctrl.signal,
+    });
+    expect(loaderSignal?.aborted).toBe(false);
+
+    ctrl.abort();
+    expect(await pending).toBeNull();
+    expect(loaderSignal?.aborted).toBe(true);
+
+    // Even if loader resolves after abort, cache must remain empty
+    resolveLoader(makeSolidRgba(220, 40, 40));
+    await Promise.resolve();
+    expect(getCachedCoverAccent(url)).toBeUndefined();
+
+    // Subsequent non-aborted load succeeds normally
+    const retryLoader = vi.fn(async () => makeSolidRgba(220, 40, 40));
+    const retryResult = await extractAccentFromCoverUrl(url, retryLoader);
+    expect(retryResult).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(getCachedCoverAccent(url)).toBe(retryResult);
+  });
+
+  it("keeps shared in-flight request alive when only one of two callers aborts", async () => {
+    const url = "http://asset.localhost/covers/shared.jpg";
+    const ctrlA = new AbortController();
+    const ctrlB = new AbortController();
+    let loaderSignal: AbortSignal | undefined;
+    let resolveLoader!: (bytes: Uint8ClampedArray | null) => void;
+
+    const loader = vi.fn(
+      (_u: string, opts?: { signal?: AbortSignal }) =>
+        new Promise<Uint8ClampedArray | null>((resolve) => {
+          loaderSignal = opts?.signal;
+          resolveLoader = resolve;
+        })
+    );
+
+    const reqA = extractAccentFromCoverUrl(url, loader, {
+      signal: ctrlA.signal,
+    });
+    const reqB = extractAccentFromCoverUrl(url, loader, {
+      signal: ctrlB.signal,
+    });
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    // Caller A aborts (e.g. prefetch cancelled), caller B still waits
+    ctrlA.abort();
+    expect(await reqA).toBeNull();
+    expect(loaderSignal?.aborted).toBe(false);
+
+    resolveLoader(makeSolidRgba(40, 120, 230));
+    const resultB = await reqB;
+    expect(resultB).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(getCachedCoverAccent(url)).toBe(resultB);
+  });
+
+  it("evicts least-recently-used entries when cache limit is exceeded", async () => {
+    setCoverAccentCacheLimit(2);
+    const loader = vi.fn(async () => makeSolidRgba(50, 180, 100));
+
+    const url1 = "http://asset.localhost/covers/lru-1.jpg";
+    const url2 = "http://asset.localhost/covers/lru-2.jpg";
+    const url3 = "http://asset.localhost/covers/lru-3.jpg";
+
+    await extractAccentFromCoverUrl(url1, loader);
+    await extractAccentFromCoverUrl(url2, loader);
+    // Touch url1 so url2 becomes the oldest
+    expect(getCachedCoverAccent(url1)).toMatch(/^#[0-9a-f]{6}$/i);
+
+    await extractAccentFromCoverUrl(url3, loader);
+    expect(getCachedCoverAccent(url1)).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(getCachedCoverAccent(url3)).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(getCachedCoverAccent(url2)).toBeUndefined();
   });
 });
 

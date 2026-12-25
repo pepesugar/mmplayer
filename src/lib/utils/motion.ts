@@ -179,6 +179,62 @@ export function m3Toast(
   };
 }
 
+export interface M3CoverSlideOptions {
+  mode?: "none" | "slide" | "fade";
+  direction?: 1 | -1;
+  phase: "in" | "out";
+  duration?: number;
+}
+
+/**
+ * Material Design 3 album cover transition for fullscreen track switching.
+ * - `mode: "slide"`: incoming cover glides from ±100% -> 0% over the receding
+ *   outgoing cover (0% -> ∓35% with subtle depth scale), GPU-composited only.
+ * - `mode: "fade"` (or `prefers-reduced-motion`): clean crossfade without shift.
+ * - `mode: "none"`: instant swap (initial mount or active Hero flight).
+ */
+export function m3CoverSlide(
+  _node: Element,
+  {
+    mode = "slide",
+    direction = 1,
+    phase,
+    duration = 320,
+  }: M3CoverSlideOptions
+): TransitionConfig {
+  if (mode === "none") {
+    return {
+      duration: 0,
+      css: () => "",
+    };
+  }
+
+  const reduced = prefersReducedMotion();
+  if (mode === "fade" || reduced) {
+    return {
+      duration: reduced ? 80 : Math.min(duration, 180),
+      easing: m3EmphasizedEase,
+      css: (t) => `opacity: ${t.toFixed(4)};`,
+    };
+  }
+
+  return {
+    duration,
+    easing: m3EmphasizedEase,
+    css: (t, u) => {
+      if (phase === "in") {
+        const tx = direction * 100 * u;
+        const scale = 0.96 + 0.04 * t;
+        const opacity = 0.72 + 0.28 * t;
+        return `z-index: 2; opacity: ${opacity.toFixed(4)}; transform: translate3d(${tx.toFixed(2)}%, 0, 0) scale(${scale.toFixed(4)});`;
+      }
+      const tx = -direction * 35 * u;
+      const scale = 1 - 0.08 * u;
+      return `z-index: 1; opacity: ${t.toFixed(4)}; transform: translate3d(${tx.toFixed(2)}%, 0, 0) scale(${scale.toFixed(4)});`;
+    },
+  };
+}
+
 /**
  * Computes FLIP transform delta from `from` rect to `to` rect (assuming transform-origin: top left).
  */

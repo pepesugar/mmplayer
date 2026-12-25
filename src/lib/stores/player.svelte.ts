@@ -36,6 +36,10 @@ import type {
   TrackLyrics,
 } from "$lib/types";
 import { clamp } from "$lib/utils/format";
+import {
+  getAdjacentTrackIds,
+  type TrackStepHint,
+} from "$lib/utils/trackTransition";
 import { heroStore } from "./hero.svelte";
 import { libraryStore } from "./library.svelte";
 import { themeStore } from "./theme.svelte";
@@ -83,6 +87,17 @@ export class PlayerStore {
   private pendingSeekTargetMs: number | null = null;
   private pendingSeekNotBefore = 0;
   private pendingSeekUntil = 0;
+  private _lastStepHint: TrackStepHint | null = null;
+
+  get lastStepHint(): TrackStepHint | null {
+    return this._lastStepHint;
+  }
+
+  consumeStepHint(): TrackStepHint | null {
+    const hint = this._lastStepHint;
+    this._lastStepHint = null;
+    return hint;
+  }
 
   isPlaying = $derived(this.playbackState === "playing");
 
@@ -169,6 +184,7 @@ export class PlayerStore {
   ): void {
     if (tracks.length === 0) return;
 
+    this._lastStepHint = null;
     const ids = tracks.map((t) => t.id);
     const nextIndex = clamp(startIndex, 0, ids.length - 1);
     this.clearSeekGuard();
@@ -225,6 +241,7 @@ export class PlayerStore {
   playLibraryShuffled(): void {
     this.clearSeekGuard();
     this.cancelScrub();
+    this._lastStepHint = null;
     if (isTauriRuntime()) {
       this.lastError = null;
       this.shuffle = true;
@@ -313,6 +330,7 @@ export class PlayerStore {
   next(): void {
     this.clearSeekGuard();
     this.cancelScrub();
+    this._lastStepHint = { direction: 1, at: Date.now() };
     if (isTauriRuntime()) {
       void ipcNextTrack().catch((err) => {
         this.lastError = err instanceof Error ? err.message : String(err);
@@ -354,6 +372,7 @@ export class PlayerStore {
     this.clearSeekGuard();
     this.cancelScrub();
     if (isTauriRuntime()) {
+      this._lastStepHint = { direction: -1, at: Date.now() };
       void ipcPreviousTrack().catch((err) => {
         this.lastError = err instanceof Error ? err.message : String(err);
       });
@@ -365,6 +384,7 @@ export class PlayerStore {
       this.positionMs = 0;
       return;
     }
+    this._lastStepHint = { direction: -1, at: Date.now() };
     const prevIdx = this.queueIndex - 1;
     if (prevIdx >= 0) {
       this.queueIndex = prevIdx;
@@ -705,6 +725,7 @@ export class PlayerStore {
     this.lastError = null;
     this.clearSeekGuard();
     this.cancelScrub();
+    this._lastStepHint = null;
     this.queueIds = [];
     this.queueIndex = -1;
     this.activeTrackId = null;
@@ -763,11 +784,25 @@ export class PlayerStore {
         track.albumAccentColor
       );
     }
+    this.prefetchNextTrackCover();
     if (this.currentAudioInfo?.trackId !== trackId) {
       this.currentAudioInfo = null;
     }
     void this.loadLyrics(trackId);
     void this.loadAudioInfo(trackId);
+  }
+
+  private prefetchNextTrackCover(): void {
+    const { nextId } = getAdjacentTrackIds(
+      this.queueIds,
+      this.queueIndex,
+      this.repeatMode
+    );
+    if (nextId === null || nextId === this.currentTrackId) return;
+    const nextTrack = libraryStore.getTrackById(nextId);
+    if (nextTrack?.albumCoverUrl) {
+      themeStore.prefetchCover(nextTrack.albumCoverUrl);
+    }
   }
 
   private async loadLyrics(trackId: number): Promise<void> {

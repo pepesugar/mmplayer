@@ -8,18 +8,67 @@ import {
 } from "@material/material-color-utilities";
 import type { AmbientPalette } from "$lib/types";
 
-const MAX_SAMPLE_DIMENSION = 64;
+export const MAX_SAMPLE_DIMENSION = 32;
+export const DEFAULT_ACCENT_CACHE_LIMIT = 256;
+export const DEFAULT_IMAGE_LOAD_TIMEOUT_MS = 4000;
 const QUANTIZER_MAX_COLORS = 128;
 const NO_COLOR_SENTINEL = 0;
 const DEFAULT_AMBIENT_FALLBACK = "#8C7AE6";
 
+export interface CoverAccentLoadOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+interface InFlightEntry {
+  promise: Promise<string[] | null>;
+  controller: AbortController;
+  refCount: number;
+}
+
 /**
- * In-memory cache of resolved cover palettes (1..3 ranked hex colors) by cover URL.
+ * Bounded LRU in-memory cache of resolved cover palettes (1..3 ranked hex
+ * colors) by cover URL.
  * `null` means extraction produced no usable chromatic color or failed,
  * so the caller should keep the album's generated fallback color.
  */
-const paletteCache = new Map<string, string[] | null>();
-const inFlightRequests = new Map<string, Promise<string[] | null>>();
+const accentCache = new Map<string, string[] | null>();
+const inFlightRequests = new Map<string, InFlightEntry>();
+let accentCacheLimit = DEFAULT_ACCENT_CACHE_LIMIT;
+let sharedSampleCanvas: HTMLCanvasElement | null = null;
+
+function readCachedPalette(coverUrl: string): string[] | null | undefined {
+  if (!accentCache.has(coverUrl)) return undefined;
+  const value = accentCache.get(coverUrl) ?? null;
+  // Refresh LRU recency
+  accentCache.delete(coverUrl);
+  accentCache.set(coverUrl, value);
+  return value;
+}
+
+function writeCachedPalette(coverUrl: string, value: string[] | null): void {
+  if (accentCache.has(coverUrl)) {
+    accentCache.delete(coverUrl);
+  }
+  accentCache.set(coverUrl, value);
+  while (accentCache.size > accentCacheLimit) {
+    const oldestKey = accentCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    accentCache.delete(oldestKey);
+  }
+}
+
+function getSharedSampleCanvas(
+  width: number,
+  height: number
+): HTMLCanvasElement {
+  if (!sharedSampleCanvas) {
+    sharedSampleCanvas = document.createElement("canvas");
+  }
+  sharedSampleCanvas.width = width;
+  sharedSampleCanvas.height = height;
+  return sharedSampleCanvas;
+}
 
 /**
  * Returns true when `coverUrl` points to a real cover image (asset://, http(s)://,
@@ -182,7 +231,7 @@ export function getCachedCoverPalette(
   coverUrl: string | null | undefined
 ): string[] | null | undefined {
   if (!isRealAlbumCoverUrl(coverUrl)) return undefined;
-  return paletteCache.get(coverUrl);
+  return readCachedPalette(coverUrl);
 }
 
 /**
@@ -198,108 +247,254 @@ export function getCachedCoverAccent(
   return cached?.[0] ?? null;
 }
 
+/**
+ * Sets the maximum number of entries kept in the in-memory LRU cache.
+ * Primarily used by unit tests; resets to `DEFAULT_ACCENT_CACHE_LIMIT` on clear.
+ */
+export function setCoverAccentCacheLimit(limit: number): void {
+  accentCacheLimit = Math.max(1, Math.floor(limit));
+  while (accentCache.size > accentCacheLimit) {
+    const oldestKey = accentCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    accentCache.delete(oldestKey);
+  }
+}
+
 /** Clears the in-memory cover accent/palette cache (primarily for tests). */
 export function clearCoverAccentCache(): void {
-  paletteCache.clear();
+  for (const entry of inFlightRequests.values()) {
+    entry.controller.abort();
+  }
+  accentCache.clear();
   inFlightRequests.clear();
+  accentCacheLimit = DEFAULT_ACCENT_CACHE_LIMIT;
 }
 
 export type ImageBytesLoader = (
-  coverUrl: string
+  coverUrl: string,
+  options?: CoverAccentLoadOptions
 ) => Promise<Uint8ClampedArray | null>;
 
 function loadImageBytesViaCanvas(
-  coverUrl: string
+  coverUrl: string,
+  options?: CoverAccentLoadOptions
 ): Promise<Uint8ClampedArray | null> {
-  if (typeof document === "undefined" || typeof Image === "undefined") {
+  if (
+    typeof document === "undefined" ||
+    typeof Image === "undefined" ||
+    options?.signal?.aborted
+  ) {
     return Promise.resolve(null);
   }
+
+  const signal = options?.signal;
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_IMAGE_LOAD_TIMEOUT_MS;
 
   return new Promise<Uint8ClampedArray | null>((resolve) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.decoding = "async";
 
+    let settled = false;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
     const cleanup = () => {
       img.onload = null;
       img.onerror = null;
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      signal?.removeEventListener("abort", onAbort);
     };
 
-    img.onload = () => {
+    const finish = (bytes: Uint8ClampedArray | null, cancelSrc = false) => {
+      if (settled) return;
+      settled = true;
       cleanup();
+      if (cancelSrc) {
+        img.src = "";
+      }
+      resolve(bytes);
+    };
+
+    const onAbort = () => {
+      finish(null, true);
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        finish(null);
+        return;
+      }
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    if (timeoutMs > 0) {
+      timeoutId = setTimeout(() => {
+        finish(null, true);
+      }, timeoutMs);
+    }
+
+    img.onload = () => {
+      if (settled || signal?.aborted) {
+        finish(null, true);
+        return;
+      }
       try {
         const naturalWidth = img.naturalWidth || img.width;
         const naturalHeight = img.naturalHeight || img.height;
         const target = computeSampleSize(naturalWidth, naturalHeight);
         if (target.width === 0 || target.height === 0) {
-          resolve(null);
+          finish(null);
           return;
         }
 
-        const canvas = document.createElement("canvas");
-        canvas.width = target.width;
-        canvas.height = target.height;
+        const canvas = getSharedSampleCanvas(target.width, target.height);
         const ctx = canvas.getContext("2d", { willReadFrequently: true });
         if (!ctx) {
-          resolve(null);
+          finish(null);
           return;
         }
 
+        ctx.clearRect(0, 0, target.width, target.height);
         ctx.drawImage(img, 0, 0, target.width, target.height);
         const imageData = ctx.getImageData(0, 0, target.width, target.height);
-        resolve(imageData.data);
+        finish(imageData.data);
       } catch {
         // Canvas may be tainted by cross-origin headers or image decode may fail
-        resolve(null);
+        finish(null);
       }
     };
 
     img.onerror = () => {
-      cleanup();
-      resolve(null);
+      finish(null);
     };
 
     img.src = coverUrl;
   });
 }
 
+function attachCallerSignal(
+  coverUrl: string,
+  entry: InFlightEntry,
+  signal?: AbortSignal
+): Promise<string[] | null> {
+  if (!signal) {
+    return entry.promise.finally(() => {
+      entry.refCount = Math.max(0, entry.refCount - 1);
+    });
+  }
+
+  return new Promise<string[] | null>((resolve) => {
+    let settled = false;
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      entry.refCount = Math.max(0, entry.refCount - 1);
+      if (entry.refCount === 0) {
+        entry.controller.abort();
+        if (inFlightRequests.get(coverUrl) === entry) {
+          inFlightRequests.delete(coverUrl);
+        }
+      }
+      resolve(null);
+    };
+
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    entry.promise.then(
+      (result) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        entry.refCount = Math.max(0, entry.refCount - 1);
+        resolve(result);
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        entry.refCount = Math.max(0, entry.refCount - 1);
+        resolve(null);
+      }
+    );
+  });
+}
+
 /**
  * Extracts and caches up to 3 ranked chromatic colors for an album cover URL.
+ *
+ * Supports cancellation via `options.signal`: when all waiters for a URL abort
+ * before extraction finishes, the image load is aborted, QuantizerCelebi is
+ * skipped, and the cache is NOT poisoned with `null`.
+ *
+ * Returns `null` when the URL is missing, procedural SVG, unreadable,
+ * achromatic, or aborted — signalling the caller to keep the fallback color.
  */
 export async function extractPaletteFromCoverUrl(
   coverUrl: string | null | undefined,
-  loader: ImageBytesLoader = loadImageBytesViaCanvas
+  loader: ImageBytesLoader = loadImageBytesViaCanvas,
+  options?: CoverAccentLoadOptions
 ): Promise<string[] | null> {
-  if (!isRealAlbumCoverUrl(coverUrl)) {
+  if (!isRealAlbumCoverUrl(coverUrl) || options?.signal?.aborted) {
     return null;
   }
 
-  if (paletteCache.has(coverUrl)) {
-    return paletteCache.get(coverUrl) ?? null;
+  const cached = readCachedPalette(coverUrl);
+  if (cached !== undefined) {
+    return cached;
   }
 
-  const existing = inFlightRequests.get(coverUrl);
-  if (existing) {
-    return existing;
+  let entry = inFlightRequests.get(coverUrl);
+  if (entry) {
+    entry.refCount += 1;
+    return attachCallerSignal(coverUrl, entry, options?.signal);
   }
 
-  const pending = (async () => {
+  const controller = new AbortController();
+  const createdEntry: InFlightEntry = {
+    promise: Promise.resolve(null),
+    controller,
+    refCount: 1,
+  };
+
+  createdEntry.promise = (async () => {
     try {
-      const bytes = await loader(coverUrl);
+      const bytes = await loader(coverUrl, {
+        signal: controller.signal,
+        timeoutMs: options?.timeoutMs,
+      });
+      if (controller.signal.aborted) {
+        return null;
+      }
       const colors = bytes ? extractPaletteFromImageBytes(bytes, 3) : [];
+      if (controller.signal.aborted) {
+        return null;
+      }
       const result = colors.length > 0 ? colors : null;
-      paletteCache.set(coverUrl, result);
+      writeCachedPalette(coverUrl, result);
       return result;
     } catch {
-      paletteCache.set(coverUrl, null);
+      if (!controller.signal.aborted) {
+        writeCachedPalette(coverUrl, null);
+      }
       return null;
     } finally {
-      inFlightRequests.delete(coverUrl);
+      if (inFlightRequests.get(coverUrl) === createdEntry) {
+        inFlightRequests.delete(coverUrl);
+      }
     }
   })();
 
-  inFlightRequests.set(coverUrl, pending);
-  return pending;
+  inFlightRequests.set(coverUrl, createdEntry);
+  return attachCallerSignal(coverUrl, createdEntry, options?.signal);
 }
 
 /**
@@ -310,8 +505,9 @@ export async function extractPaletteFromCoverUrl(
  */
 export async function extractAccentFromCoverUrl(
   coverUrl: string | null | undefined,
-  loader: ImageBytesLoader = loadImageBytesViaCanvas
+  loader: ImageBytesLoader = loadImageBytesViaCanvas,
+  options?: CoverAccentLoadOptions
 ): Promise<string | null> {
-  const palette = await extractPaletteFromCoverUrl(coverUrl, loader);
+  const palette = await extractPaletteFromCoverUrl(coverUrl, loader, options);
   return palette?.[0] ?? null;
 }
