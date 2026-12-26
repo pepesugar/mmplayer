@@ -1,7 +1,8 @@
 {
   "name": "mmplayer",
   "version": "10.3.2",
-  "description": "",
+  "description": "Десктопный аудиоплеер для Windows 11: быстрая локальная фонотека, чистый звуковой тракт с EQ/DSP, тексты песен и адаптивный Material Design 3",
+  "authors": ["pepesugar", "Nuarb"],
   "type": "module",
   "scripts": {
     "dev": "vite dev",
