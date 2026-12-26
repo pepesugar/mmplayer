@@ -53,7 +53,7 @@
 
 {#if playerStore.audioPanelOpen}
   <div
-    class="audio-popover fixed bottom-22 right-4 z-50 w-[min(94vw,430px)] origin-bottom-right rounded-[var(--md-sys-shape-dialog)] border px-5 pb-5 pt-3 shadow-2xl"
+    class="audio-popover fixed bottom-[120px] right-4 z-50 w-[min(94vw,430px)] origin-bottom-right rounded-[var(--md-sys-shape-dialog)] border px-5 pb-5 pt-3 shadow-2xl"
     in:m3Popover={{ duration: 220, startScale: 0.93, y: 12 }}
     out:m3Popover={{ duration: 150, startScale: 0.95, y: 8 }}
     role="dialog"

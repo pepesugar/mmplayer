@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import miniPlayerSource from "$lib/components/layout/MiniPlayer.svelte?raw";
+import fullscreenPlayerSource from "$lib/components/player/FullscreenPlayer.svelte?raw";
 import { api } from "$lib/api/client";
 import { INITIAL_TRACKS } from "$lib/api/mockData";
 import { PlayerStore } from "./player.svelte";
@@ -477,6 +479,61 @@ describe("PlayerStore fullscreen lyrics auto-visibility & manual toggle", () => 
       lyricsSpy.mockRestore();
       audioInfoSpy.mockRestore();
       store.destroy();
+    }
+  });
+});
+
+describe("Bottom bar geometry parity between MiniPlayer and FullscreenPlayer", () => {
+  it("uses identical height, grid template, padding, Play FAB scale, and right-zone controls without fly-in jump", () => {
+    const SHARED_GRID =
+      "grid-cols-[minmax(220px,1fr)_minmax(340px,1.8fr)_minmax(280px,1fr)]";
+
+    const miniFooterMatch = /<footer\b[\s\S]*?>/.exec(miniPlayerSource);
+    expect(miniFooterMatch).not.toBeNull();
+    const miniFooterTag = miniFooterMatch?.[0] ?? "";
+    expect(miniFooterTag).toContain("h-[112px]");
+    expect(miniFooterTag).toContain(SHARED_GRID);
+    expect(miniFooterTag).toContain("gap-5");
+    expect(miniFooterTag).toContain("px-8");
+
+    const fullscreenBarMatch =
+      /<div\b[^>]*class="[^"]*\bfullscreen-bar\b[^"]*"[^>]*>/.exec(
+        fullscreenPlayerSource
+      );
+    expect(fullscreenBarMatch).not.toBeNull();
+    const fullscreenBarTag = fullscreenBarMatch?.[0] ?? "";
+    expect(fullscreenBarTag).toContain("h-[112px]");
+    expect(fullscreenBarTag).toContain(SHARED_GRID);
+    expect(fullscreenBarTag).toContain("gap-5");
+    expect(fullscreenBarTag).toContain("px-8");
+    // Нижний бар не должен «вылетать» снизу при открытии полноэкранного плеера.
+    expect(fullscreenBarTag).not.toContain("in:fly");
+
+    // Оба бара используют одинаковую широкую кнопку Play/Pause (h-12 px-8, иконка 28).
+    expect(miniPlayerSource).toContain("flex h-12 items-center justify-center rounded-[var(--md-sys-shape-fab)] px-8");
+    expect(fullscreenPlayerSource).toContain("flex h-12 items-center justify-center rounded-[var(--md-sys-shape-fab)] px-8");
+
+    // Одинаковый порядок 5 контролов в правой зоне: queue -> volume -> slider -> tune -> fullscreen.
+    const extractRightZone = (src: string) => {
+      const idx = src.indexOf("<!-- Right Zone: Queue + Volume + Audio Panel / EQ + Borderless Fullscreen button -->");
+      expect(idx).toBeGreaterThan(-1);
+      return src.slice(idx, idx + 4000);
+    };
+    const rightZones = [
+      extractRightZone(miniPlayerSource),
+      extractRightZone(fullscreenPlayerSource),
+    ];
+    for (const zone of rightZones) {
+      const queueIdx = zone.indexOf('name="queue_music"');
+      const volumeIdx = zone.indexOf('"volume_off"');
+      const sliderIdx = zone.indexOf('m3-slider w-24');
+      const tuneIdx = zone.indexOf('name="tune"');
+      const fullscreenIdx = zone.indexOf('name="fullscreen"');
+      expect(queueIdx).toBeGreaterThan(-1);
+      expect(volumeIdx).toBeGreaterThan(queueIdx);
+      expect(sliderIdx).toBeGreaterThan(volumeIdx);
+      expect(tuneIdx).toBeGreaterThan(sliderIdx);
+      expect(fullscreenIdx).toBeGreaterThan(tuneIdx);
     }
   });
 });

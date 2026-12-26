@@ -105,16 +105,16 @@
 </script>
 
 <footer
-  class="grid h-[80px] shrink-0 grid-cols-[minmax(210px,1fr)_minmax(360px,1.9fr)_minmax(210px,1fr)] items-center gap-5 border-t px-5"
+  class="grid h-[112px] shrink-0 grid-cols-[minmax(220px,1fr)_minmax(340px,1.8fr)_minmax(280px,1fr)] items-center gap-5 border-t px-8"
   style="background-color: var(--md-sys-color-mini-player); border-color: var(--md-sys-color-mini-player-border);"
 >
-  <!-- Left: Cover + Track/Artist info -->
-  <div class="flex min-w-0 items-center gap-3.5">
+  <!-- Left Zone: Cover + Track/Artist info + Favorite + Playlist Add -->
+  <div class="flex min-w-0 items-center gap-3">
     <button
       bind:this={coverBtnEl}
       data-hero-source={HERO_KEY}
       type="button"
-      class="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[var(--md-sys-shape-corner-small)] border transition-transform hover:scale-[1.04] disabled:cursor-default"
+      class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-[var(--md-sys-shape-corner-small)] border transition-transform hover:scale-[1.04] disabled:cursor-default"
       style="background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant); color: var(--md-sys-color-on-surface-variant); visibility: {coverHidden ? 'hidden' : 'visible'};"
       onclick={openFullscreenWithHero}
       disabled={!track}
@@ -131,10 +131,11 @@
     <div class="min-w-0 flex-1">
       <button
         type="button"
-        class="block max-w-full truncate text-left text-sm font-semibold leading-tight hover:underline disabled:no-underline"
+        class="block max-w-full truncate text-left text-base font-bold leading-snug hover:underline disabled:no-underline"
         style="color: var(--md-sys-color-on-surface);"
         onclick={openFullscreenWithHero}
         disabled={!track}
+        title={track ? track.title : undefined}
       >
         {track ? track.title : "без названия"}
       </button>
@@ -143,195 +144,206 @@
           artists={track.artists}
           fallback={track.artistName}
           onSelect={openArtistRef}
-          class="mt-0.5 max-w-full text-xs"
+          class="mt-0.5 max-w-full text-sm"
         />
       {:else}
-        <div class="mt-0.5 block max-w-full truncate text-left text-xs" style="color: var(--md-sys-color-on-surface-variant);">неизвестен</div>
+        <div class="mt-0.5 block max-w-full truncate text-left text-sm" style="color: var(--md-sys-color-on-surface-variant);">неизвестен</div>
       {/if}
     </div>
+
+    <div class="flex shrink-0 items-center gap-1">
+      <button
+        type="button"
+        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-40"
+        style="color: {track?.isFavorite
+          ? 'var(--md-sys-color-primary)'
+          : 'var(--md-sys-color-on-surface-variant)'};"
+        onclick={() => track && libraryStore.toggleTrackFavorite(track.id)}
+        disabled={!track}
+        title="Избранное"
+        aria-label="Добавить в избранное"
+      >
+        <Icon name="favorite" filled={Boolean(track?.isFavorite)} size={22} />
+      </button>
+
+      <button
+        type="button"
+        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-40"
+        style="color: var(--md-sys-color-on-surface-variant);"
+        onclick={(e) => track && playlistMenuStore.open(track.id, e)}
+        disabled={!track}
+        title="Добавить в плейлист"
+        aria-label="Добавить в плейлист"
+      >
+        <Icon name="playlist_add" size={22} />
+      </button>
+    </div>
   </div>
 
-  <!-- Center: Playback controls + compact seekbar + favorite -->
-  <div class="flex items-center justify-center gap-3">
-    <div class="flex w-full max-w-2xl flex-col items-center gap-1">
-      <div class="flex items-center gap-2">
-        <button
-          type="button"
-          class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
-          style="color: {playerStore.shuffle
-            ? 'var(--md-sys-color-primary)'
-            : 'var(--md-sys-color-on-surface-variant)'};"
-          onclick={() => playerStore.toggleShuffle()}
-          title="Вперемешку"
-          aria-label="Вперемешку"
-        >
-          <Icon name="shuffle" size={18} />
-        </button>
+  <!-- Center Zone: Transport controls + full-width progress bar -->
+  <div class="flex w-full flex-col items-center gap-2">
+    <div class="flex items-center gap-3">
+      <button
+        type="button"
+        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        style="color: {playerStore.shuffle
+          ? 'var(--md-sys-color-primary)'
+          : 'var(--md-sys-color-on-surface-variant)'};"
+        onclick={() => playerStore.toggleShuffle()}
+        title="Вперемешку"
+        aria-label="Вперемешку"
+      >
+        <Icon name="shuffle" size={21} />
+      </button>
 
-        <button
-          type="button"
-          class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
-          style="color: var(--md-sys-color-on-surface);"
-          onclick={() => playerStore.previous()}
-          title="Предыдущий трек"
-          aria-label="Предыдущий трек"
-        >
-          <Icon name="skip_previous" filled size={22} />
-        </button>
+      <button
+        type="button"
+        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        style="color: var(--md-sys-color-on-surface);"
+        onclick={() => playerStore.previous()}
+        title="Предыдущий трек"
+        aria-label="Предыдущий трек"
+      >
+        <Icon name="skip_previous" filled size={26} />
+      </button>
 
-        <button
-          type="button"
-          class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] shadow-md transition-transform hover:scale-105 active:scale-95"
-          style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
-          onclick={() => playerStore.togglePlayPause()}
-          title={playerStore.isPlaying ? "Пауза" : "Воспроизвести"}
-          aria-label={playerStore.isPlaying ? "Пауза" : "Воспроизвести"}
-        >
-          <Icon name={playerStore.isPlaying ? "pause" : "play_arrow"} filled size={24} />
-        </button>
+      <button
+        type="button"
+        class="flex h-12 items-center justify-center rounded-[var(--md-sys-shape-fab)] px-8 shadow-md transition-transform hover:scale-105 active:scale-95"
+        style="background-color: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);"
+        onclick={() => playerStore.togglePlayPause()}
+        title={playerStore.isPlaying ? "Пауза" : "Воспроизвести"}
+        aria-label={playerStore.isPlaying ? "Пауза" : "Воспроизвести"}
+      >
+        <Icon name={playerStore.isPlaying ? "pause" : "play_arrow"} filled size={28} />
+      </button>
 
-        <button
-          type="button"
-          class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
-          style="color: var(--md-sys-color-on-surface);"
-          onclick={() => playerStore.next()}
-          title="Следующий трек"
-          aria-label="Следующий трек"
-        >
-          <Icon name="skip_next" filled size={22} />
-        </button>
+      <button
+        type="button"
+        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        style="color: var(--md-sys-color-on-surface);"
+        onclick={() => playerStore.next()}
+        title="Следующий трек"
+        aria-label="Следующий трек"
+      >
+        <Icon name="skip_next" filled size={26} />
+      </button>
 
-        <button
-          type="button"
-          class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
-          style="color: {playerStore.repeatMode !== 'off'
-            ? 'var(--md-sys-color-primary)'
-            : 'var(--md-sys-color-on-surface-variant)'};"
-          onclick={() => playerStore.cycleRepeatMode()}
-          title="Повтор"
-          aria-label="Режим повтора"
-        >
-          <Icon name={playerStore.repeatMode === "one" ? "repeat_one" : "repeat"} size={18} />
-        </button>
-      </div>
-
-      <div class="flex w-full items-center gap-2.5">
-        <span
-          class="tabular-nums w-10 text-left text-[11px] font-medium"
-          style="color: var(--md-sys-color-on-surface-variant);"
-        >
-          {formatDuration(playerStore.positionMs)}
-        </span>
-        <input
-          type="range"
-          min="0"
-          max={durationMs || 1}
-          value={playerStore.positionMs}
-          onpointerdown={handleSeekStart}
-          oninput={handleSeekInput}
-          onchange={handleSeekChange}
-          disabled={!track}
-          class="m3-slider flex-1"
-          style="--slider-pct: {progressPct}%;"
-          aria-label="Позиция воспроизведения"
-        />
-        <span
-          class="tabular-nums w-10 text-right text-[11px] font-medium"
-          style="color: var(--md-sys-color-on-surface-variant);"
-        >
-          {formatDuration(durationMs)}
-        </span>
-      </div>
+      <button
+        type="button"
+        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+        style="color: {playerStore.repeatMode !== 'off'
+          ? 'var(--md-sys-color-primary)'
+          : 'var(--md-sys-color-on-surface-variant)'};"
+        onclick={() => playerStore.cycleRepeatMode()}
+        title="Повтор"
+        aria-label="Режим повтора"
+      >
+        <Icon name={playerStore.repeatMode === "one" ? "repeat_one" : "repeat"} size={21} />
+      </button>
     </div>
 
-    <button
-      type="button"
-      class="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-40"
-      style="color: {track?.isFavorite
-        ? 'var(--md-sys-color-primary)'
-        : 'var(--md-sys-color-on-surface-variant)'};"
-      onclick={() => track && libraryStore.toggleTrackFavorite(track.id)}
-      disabled={!track}
-      title="Избранное"
-      aria-label="Добавить в избранное"
-    >
-      <Icon name="favorite" filled={Boolean(track?.isFavorite)} size={20} />
-    </button>
+    <div class="flex w-full items-center gap-3">
+      <span
+        class="tabular-nums w-11 text-right text-xs"
+        style="color: var(--md-sys-color-on-surface-variant);"
+      >
+        {formatDuration(playerStore.positionMs)}
+      </span>
+      <input
+        type="range"
+        min="0"
+        max={durationMs || 1}
+        value={playerStore.positionMs}
+        onpointerdown={handleSeekStart}
+        oninput={handleSeekInput}
+        onchange={handleSeekChange}
+        disabled={!track}
+        class="m3-slider flex-1"
+        style="--slider-pct: {progressPct}%;"
+        aria-label="Позиция воспроизведения"
+      />
+      <span
+        class="tabular-nums w-11 text-xs"
+        style="color: var(--md-sys-color-on-surface-variant);"
+      >
+        {formatDuration(durationMs)}
+      </span>
+    </div>
   </div>
 
-  <!-- Right: Add to playlist, queue, volume, audio panel -->
+  <!-- Right Zone: Queue + Volume + Audio Panel / EQ + Borderless Fullscreen button -->
   <div class="flex items-center justify-end gap-2">
-    <button
-      type="button"
-      class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-40"
-      style="color: var(--md-sys-color-on-surface-variant);"
-      onclick={() => track && playlistMenuStore.openFromMiniPlayer(track.id)}
-      disabled={!track}
-      title="Добавить в плейлист"
-      aria-label="Добавить в плейлист"
-    >
-      <Icon name="playlist_add" size={20} />
-    </button>
-
     <button
       type="button"
       class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
       style="background-color: {playerStore.queueOpen
-        ? 'var(--md-sys-color-primary-container)'
+        ? 'var(--md-sys-color-secondary-container)'
         : 'transparent'}; color: {playerStore.queueOpen
-        ? 'var(--md-sys-color-on-primary-container)'
+        ? 'var(--md-sys-color-on-secondary-container)'
         : 'var(--md-sys-color-on-surface-variant)'};"
       onclick={() => playerStore.toggleQueue()}
       title="Очередь воспроизведения"
       aria-label="Открыть очередь воспроизведения"
     >
-      <Icon name="queue_music" size={20} />
+      <Icon name="queue_music" size={22} />
     </button>
 
-    <div class="flex items-center gap-1.5">
-      <button
-        type="button"
-        class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
-        style="color: var(--md-sys-color-on-surface-variant);"
-        onclick={() => playerStore.toggleMute()}
-        title="Громкость"
-        aria-label={playerStore.isMuted ? "Включить звук" : "Отключить звук"}
-      >
-        <Icon
-          name={playerStore.effectiveVolume === 0
-            ? "volume_off"
-            : playerStore.effectiveVolume < 0.5
-              ? "volume_down"
-              : "volume_up"}
-          size={20}
-        />
-      </button>
-      <input
-        type="range"
-        min="0"
-        max="1"
-        step="0.01"
-        value={playerStore.effectiveVolume}
-        oninput={handleVolume}
-        class="m3-slider w-24"
-        style="--slider-pct: {volumePct}%;"
-        aria-label="Громкость"
+    <button
+      type="button"
+      class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
+      style="color: var(--md-sys-color-on-surface-variant);"
+      onclick={() => playerStore.toggleMute()}
+      title="Громкость"
+      aria-label={playerStore.isMuted ? "Включить звук" : "Отключить звук"}
+    >
+      <Icon
+        name={playerStore.effectiveVolume === 0
+          ? "volume_off"
+          : playerStore.effectiveVolume < 0.5
+            ? "volume_down"
+            : "volume_up"}
+        size={21}
       />
-    </div>
+    </button>
+
+    <input
+      type="range"
+      min="0"
+      max="1"
+      step="0.01"
+      value={playerStore.effectiveVolume}
+      oninput={handleVolume}
+      class="m3-slider w-24"
+      style="--slider-pct: {volumePct}%;"
+      aria-label="Громкость"
+    />
 
     <button
       type="button"
       class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)]"
       style="background-color: {playerStore.audioPanelOpen
-        ? 'var(--md-sys-color-primary-container)'
+        ? 'var(--md-sys-color-secondary-container)'
         : 'transparent'}; color: {playerStore.audioPanelOpen
-        ? 'var(--md-sys-color-on-primary-container)'
+        ? 'var(--md-sys-color-on-secondary-container)'
         : 'var(--md-sys-color-on-surface-variant)'};"
       onclick={() => playerStore.toggleAudioPanel()}
       title="Аудио панель (эквалайзер и DSP)"
       aria-label="Открыть аудио панель"
     >
-      <Icon name="tune" size={20} />
+      <Icon name="tune" size={22} />
+    </button>
+
+    <button
+      type="button"
+      class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-button-small)] transition-colors hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] disabled:opacity-40"
+      style="color: var(--md-sys-color-on-surface-variant);"
+      onclick={() => playerStore.enterOsFullscreen()}
+      disabled={!track}
+      title="Безрамочный полноэкранный режим (F11)"
+      aria-label="Включить безрамочный полноэкранный режим"
+    >
+      <Icon name="fullscreen" size={23} />
     </button>
   </div>
 </footer>
