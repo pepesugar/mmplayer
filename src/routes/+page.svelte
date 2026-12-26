@@ -71,7 +71,7 @@
 <HeroCoverOverlay />
 
 {#if playerStore.lastError}
-  <div class="pointer-events-none fixed inset-x-0 bottom-24 z-50 flex justify-center px-4">
+  <div class="pointer-events-none fixed inset-x-0 bottom-[124px] z-50 flex justify-center px-4">
     <div
       class="pointer-events-auto flex max-w-lg items-center gap-3 rounded-[var(--md-sys-shape-snackbar)] border px-4 py-2 text-xs font-medium shadow-xl"
       style="background-color: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); border-color: var(--md-sys-color-error);"

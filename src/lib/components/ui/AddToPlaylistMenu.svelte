@@ -123,7 +123,7 @@
   >
     <div
       class="fixed w-[288px] overflow-hidden rounded-[var(--md-sys-shape-dialog)] border shadow-2xl {originClass} {isMiniPlayer
-        ? 'bottom-22 right-4'
+        ? 'bottom-[120px] right-4'
         : ''}"
       style="{posStyle} background-color: var(--md-sys-color-surface-container-high); border-color: var(--md-sys-color-outline-variant);"
       in:m3Popover={{ duration: 190, startScale: 0.94, y: motionInY }}

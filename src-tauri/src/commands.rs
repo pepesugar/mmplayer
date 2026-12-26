@@ -1533,6 +1533,23 @@ fn record_listened(conn: &mut Connection, candidate: &PlayCandidate) -> Result<(
     db::record_play_event(conn, event).map_err(|e| format!("не удалось записать событие прослушивания: {e}"))
 }
 
+/// Проверяет, соответствует ли активный трек в [`PlayerSnapshot`] текущей
+/// позиции в [`QueueSnapshot`]. При переключении трека `queue_snap` обновляется
+/// до завершения `Decoder::open` нового файла, поэтому в этот промежуток
+/// `snapshot.track_id` всё ещё указывает на прошлый трек.
+fn snapshot_matches_queue(
+    snapshot: &PlayerSnapshot,
+    queue_snapshot: &QueueSnapshot,
+) -> bool {
+    match queue_snapshot
+        .current_index
+        .and_then(|idx| queue_snapshot.track_ids.get(idx).copied())
+    {
+        Some(expected_track_id) => snapshot.track_id == Some(expected_track_id),
+        None => true,
+    }
+}
+
 /// Цикл emitter-потока: ЕДИНСТВЕННЫЙ потребитель [`PlayerHandle::take_event`]
 /// (обязательство ревью 3.3). События плеера → Tauri-события (kebab-case,
 /// camelCase-ключи) и, для `track-ended`, — в очередь поток-писателя БД.
@@ -1575,8 +1592,20 @@ fn emitter_loop(
         }
 
         // Переходы и прогресс — из снимка (его обновляет внутренний тикер плеера).
+        // Сначала отправляем `queue-changed`, чтобы фронтенд знал актуальную очередь
+        // до прихода `track-started`. Пока декодер открывает новый трек (очередь уже
+        // сдвинулась, а `snapshot.track_id` ещё указывает на прошлый), пропускаем
+        // устаревшие `track-started` и `playback-progress`, чтобы UI не дёргался назад.
         let snapshot = player.snapshot();
-        if snapshot.track_id != last_track_id {
+        let queue_snapshot = player.queue_snapshot();
+        if queue_snapshot.revision != last_queue_revision {
+            last_queue_revision = queue_snapshot.revision;
+            let _ = app.emit("queue-changed", &queue_snapshot);
+        }
+        let synced = snapshot_matches_queue(&snapshot, &queue_snapshot);
+        if snapshot.track_id.is_none() {
+            last_track_id = None;
+        } else if synced && snapshot.track_id != last_track_id {
             last_track_id = snapshot.track_id;
             if let Some(track_id) = snapshot.track_id {
                 let _ = app.emit(
@@ -1593,12 +1622,7 @@ fn emitter_loop(
             last_state = snapshot.state;
             let _ = app.emit("player-state", serde_json::json!({ "state": snapshot.state }));
         }
-        let queue_snapshot = player.queue_snapshot();
-        if queue_snapshot.revision != last_queue_revision {
-            last_queue_revision = queue_snapshot.revision;
-            let _ = app.emit("queue-changed", &queue_snapshot);
-        }
-        if snapshot.state == PlaybackState::Playing {
+        if synced && snapshot.state == PlaybackState::Playing {
             let _ = app.emit(
                 "playback-progress",
                 serde_json::json!({
@@ -2168,5 +2192,44 @@ mod tests {
         assert!(read_cover_image_preview(txt.to_string_lossy().to_string()).is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snapshot_matches_queue_rejects_stale_track_during_switch() {
+        let mut snap = PlayerSnapshot {
+            state: PlaybackState::Playing,
+            track_id: Some(10),
+            position_ms: 4_500,
+            duration_ms: 180_000,
+            volume: 1.0,
+            shuffle: false,
+            repeat: RepeatMode::Off,
+            queue_len: 3,
+            queue_pos: Some(1),
+        };
+        let queue = QueueSnapshot {
+            track_ids: vec![10, 20, 30],
+            current_index: Some(1),
+            shuffle: false,
+            repeat: RepeatMode::Off,
+            revision: 4,
+        };
+
+        // Очередь уже на треке 20, а декодер ещё не закончил открывать его (в snap старый 10).
+        assert!(!snapshot_matches_queue(&snap, &queue));
+
+        // После активации декодера нового трека снимок и очередь синхронны.
+        snap.track_id = Some(20);
+        assert!(snapshot_matches_queue(&snap, &queue));
+
+        // При пустой очереди (нет current_index) не блокируем события.
+        let empty_queue = QueueSnapshot {
+            track_ids: vec![],
+            current_index: None,
+            shuffle: false,
+            repeat: RepeatMode::Off,
+            revision: 5,
+        };
+        assert!(snapshot_matches_queue(&snap, &empty_queue));
     }
 }

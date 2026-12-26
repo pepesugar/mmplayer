@@ -326,4 +326,44 @@ describe("ThemeStore OLED mode", () => {
     store.setAmbientBackground(false);
     expect(store.ambientBackground).toBe(false);
   });
+
+  it("aborts in-flight default palette extraction when superseded by another cover", async () => {
+    const store = new ThemeStore();
+    const coverAccentModule = await import("$lib/theme/coverAccent");
+    const signals: Array<AbortSignal | undefined> = [];
+
+    const spy = vi
+      .spyOn(coverAccentModule, "extractPaletteFromCoverUrl")
+      .mockImplementation((url, _loader, options) => {
+        signals.push(options?.signal);
+        return new Promise<string[] | null>((resolve) => {
+          if (url?.endsWith("second.jpg")) {
+            resolve(["#2E9E6B", "#1F6F4B", "#4EC98E"]);
+          } else {
+            options?.signal?.addEventListener("abort", () => resolve(null), {
+              once: true,
+            });
+          }
+        });
+      });
+
+    try {
+      const p1 = store.setSeedFromCover(
+        "http://asset.localhost/covers/default-first.jpg",
+        "#111111"
+      );
+      const p2 = store.setSeedFromCover(
+        "http://asset.localhost/covers/default-second.jpg",
+        "#222222"
+      );
+      await Promise.all([p1, p2]);
+
+      expect(signals).toHaveLength(2);
+      expect(signals[0]?.aborted).toBe(true);
+      expect(signals[1]?.aborted).toBe(false);
+      expect(store.seedHex).toBe("#2E9E6B");
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

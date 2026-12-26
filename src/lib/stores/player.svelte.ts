@@ -76,9 +76,11 @@ export class PlayerStore {
   osFullscreen = $state<boolean>(false);
   audioPanelOpen = $state<boolean>(false);
   queueOpen = $state<boolean>(false);
-  lyricsVisible = $state<boolean>(true);
   currentLyrics = $state<TrackLyrics | null>(null);
   currentAudioInfo = $state<TrackAudioInfo | null>(null);
+  private lyricsTrackId = $state<number | null>(null);
+  private lyricsManualOverride = $state<boolean | null>(null);
+  private pendingLyricsVisibleFallback = $state<boolean>(false);
 
   private timerId: ReturnType<typeof setInterval> | null = null;
   private unlisteners: Array<() => void> = [];
@@ -88,6 +90,7 @@ export class PlayerStore {
   private pendingSeekNotBefore = 0;
   private pendingSeekUntil = 0;
   private _lastStepHint: TrackStepHint | null = null;
+  private lastActivatedTrackId: number | null = null;
 
   get lastStepHint(): TrackStepHint | null {
     return this._lastStepHint;
@@ -116,6 +119,25 @@ export class PlayerStore {
   );
 
   effectiveVolume = $derived(this.isMuted ? 0 : this.volume);
+
+  hasCurrentLyrics = $derived<boolean>(
+    Boolean(this.currentLyrics && this.currentLyrics.lines.length > 0)
+  );
+
+  /**
+   * Видимость правой колонки с текстом в полноэкранном плеере:
+   * - ручное нажатие «Тт» фиксирует состояние только для текущего трека;
+   * - по умолчанию колонка открыта, если у трека есть текст, и скрыта (обложка по центру),
+   *   если текста нет или его не удалось загрузить;
+   * - пока текст нового трека загружается, удерживается предыдущее состояние без мигания.
+   */
+  lyricsVisible = $derived<boolean>(
+    this.lyricsManualOverride !== null
+      ? this.lyricsManualOverride
+      : this.currentTrackId !== null && this.lyricsTrackId === this.currentTrackId
+        ? this.hasCurrentLyrics
+        : this.pendingLyricsVisibleFallback
+  );
 
   async init(): Promise<void> {
     if (!isTauriRuntime()) return;
@@ -316,6 +338,7 @@ export class PlayerStore {
   stop(): void {
     this.clearSeekGuard();
     this.cancelScrub();
+    this.lastActivatedTrackId = null;
     if (isTauriRuntime()) {
       void ipcStop().catch((err) => {
         this.lastError = err instanceof Error ? err.message : String(err);
@@ -421,6 +444,23 @@ export class PlayerStore {
     p: { trackId: number | null; positionMs: number; durationMs: number },
     now = Date.now()
   ): void {
+    const expectedQueueTrackId =
+      this.queueIndex >= 0 && this.queueIndex < this.queueIds.length
+        ? this.queueIds[this.queueIndex]
+        : null;
+
+    // Игнорируем запоздавший тик прогресса от предыдущего трека, когда очередь и
+    // activeTrackId уже переключились на новый трек (иначе обложка и название
+    // дёрнутся назад и спровоцируют ложный обратный слайд).
+    if (
+      p.trackId !== null &&
+      p.trackId !== this.activeTrackId &&
+      expectedQueueTrackId !== null &&
+      this.activeTrackId === expectedQueueTrackId
+    ) {
+      return;
+    }
+
     if (p.trackId !== null && p.trackId !== this.activeTrackId) {
       this.activeTrackId = p.trackId;
       this.clearSeekGuard();
@@ -597,6 +637,7 @@ export class PlayerStore {
 
   applyQueueSnapshot(snapshot: QueueSnapshot): void {
     if (snapshot.revision < this.queueRevision) return;
+    const prevActiveId = this.activeTrackId;
     this.queueRevision = snapshot.revision;
     this.queueIds = [...snapshot.trackIds];
     this.queueIndex = snapshot.currentIndex ?? -1;
@@ -608,12 +649,20 @@ export class PlayerStore {
       // в произвольном порядке внутри одного тика эмиттера).
       if (this.playbackState !== "playing") {
         this.activeTrackId = null;
+        this.lastActivatedTrackId = null;
       }
     } else if (
       snapshot.currentIndex >= 0 &&
       snapshot.currentIndex < snapshot.trackIds.length
     ) {
       this.activeTrackId = snapshot.trackIds[snapshot.currentIndex];
+    }
+
+    if (this.activeTrackId !== null && this.activeTrackId !== prevActiveId) {
+      this.clearSeekGuard();
+      this.cancelScrub();
+      this.positionMs = 0;
+      this.onTrackActivated(this.activeTrackId);
     }
   }
 
@@ -627,6 +676,7 @@ export class PlayerStore {
       this.queueIndex = index;
       this.activeTrackId = this.queueIds[index];
       this.positionMs = 0;
+      this.onTrackActivated(this.activeTrackId);
       void ipcPlayQueueIndex(index).catch((err) => {
         this.lastError = err instanceof Error ? err.message : String(err);
         void this.resyncQueue();
@@ -726,6 +776,11 @@ export class PlayerStore {
     this.clearSeekGuard();
     this.cancelScrub();
     this._lastStepHint = null;
+    this.lastActivatedTrackId = null;
+    this.currentLyrics = null;
+    this.lyricsTrackId = null;
+    this.lyricsManualOverride = null;
+    this.pendingLyricsVisibleFallback = false;
     this.queueIds = [];
     this.queueIndex = -1;
     this.activeTrackId = null;
@@ -773,10 +828,18 @@ export class PlayerStore {
   }
 
   toggleLyricsVisibility(): void {
-    this.lyricsVisible = !this.lyricsVisible;
+    this.lyricsManualOverride = !this.lyricsVisible;
   }
 
   private onTrackActivated(trackId: number): void {
+    const alreadyActivated = this.lastActivatedTrackId === trackId;
+    this.lastActivatedTrackId = trackId;
+    this.prefetchNextTrackCover();
+    if (alreadyActivated) return;
+
+    this.pendingLyricsVisibleFallback = this.lyricsVisible;
+    this.lyricsManualOverride = null;
+
     const track = libraryStore.getTrackById(trackId);
     if (track) {
       void themeStore.setSeedFromCover(
@@ -784,7 +847,6 @@ export class PlayerStore {
         track.albumAccentColor
       );
     }
-    this.prefetchNextTrackCover();
     if (this.currentAudioInfo?.trackId !== trackId) {
       this.currentAudioInfo = null;
     }
@@ -806,9 +868,15 @@ export class PlayerStore {
   }
 
   private async loadLyrics(trackId: number): Promise<void> {
-    const lyrics = await api.getTrackLyrics(trackId);
+    let lyrics: TrackLyrics | null = null;
+    try {
+      lyrics = await api.getTrackLyrics(trackId);
+    } catch {
+      lyrics = null;
+    }
     if (this.currentTrackId === trackId) {
       this.currentLyrics = lyrics;
+      this.lyricsTrackId = trackId;
     }
   }
 

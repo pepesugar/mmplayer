@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import fullscreenPlayerSource from "$lib/components/player/FullscreenPlayer.svelte?raw";
 import {
   MAX_COVER_SLIDE_DISTANCE,
   getAdjacentTrackIds,
@@ -269,5 +270,34 @@ describe("getAdjacentTrackIds", () => {
       prevId: null,
       nextId: null,
     });
+  });
+});
+
+describe("FullscreenPlayer cover frame layout & slide containment", () => {
+  it("anchors and clips absolute cover slide layers inside every .cover-frame container", () => {
+    const coverFrames = [
+      ...fullscreenPlayerSource.matchAll(
+        /<div\b[^>]*\bclass="[^"]*\bcover-frame\b[^"]*"[^>]*>/g
+      ),
+    ];
+    // Both borderless and windowed fullscreen layouts must have a .cover-frame.
+    expect(coverFrames).toHaveLength(2);
+    for (const [tag] of coverFrames) {
+      expect(tag).toMatch(/\brelative\b/);
+      expect(tag).toMatch(/\boverflow-hidden\b/);
+    }
+
+    const cssMatch = /\.cover-frame\s*\{([\s\S]*?)\}/.exec(
+      fullscreenPlayerSource
+    );
+    expect(cssMatch).not.toBeNull();
+    const cssBody = cssMatch?.[1] ?? "";
+    expect(cssBody).toMatch(/position\s*:\s*relative\s*;/);
+    expect(cssBody).toMatch(/overflow\s*:\s*hidden\s*;/);
+    expect(cssBody).toMatch(/isolation\s*:\s*isolate\s*;/);
+  });
+
+  it("resets coverTransition to 'none' when toggling borderless fullscreen mode", () => {
+    expect(fullscreenPlayerSource).toMatch(/borderless\s*!==\s*prevIsBorderless/);
   });
 });

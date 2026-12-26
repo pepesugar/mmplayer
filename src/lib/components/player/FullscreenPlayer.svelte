@@ -82,8 +82,10 @@
 
   // Отслеживаем предыдущий трек и очередь до обновления DOM, чтобы in:/out:
   // переходы обложки всегда получали точное направление слайда и не срабатывали
-  // при открытии/закрытии полноэкранного плеера (где работает Hero-полёт).
+  // при открытии/закрытии полноэкранного плеера (где работает Hero-полёт)
+  // или при переключении оконный <-> безрамочный режим.
   let wasFullscreenOpen = false;
+  let prevIsBorderless = false;
   let prevTrackId: number | null = null;
   let prevQueueIndex = -1;
   let prevQueueIds: number[] = [];
@@ -95,6 +97,7 @@
 
   $effect.pre(() => {
     const isOpen = playerStore.fullscreenOpen;
+    const borderless = isBorderless;
     const currentId = track?.id ?? null;
     const nextQueueIndex = playerStore.queueIndex;
     const nextQueueIds = playerStore.queueIds;
@@ -102,6 +105,7 @@
 
     if (!isOpen || currentId === null) {
       wasFullscreenOpen = false;
+      prevIsBorderless = borderless;
       prevTrackId = null;
       prevQueueIndex = -1;
       prevQueueIds = [];
@@ -111,6 +115,16 @@
 
     if (!wasFullscreenOpen) {
       wasFullscreenOpen = true;
+      prevIsBorderless = borderless;
+      prevTrackId = currentId;
+      prevQueueIndex = nextQueueIndex;
+      prevQueueIds = [...nextQueueIds];
+      coverTransition = { mode: "none", direction: 1 };
+      return;
+    }
+
+    if (borderless !== prevIsBorderless) {
+      prevIsBorderless = borderless;
       prevTrackId = currentId;
       prevQueueIndex = nextQueueIndex;
       prevQueueIds = [...nextQueueIds];
@@ -334,7 +348,7 @@
           >
             <div
               use:bindHeroTarget
-              class="cover-frame overflow-hidden rounded-[var(--md-sys-shape-dialog)] border"
+              class="cover-frame relative overflow-hidden rounded-[var(--md-sys-shape-dialog)] border"
               style="width: min(56vh, 43vw); aspect-ratio: 1 / 1; background-color: var(--md-sys-color-surface-container-high); border-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 85%, transparent); visibility: {coverHidden ? 'hidden' : 'visible'};"
             >
               {#key track.id}
@@ -441,8 +455,7 @@
 
       <!-- Borderless Floating Bottom Control Bar (макет fullscreen-player.png) -->
       <div
-        class="borderless-bar relative z-10 grid shrink-0 grid-cols-[minmax(240px,1fr)_minmax(440px,2fr)_minmax(240px,1fr)] items-center gap-6 px-10 pb-6 pt-4"
-        in:fly={{ y: 16, duration: 260, easing: m3EmphasizedEase }}
+        class="borderless-bar relative z-10 grid h-[112px] shrink-0 grid-cols-[minmax(220px,1fr)_minmax(340px,1.8fr)_minmax(280px,1fr)] items-center gap-5 px-8"
       >
         <!-- Left Zone: Title/Artists + Info + Favorite + Playlist Add -->
         <div class="flex min-w-0 items-center gap-3">
@@ -693,6 +706,7 @@
           onclick={() => playerStore.toggleLyricsVisibility()}
           title={playerStore.lyricsVisible ? "Скрыть текст песни" : "Показать текст песни"}
           aria-label="Переключить отображение текста песни"
+          aria-pressed={playerStore.lyricsVisible}
         >
           Тт
         </button>
@@ -731,7 +745,7 @@
           >
             <div
               use:bindHeroTarget
-              class="cover-frame overflow-hidden rounded-[var(--md-sys-shape-dialog)] border"
+              class="cover-frame relative overflow-hidden rounded-[var(--md-sys-shape-dialog)] border"
               style="width: min(52vh, 42vw); aspect-ratio: 1 / 1; background-color: var(--md-sys-color-surface-container-high); border-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 70%, transparent); visibility: {coverHidden ? 'hidden' : 'visible'};"
             >
               {#key track.id}
@@ -837,11 +851,10 @@
         </div>
       </div>
 
-      <!-- Wide 3-Zone Bottom Control Bar -->
+      <!-- Wide 3-Zone Bottom Control Bar (единая геометрия с MiniPlayer — без прыжков) -->
       <div
-        class="fullscreen-bar relative z-10 grid shrink-0 grid-cols-[minmax(240px,1fr)_minmax(420px,2fr)_minmax(260px,1fr)] items-center gap-6 border-t"
-        style="padding: 1.25rem 2.5rem; backdrop-filter: blur(12px);"
-        in:fly={{ y: 20, duration: 280, delay: 40, easing: m3EmphasizedEase }}
+        class="fullscreen-bar relative z-10 grid h-[112px] shrink-0 grid-cols-[minmax(220px,1fr)_minmax(340px,1.8fr)_minmax(280px,1fr)] items-center gap-5 border-t px-8"
+        style="backdrop-filter: blur(12px);"
       >
         <!-- Left Zone: Track title, clickable artist, favorite + playlist_add -->
         <div class="flex min-w-0 items-center gap-3">
@@ -1206,6 +1219,9 @@
 
   /* ── Cover frame ambient shadow ────────────────────────────────────── */
   .cover-frame {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
     box-shadow:
       0 28px 72px rgba(0, 0, 0, 0.48),
       0 10px 32px color-mix(in srgb, var(--ambient-1) 24%, rgba(0, 0, 0, 0.32));

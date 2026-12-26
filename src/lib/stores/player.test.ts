@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import miniPlayerSource from "$lib/components/layout/MiniPlayer.svelte?raw";
+import fullscreenPlayerSource from "$lib/components/player/FullscreenPlayer.svelte?raw";
 import { api } from "$lib/api/client";
 import { INITIAL_TRACKS } from "$lib/api/mockData";
 import { PlayerStore } from "./player.svelte";
@@ -324,6 +326,214 @@ describe("PlayerStore progress scrubbing & seek guard", () => {
       expect(store.positionMs).toBe(25_120);
     } finally {
       store.destroy();
+    }
+  });
+
+  it("ignores stale playback-progress ticks from the previous track after queue switches", () => {
+    const lyricsSpy = vi
+      .spyOn(api, "getTrackLyrics")
+      .mockResolvedValue(null);
+    const audioInfoSpy = vi
+      .spyOn(api, "getTrackAudioInfo")
+      .mockResolvedValue(null);
+    const store = new PlayerStore();
+    try {
+      const [first, second, third] = INITIAL_TRACKS;
+      store.applyQueueSnapshot({
+        trackIds: [first.id, second.id, third.id],
+        currentIndex: 0,
+        shuffle: false,
+        repeat: "off",
+        revision: 1,
+      });
+      store.applyPlaybackProgress(
+        {
+          trackId: first.id,
+          positionMs: 12_000,
+          durationMs: first.durationMs,
+        },
+        1_000
+      );
+      expect(store.activeTrackId).toBe(first.id);
+      expect(store.positionMs).toBe(12_000);
+
+      // Бэкенд переключил очередь на второй трек (queue-changed пришёл до завершения Decoder::open)
+      store.applyQueueSnapshot({
+        trackIds: [first.id, second.id, third.id],
+        currentIndex: 1,
+        shuffle: false,
+        repeat: "off",
+        revision: 2,
+      });
+      expect(store.activeTrackId).toBe(second.id);
+      expect(store.positionMs).toBe(0);
+      expect(lyricsSpy).toHaveBeenLastCalledWith(second.id);
+
+      // Запоздавший тик прогресса от первого трека НЕ должен откатывать activeTrackId и позицию назад
+      store.applyPlaybackProgress(
+        {
+          trackId: first.id,
+          positionMs: 12_100,
+          durationMs: first.durationMs,
+        },
+        1_100
+      );
+      expect(store.activeTrackId).toBe(second.id);
+      expect(store.positionMs).toBe(0);
+
+      // Прогресс от актуального второго трека принимается нормально
+      store.applyPlaybackProgress(
+        {
+          trackId: second.id,
+          positionMs: 350,
+          durationMs: second.durationMs,
+        },
+        1_200
+      );
+      expect(store.activeTrackId).toBe(second.id);
+      expect(store.positionMs).toBe(350);
+    } finally {
+      lyricsSpy.mockRestore();
+      audioInfoSpy.mockRestore();
+      store.destroy();
+    }
+  });
+});
+
+describe("PlayerStore fullscreen lyrics auto-visibility & manual toggle", () => {
+  it("hides lyrics column by default when track has no lyrics, allows manual toggle to inspect placeholder, and resets to auto on track change", async () => {
+    const [trackWithLyrics, trackWithoutLyrics, trackFailedLyrics] = INITIAL_TRACKS;
+    const lyricsSpy = vi
+      .spyOn(api, "getTrackLyrics")
+      .mockImplementation(async (trackId) => {
+        if (trackId === trackWithLyrics.id) {
+          return {
+            trackId,
+            source: "lrc",
+            isSynced: true,
+            lines: [{ timeMs: 0, text: "Hello world" }],
+          };
+        }
+        if (trackId === trackFailedLyrics.id) {
+          throw new Error("disk read error");
+        }
+        return null;
+      });
+    const audioInfoSpy = vi
+      .spyOn(api, "getTrackAudioInfo")
+      .mockResolvedValue(null);
+
+    const store = new PlayerStore();
+    try {
+      // 1. Трек без текста — колонка по умолчанию скрыта (обложка по центру).
+      store.playTracks(
+        [trackWithoutLyrics, trackWithLyrics, trackFailedLyrics],
+        0
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(store.hasCurrentLyrics).toBe(false);
+      expect(store.lyricsVisible).toBe(false);
+
+      // 2. Пользователь вручную нажимает «Тт» — открывается колонка с заглушкой.
+      store.toggleLyricsVisibility();
+      expect(store.lyricsVisible).toBe(true);
+
+      // Повторное нажатие снова скрывает заглушку.
+      store.toggleLyricsVisibility();
+      expect(store.lyricsVisible).toBe(false);
+
+      // Снова открываем заглушку вручную и переключаем на трек с текстом.
+      store.toggleLyricsVisibility();
+      expect(store.lyricsVisible).toBe(true);
+
+      // 3. Переключение на трек с текстом — авто-режим показывает текст.
+      store.next();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(store.hasCurrentLyrics).toBe(true);
+      expect(store.lyricsVisible).toBe(true);
+
+      // Пользователь вручную скрывает текст на текущем треке.
+      store.toggleLyricsVisibility();
+      expect(store.lyricsVisible).toBe(false);
+
+      // 4. Переключение на трек с ошибкой чтения текста — остаётся скрыто (авто-режим).
+      store.next();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(store.hasCurrentLyrics).toBe(false);
+      expect(store.lyricsVisible).toBe(false);
+
+      // Открываем заглушку вручную на треке с ошибкой, затем возвращаемся к треку без текста:
+      // ручной оверрайд сбрасывается и пустая колонка снова скрывается автоматически.
+      store.toggleLyricsVisibility();
+      expect(store.lyricsVisible).toBe(true);
+
+      store.playQueueIndex(0);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(store.hasCurrentLyrics).toBe(false);
+      expect(store.lyricsVisible).toBe(false);
+    } finally {
+      lyricsSpy.mockRestore();
+      audioInfoSpy.mockRestore();
+      store.destroy();
+    }
+  });
+});
+
+describe("Bottom bar geometry parity between MiniPlayer and FullscreenPlayer", () => {
+  it("uses identical height, grid template, padding, Play FAB scale, and right-zone controls without fly-in jump", () => {
+    const SHARED_GRID =
+      "grid-cols-[minmax(220px,1fr)_minmax(340px,1.8fr)_minmax(280px,1fr)]";
+
+    const miniFooterMatch = /<footer\b[\s\S]*?>/.exec(miniPlayerSource);
+    expect(miniFooterMatch).not.toBeNull();
+    const miniFooterTag = miniFooterMatch?.[0] ?? "";
+    expect(miniFooterTag).toContain("h-[112px]");
+    expect(miniFooterTag).toContain(SHARED_GRID);
+    expect(miniFooterTag).toContain("gap-5");
+    expect(miniFooterTag).toContain("px-8");
+
+    const fullscreenBarMatch =
+      /<div\b[^>]*class="[^"]*\bfullscreen-bar\b[^"]*"[^>]*>/.exec(
+        fullscreenPlayerSource
+      );
+    expect(fullscreenBarMatch).not.toBeNull();
+    const fullscreenBarTag = fullscreenBarMatch?.[0] ?? "";
+    expect(fullscreenBarTag).toContain("h-[112px]");
+    expect(fullscreenBarTag).toContain(SHARED_GRID);
+    expect(fullscreenBarTag).toContain("gap-5");
+    expect(fullscreenBarTag).toContain("px-8");
+    // Нижний бар не должен «вылетать» снизу при открытии полноэкранного плеера.
+    expect(fullscreenBarTag).not.toContain("in:fly");
+
+    // Оба бара используют одинаковую широкую кнопку Play/Pause (h-12 px-8, иконка 28).
+    expect(miniPlayerSource).toContain("flex h-12 items-center justify-center rounded-[var(--md-sys-shape-fab)] px-8");
+    expect(fullscreenPlayerSource).toContain("flex h-12 items-center justify-center rounded-[var(--md-sys-shape-fab)] px-8");
+
+    // Одинаковый порядок 5 контролов в правой зоне: queue -> volume -> slider -> tune -> fullscreen.
+    const extractRightZone = (src: string) => {
+      const idx = src.indexOf("<!-- Right Zone: Queue + Volume + Audio Panel / EQ + Borderless Fullscreen button -->");
+      expect(idx).toBeGreaterThan(-1);
+      return src.slice(idx, idx + 4000);
+    };
+    const rightZones = [
+      extractRightZone(miniPlayerSource),
+      extractRightZone(fullscreenPlayerSource),
+    ];
+    for (const zone of rightZones) {
+      const queueIdx = zone.indexOf('name="queue_music"');
+      const volumeIdx = zone.indexOf('"volume_off"');
+      const sliderIdx = zone.indexOf('m3-slider w-24');
+      const tuneIdx = zone.indexOf('name="tune"');
+      const fullscreenIdx = zone.indexOf('name="fullscreen"');
+      expect(queueIdx).toBeGreaterThan(-1);
+      expect(volumeIdx).toBeGreaterThan(queueIdx);
+      expect(sliderIdx).toBeGreaterThan(volumeIdx);
+      expect(tuneIdx).toBeGreaterThan(sliderIdx);
+      expect(fullscreenIdx).toBeGreaterThan(tuneIdx);
     }
   });
 });
