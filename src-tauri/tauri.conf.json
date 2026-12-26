@@ -33,6 +33,7 @@
     "publisher": "pepesugar",
     "copyright": "Copyright (c) 2026 pepesugar and Nuarb",
     "license": "MIT",
+    "category": "audio",
     "licenseFile": "../LICENSE",
     "shortDescription": "Десктопный аудиоплеер для Windows 11 с Material Design 3",
     "longDescription": "Десктопный аудиоплеер на Tauri и Svelte. Поддерживает вывод звука без неявных обработок и плагины VST2. Интерфейс MD3 с поддержкой акцентных цветов и темой для OLED экранов",
