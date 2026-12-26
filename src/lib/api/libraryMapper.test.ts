@@ -6,6 +6,7 @@ import {
   mapMixItemsToMixes,
   resolvePlaylistCover,
 } from "./libraryMapper";
+import { INITIAL_FOLDERS } from "./mockData";
 
 function makeItem(
   id: number,
@@ -398,7 +399,7 @@ describe("buildLibraryFromTrackItems cover resolution", () => {
 
   it("passes the raw cover path to the resolver as an argument without any filtering", () => {
     const rawPath =
-      "C:\\Users\\RR\\AppData\\Roaming\\com.pepesugar.mmplayer\\covers\\art.png";
+      "C:\\Users\\User\\AppData\\Roaming\\com.pepesugar.mmplayer\\covers\\art.png";
     const items: TrackItem[] = [makeItem(1, "Nujabes", "Modal Soul", rawPath)];
 
     const spy = vi.fn(() => "asset://spy-cover");
@@ -537,5 +538,11 @@ describe("mix collage covers (collectCollageCovers & mapMixItemsToMixes)", () =>
     const empty = resolvePlaylistCover("43", "Пустой", [], trackById);
     expect(empty.coverUrls).toEqual([]);
     expect(empty.coverUrl).toContain("data:image/svg+xml");
+  });
+
+  it("keeps demo mock folder paths free of personal Windows usernames", () => {
+    for (const folder of INITIAL_FOLDERS) {
+      expect(folder.path).not.toMatch(/\\Users\\(?!User\\)[^\\]+\\/i);
+    }
   });
 });

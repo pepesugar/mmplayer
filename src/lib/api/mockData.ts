@@ -390,7 +390,7 @@ export const INITIAL_PLAYLISTS: Playlist[] = [
 export const INITIAL_FOLDERS: MediaFolder[] = [
   {
     id: 1,
-    path: "C:\\Users\\RR\\Music",
+    path: "C:\\Users\\User\\Music",
     recursive: true,
     trackCount: INITIAL_TRACKS.length,
     lastScanAt: "2026-11-28T16:45:00.000Z",
