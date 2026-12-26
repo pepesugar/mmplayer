@@ -183,3 +183,30 @@ jobs:
           prerelease: false
           releaseCommitish: '${{ steps.commit.outputs.sha }}'
           uploadUpdaterJson: false
+
+      # Контрольные суммы считаются от файлов, уже опубликованных в релизе:
+      # это одновременно проверяет, что артефакты доступны, и гарантирует,
+      # что SHA256SUMS.txt соответствует именно тому, что скачает пользователь.
+      - name: Сгенерировать и опубликовать SHA256SUMS.txt
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path 'dist' -Force | Out-Null
+
+          # Скачать артефакты релиза (установщики NSIS и MSI).
+          gh release download "v$env:VERSION" --dir dist --pattern '*.exe' --pattern '*.msi' --clobber
+          $files = @(Get-ChildItem -Path 'dist' -File)
+          if ($files.Count -eq 0) {
+            throw "В релизе v$env:VERSION не найдено установщиков (.exe/.msi) для расчёта контрольных сумм."
+          }
+
+          # Формат <SHA-256>  <имя файла> — совместим с `sha256sum -c`.
+          $lines = foreach ($file in $files) {
+            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)"
+          }
+          $lines | Set-Content -Path 'dist/SHA256SUMS.txt' -Encoding utf8
+
+          gh release upload "v$env:VERSION" 'dist/SHA256SUMS.txt' --clobber
