@@ -2,6 +2,15 @@
 
 Все значимые изменения проекта MMPlayer документируются в этом файле.
 
+## 10.3.3 — 2026-12-26
+
+### Добавлено
+
+- **Лицензия MIT (`LICENSE`):** проект оформлен лицензией MIT с копирайтом «Copyright (c) 2026 pepesugar and Nuarb»; лицензия привязана к метаданным сборки (`src-tauri/tauri.conf.json` → `bundle`: `publisher`, `copyright`, `license`, `licenseFile`, `shortDescription`).
+- **Перечень сторонних компонентов (`THIRD_PARTY_NOTICES.md`):** полный транзитивный список зависимостей — 542 Rust-крейта (`cargo metadata`, Cargo.lock) и 97 npm-пакетов (`node_modules`), встроенные ресурсы (шрифт Material Symbols Rounded, шаблонные SVG Svelte/Vite/Tauri) и полные тексты всех 15 встречающихся лицензий, включая обязательную к распространению MPL-2.0 у `symphonia-opus`. Генерация воспроизводима: источники — `cargo metadata` и `node_modules`, тексты лицензий — SPDX (`spdx.org/licenses`, fallback на XML-источник `spdx/license-list-XML`).
+- **Авторы в метаданных проекта:** `package.json` (`authors`, описание), `src-tauri/Cargo.toml` (`authors`, описание) и `<meta name="author">` в `src/app.html`.
+- **README:** раздел «Лицензия и авторы» со ссылками на `LICENSE` и `THIRD_PARTY_NOTICES.md`.
+
 ## 10.3.2 — 2026-12-26
 
 ### Изменено
